@@ -30,6 +30,7 @@ import {
   Layers,
   RotateCcw,
   ChevronDown,
+  ChevronRight,
   Printer,
   Download,
   BarChart3,
@@ -2124,28 +2125,36 @@ function DashboardContent() {
 
       {/* Floating Toast Notification */}
       {toastMessage && (
-        <div className="fixed bottom-5 right-5 z-50 bg-slate-900 text-white px-4 py-3 rounded-2xl shadow-xl border border-slate-700 text-xs font-semibold flex items-center gap-2.5 animate-in fade-in slide-in-from-bottom-2">
+        <div className="fixed bottom-20 sm:bottom-5 left-4 right-4 sm:left-auto sm:right-5 z-50 bg-slate-900 text-white px-4 py-3 rounded-2xl shadow-xl border border-slate-700 text-xs font-semibold flex items-center gap-2.5 animate-crm-fade-up">
           <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-          <span>{toastMessage}</span>
+          <span className="truncate">{toastMessage}</span>
         </div>
       )}
 
       {/* Top Application Bar */}
-      <header className="sticky top-0 z-40 bg-white border-b border-slate-200 h-14 flex items-center justify-between px-4 sm:px-6 gap-4">
-        <div className="flex items-center gap-3 min-w-0">
+      <header className="sticky top-0 z-40 bg-white/90 backdrop-blur-lg border-b border-slate-200/90 pt-[env(safe-area-inset-top)]">
+        <div className="h-14 flex items-center justify-between px-3.5 sm:px-6 gap-2 sm:gap-4">
+        <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
           <button
             type="button"
             onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-            className="md:hidden p-1.5 rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-100"
+            className="md:hidden w-9 h-9 rounded-xl border border-slate-200/90 bg-slate-50 text-slate-700 hover:bg-slate-100 active:scale-95 transition flex items-center justify-center shrink-0"
             aria-label="Toggle Menu"
           >
-            <Menu className="w-4 h-4" />
+            {mobileMenuOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
           </button>
-          <Link href="/" className="flex items-center gap-2.5 shrink-0">
-            <div className="w-8 h-8 rounded-lg bg-slate-900 flex items-center justify-center text-white font-bold text-sm">
+          <Link href="/" className="flex items-center gap-2 sm:gap-2.5 shrink-0 min-w-0">
+            <div className="w-8 h-8 rounded-xl bg-slate-900 flex items-center justify-center text-white font-bold text-sm shadow-xs shrink-0">
               <Building2 className="w-4 h-4" />
             </div>
-            <span className="font-extrabold tracking-tight text-slate-950 text-base whitespace-nowrap">DAMMERZ CRM</span>
+            <div className="min-w-0">
+              <span className="font-extrabold tracking-tight text-slate-950 text-sm sm:text-base whitespace-nowrap block leading-tight">
+                DAMMERZ<span className="hidden xs:inline sm:inline"> CRM</span>
+              </span>
+              <span className="sm:hidden text-[10px] font-semibold text-slate-500 block leading-none truncate max-w-[130px]">
+                {data.businessProfile?.companyName || (data.businessProfile?.accountType === "product_based" ? "Retail & Stock" : "Service & Sites")}
+              </span>
+            </div>
           </Link>
           <span className="hidden sm:inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full bg-slate-100 text-slate-700 font-semibold border border-slate-200 whitespace-nowrap shrink-0">
             {data.businessProfile?.accountType === "product_based" ? (
@@ -2257,12 +2266,67 @@ function DashboardContent() {
             <button
               onClick={handleLogout}
               title="Sign Out"
-              className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:text-red-600 hover:bg-red-50 border border-slate-200 transition"
+              className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-semibold text-slate-600 hover:text-red-600 hover:bg-red-50 border border-slate-200 transition"
             >
               <LogOut className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">Logout</span>
             </button>
           </div>
+        </div>
+        </div>
+
+        {/* Mobile Quick Site / Shop Selector Strip */}
+        <div className="sm:hidden px-3.5 py-2 border-t border-slate-100 bg-slate-50/80 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 min-w-0 flex-1 bg-white border border-slate-200 rounded-xl px-2.5 py-1">
+            <Layers className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+            <span className="text-[11px] text-slate-500 font-semibold shrink-0">
+              {data.businessProfile?.accountType === "product_based" ? "Shop:" : "Site:"}
+            </span>
+            {data.businessProfile?.accountType === "product_based" ? (
+              <ModernSelect
+                value={selectedShopFilter}
+                onChange={(e) =>
+                  setSelectedShopFilter(e.target.value === "all" ? "all" : Number(e.target.value))
+                }
+                className="bg-transparent text-[11px] font-bold text-slate-900 focus:outline-none w-full truncate"
+              >
+                <option value="all">All Shops ({(data.shops || []).length})</option>
+                {(data.shops || []).map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name} ({s.code})
+                  </option>
+                ))}
+              </ModernSelect>
+            ) : (
+              <ModernSelect
+                value={selectedSiteFilter}
+                onChange={(e) =>
+                  setSelectedSiteFilter(e.target.value === "all" ? "all" : Number(e.target.value))
+                }
+                className="bg-transparent text-[11px] font-bold text-slate-900 focus:outline-none w-full truncate"
+              >
+                <option value="all">All Sites ({data.sites.length})</option>
+                {data.sites.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name} ({s.code})
+                  </option>
+                ))}
+              </ModernSelect>
+            )}
+          </div>
+          <span className="inline-flex items-center gap-1 text-[10px] px-2.5 py-1.5 rounded-xl bg-white text-slate-700 font-bold border border-slate-200 shrink-0">
+            {data.businessProfile?.accountType === "product_based" ? (
+              <>
+                <Store className="w-3 h-3 text-emerald-600" />
+                <span>Product</span>
+              </>
+            ) : (
+              <>
+                <HardHat className="w-3 h-3 text-blue-600" />
+                <span>Service</span>
+              </>
+            )}
+          </span>
         </div>
       </header>
 
@@ -2282,65 +2346,118 @@ function DashboardContent() {
         </div>
       )}
 
-      {/* Mobile App Slide-Down Navigation Drawer */}
+      {/* Mobile App Slide-Up Sheet Navigation Drawer */}
       {mobileMenuOpen && (
-        <div className="md:hidden bg-white border-b border-slate-200 px-4 py-3.5 space-y-3 shadow-md">
-          <div className="flex items-center justify-between text-xs">
-            <span className="font-bold text-slate-900">
-              {data.businessProfile?.companyName || "Dammerz CRM"}
-            </span>
-            {userRole === "owner" && (
+        <div
+          onClick={() => setMobileMenuOpen(false)}
+          className="fixed inset-0 z-50 md:hidden bg-slate-950/45 backdrop-blur-xs flex items-end justify-center"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full bg-white rounded-t-3xl border-t border-slate-200 shadow-2xl max-h-[86dvh] overflow-y-auto px-4 pt-3 pb-[calc(1.25rem+env(safe-area-inset-bottom))] space-y-4 animate-crm-sheet-up"
+          >
+            <div className="w-10 h-1 rounded-full bg-slate-300 mx-auto" />
+
+            {/* Profile Card inside Drawer */}
+            <div className="flex items-center justify-between gap-3 p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80">
+              <div className="flex items-center gap-3 min-w-0">
+                <div
+                  className={`w-10 h-10 rounded-2xl text-white flex items-center justify-center text-xs font-extrabold shrink-0 ${
+                    userRole === "owner" ? "bg-slate-900" : "bg-blue-600"
+                  }`}
+                >
+                  {(currentUser?.name || "U").split(" ").map((w) => w[0]).join("").slice(0, 2).toUpperCase()}
+                </div>
+                <div className="min-w-0">
+                  <p className="text-sm font-bold text-slate-950 truncate">
+                    {currentUser?.name || "User"}
+                  </p>
+                  <p className="text-[11px] font-medium text-slate-500 truncate capitalize">
+                    {userRole.replace("_", " ")} • {data.businessProfile?.companyName || "Dammerz CRM"}
+                  </p>
+                </div>
+              </div>
+              {userRole === "owner" && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setProfileDraft(data.businessProfile || defaultBusinessProfile);
+                    setProfileConfirmPassword("");
+                    setProfileConfirmError("");
+                    setModalOpen("business_profile");
+                    setMobileMenuOpen(false);
+                  }}
+                  className="px-3 py-1.5 rounded-xl bg-blue-50 text-blue-700 border border-blue-200 text-[11px] font-bold shrink-0 active:scale-95 transition"
+                >
+                  Profile
+                </button>
+              )}
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5 text-xs font-semibold">
+              {(
+                [
+                  ["overview", "Home Overview"],
+                  data.businessProfile?.accountType === "product_based" ? ["shops", "Shops & POS"] : ["sites", "Projects & Sites"],
+                  ["inventory", "Warehouse & Stock"],
+                  ["sales", "Sales & Invoices"],
+                  ["purchases", "Purchases & POs"],
+                  ["staff", "Staff & Attendance"],
+                  ["reports", "P&L Reports"],
+                  ["vendors", "Suppliers & Vendors"],
+                  ...(data.businessProfile?.accountType !== "product_based"
+                    ? [["dpr", "Daily Progress (DPR)"], ["tenders", "Tenders & EMD"]]
+                    : []),
+                  ["approvals", `Approvals (${pendingApprovalsCount})`],
+                  ["ai_chat", "AI Assistant Chat"],
+                  ["whatsapp", "WhatsApp Control"],
+                  ["ai_agents", "Autonomous Agents"],
+                  ...(userRole === "owner" ? [["team_logins", "Team Logins"]] : []),
+                ] as Array<[typeof activeView, string]>
+              ).map(([viewKey, label]) => (
+                <button
+                  key={viewKey}
+                  type="button"
+                  onClick={() => {
+                    setActiveView(viewKey);
+                    setMobileMenuOpen(false);
+                  }}
+                  className={`px-3.5 py-3 rounded-2xl border text-left transition flex items-center justify-between gap-2 active:scale-[0.98] ${
+                    activeView === viewKey
+                      ? "bg-slate-900 text-white border-slate-900 shadow-sm"
+                      : "bg-slate-50/80 text-slate-800 border-slate-200/90 hover:bg-slate-100"
+                  }`}
+                >
+                  <span className="truncate">{label}</span>
+                  <ChevronRight className={`w-3.5 h-3.5 shrink-0 ${activeView === viewKey ? "text-slate-300" : "text-slate-400"}`} />
+                </button>
+              ))}
+            </div>
+
+            <div className="pt-2 border-t border-slate-100 flex items-center gap-2.5">
               <button
                 type="button"
                 onClick={() => {
-                  setProfileDraft(data.businessProfile || defaultBusinessProfile);
-                  setProfileConfirmPassword("");
-                  setProfileConfirmError("");
-                  setModalOpen("business_profile");
+                  setModalOpen("help_guide");
                   setMobileMenuOpen(false);
                 }}
-                className="text-blue-600 font-semibold"
+                className="flex-1 py-2.5 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-bold flex items-center justify-center gap-1.5"
               >
-                Business Profile →
+                <HelpCircle className="w-4 h-4 text-blue-600" />
+                <span>User Guide</span>
               </button>
-            )}
-          </div>
-          <div className="grid grid-cols-3 gap-2 text-xs font-semibold">
-            {(
-              [
-                ["overview", "Home"],
-                data.businessProfile?.accountType === "product_based" ? ["shops", "Shops & POS"] : ["sites", "Projects"],
-                ["inventory", "Warehouse"],
-                ["sales", "Sales"],
-                ["purchases", "Purchases"],
-                ["staff", "Staff & Pay"],
-                ["reports", "P&L Reports"],
-                ["vendors", "Vendors"],
-                ...(data.businessProfile?.accountType !== "product_based"
-                  ? [["dpr", "DPR"], ["tenders", "Tenders"]]
-                  : []),
-                ["approvals", `Approvals (${pendingApprovalsCount})`],
-                ["ai_chat", "AI Chat"],
-                ["whatsapp", "WhatsApp"],
-                ["ai_agents", "AI Agents"],
-                ...(userRole === "owner" ? [["team_logins", "Team Logins"]] : []),
-              ] as Array<[typeof activeView, string]>
-            ).map(([viewKey, label]) => (
               <button
-                key={viewKey}
+                type="button"
                 onClick={() => {
-                  setActiveView(viewKey);
                   setMobileMenuOpen(false);
+                  handleLogout();
                 }}
-                className={`px-2.5 py-2 rounded-xl border text-center transition truncate ${
-                  activeView === viewKey
-                    ? "bg-slate-900 text-white border-slate-900 shadow-xs"
-                    : "bg-slate-50 text-slate-700 border-slate-200"
-                }`}
+                className="flex-1 py-2.5 rounded-xl border border-red-200 bg-red-50 text-red-700 text-xs font-bold flex items-center justify-center gap-1.5"
               >
-                {label}
+                <LogOut className="w-4 h-4" />
+                <span>Sign Out</span>
               </button>
-            ))}
+            </div>
           </div>
         </div>
       )}
@@ -2677,18 +2794,18 @@ function DashboardContent() {
                       : "Real-time status across active client sites, labor attendance, DPRs, and project billing."}
                   </p>
                 </div>
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5 sm:flex-wrap sm:overflow-visible">
                   <button
                     onClick={() => setActiveView("reports")}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-slate-200 text-slate-800 text-xs font-semibold shadow-xs hover:bg-slate-50 transition"
+                    className="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border border-slate-200 text-slate-800 text-xs font-semibold shadow-xs hover:bg-slate-50 active:scale-95 transition whitespace-nowrap"
                   >
                     <BarChart3 className="w-3.5 h-3.5 text-emerald-600" />
-                    <span>View P&L Report</span>
+                    <span>View P&amp;L Report</span>
                   </button>
                   {data.businessProfile?.accountType === "product_based" ? (
                     <button
                       onClick={() => setModalOpen("pos_bill")}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold shadow-sm hover:bg-slate-800 transition"
+                      className="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold shadow-sm hover:bg-slate-800 active:scale-95 transition whitespace-nowrap"
                     >
                       <Plus className="w-3.5 h-3.5" />
                       <span>New POS Bill</span>
@@ -2696,7 +2813,7 @@ function DashboardContent() {
                   ) : (
                     <button
                       onClick={() => setModalOpen("site")}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold shadow-sm hover:bg-slate-800 transition"
+                      className="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold shadow-sm hover:bg-slate-800 active:scale-95 transition whitespace-nowrap"
                     >
                       <Plus className="w-3.5 h-3.5" />
                       <span>Create Site</span>
@@ -2704,7 +2821,7 @@ function DashboardContent() {
                   )}
                   <button
                     onClick={() => setModalOpen("sale")}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 text-white text-xs font-semibold shadow-sm hover:bg-emerald-700 transition"
+                    className="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-semibold shadow-sm hover:bg-emerald-700 active:scale-95 transition whitespace-nowrap"
                   >
                     <Plus className="w-3.5 h-3.5" />
                     <span>New Sale</span>
@@ -2713,106 +2830,106 @@ function DashboardContent() {
               </div>
 
               {/* Metrics Row — Adapted to Service-Based vs Product-Based (All Clickable) */}
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4">
                 <div
                   onClick={() => setActiveView(data.businessProfile?.accountType === "product_based" ? "shops" : "sales")}
-                  className="bg-white p-5 rounded-2xl border border-slate-200/90 shadow-xs cursor-pointer hover:-translate-y-0.5 hover:shadow-md hover:border-emerald-300 transition-all group"
+                  className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200/90 shadow-xs cursor-pointer hover:-translate-y-0.5 hover:shadow-md hover:border-emerald-300 active:scale-[0.98] transition-all group"
                 >
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold text-slate-500">
+                  <div className="flex items-center justify-between gap-1.5">
+                    <span className="text-[11px] sm:text-xs font-semibold text-slate-500 truncate">
                       {data.businessProfile?.accountType === "product_based"
                         ? "Sales & POS Revenue"
                         : "Project Billing (Sales)"}
                     </span>
-                    <div className="w-8 h-8 rounded-xl bg-emerald-50 border border-emerald-100 flex items-center justify-center">
-                      <Receipt className="w-4 h-4 text-emerald-600" />
+                    <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-xl bg-emerald-50 border border-emerald-100 flex items-center justify-center shrink-0">
+                      <Receipt className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-emerald-600" />
                     </div>
                   </div>
-                  <p className="text-2xl font-extrabold tracking-tight text-slate-950 mt-2.5">
+                  <p className="text-lg sm:text-2xl font-extrabold tracking-tight text-slate-950 mt-2 sm:mt-2.5 truncate">
                     ₹{(data.businessProfile?.accountType === "product_based" ? totalSalesInr + (data.shopSales || []).reduce((acc, s) => acc + s.totalAmount, 0) : totalSalesInr).toLocaleString("en-IN")}
                   </p>
-                  <div className="flex items-center justify-between text-[11px] text-emerald-700 font-semibold mt-2 pt-2 border-t border-slate-100">
-                    <span>
+                  <div className="flex items-center justify-between text-[10px] sm:text-[11px] text-emerald-700 font-semibold mt-2 pt-2 border-t border-slate-100 gap-1">
+                    <span className="truncate">
                       {data.businessProfile?.accountType === "product_based"
                         ? `${data.sales.length} Invoices • ${(data.shopSales || []).length} POS`
                         : `${data.sales.length} Client GST Invoices`}
                     </span>
-                    <ArrowRight className="w-3.5 h-3.5 opacity-60 group-hover:translate-x-0.5 group-hover:opacity-100 transition" />
+                    <ArrowRight className="w-3.5 h-3.5 opacity-60 group-hover:translate-x-0.5 group-hover:opacity-100 transition shrink-0" />
                   </div>
                 </div>
 
                 <div
                   onClick={() => setActiveView(data.businessProfile?.accountType === "product_based" ? "inventory" : "purchases")}
-                  className="bg-white p-5 rounded-2xl border border-slate-200/90 shadow-xs cursor-pointer hover:-translate-y-0.5 hover:shadow-md hover:border-blue-300 transition-all group"
+                  className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200/90 shadow-xs cursor-pointer hover:-translate-y-0.5 hover:shadow-md hover:border-blue-300 active:scale-[0.98] transition-all group"
                 >
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold text-slate-500">
+                  <div className="flex items-center justify-between gap-1.5">
+                    <span className="text-[11px] sm:text-xs font-semibold text-slate-500 truncate">
                       {data.businessProfile?.accountType === "product_based"
                         ? "Warehouse Stock Value"
                         : "Subcontractor & POs"}
                     </span>
-                    <div className="w-8 h-8 rounded-xl bg-blue-50 border border-blue-100 flex items-center justify-center">
-                      <ShoppingCart className="w-4 h-4 text-blue-600" />
+                    <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-xl bg-blue-50 border border-blue-100 flex items-center justify-center shrink-0">
+                      <ShoppingCart className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-blue-600" />
                     </div>
                   </div>
-                  <p className="text-2xl font-extrabold tracking-tight text-slate-950 mt-2.5">
+                  <p className="text-lg sm:text-2xl font-extrabold tracking-tight text-slate-950 mt-2 sm:mt-2.5 truncate">
                     ₹{(data.businessProfile?.accountType === "product_based" ? totalInventoryValuationInr : totalPurchasesInr).toLocaleString("en-IN")}
                   </p>
-                  <div className="flex items-center justify-between text-[11px] text-blue-700 font-semibold mt-2 pt-2 border-t border-slate-100">
-                    <span>
+                  <div className="flex items-center justify-between text-[10px] sm:text-[11px] text-blue-700 font-semibold mt-2 pt-2 border-t border-slate-100 gap-1">
+                    <span className="truncate">
                       {data.businessProfile?.accountType === "product_based"
                         ? `${data.inventory.length} SKUs in Warehouses`
                         : `${data.purchases.length} Purchase Orders`}
                     </span>
-                    <ArrowRight className="w-3.5 h-3.5 opacity-60 group-hover:translate-x-0.5 group-hover:opacity-100 transition" />
+                    <ArrowRight className="w-3.5 h-3.5 opacity-60 group-hover:translate-x-0.5 group-hover:opacity-100 transition shrink-0" />
                   </div>
                 </div>
 
                 <div
                   onClick={() => setActiveView(data.businessProfile?.accountType === "product_based" ? "purchases" : "reports")}
-                  className="bg-white p-5 rounded-2xl border border-slate-200/90 shadow-xs cursor-pointer hover:-translate-y-0.5 hover:shadow-md hover:border-slate-300 transition-all group"
+                  className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200/90 shadow-xs cursor-pointer hover:-translate-y-0.5 hover:shadow-md hover:border-slate-300 active:scale-[0.98] transition-all group"
                 >
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold text-slate-500">
+                  <div className="flex items-center justify-between gap-1.5">
+                    <span className="text-[11px] sm:text-xs font-semibold text-slate-500 truncate">
                       {data.businessProfile?.accountType === "product_based"
                         ? "Restock Purchases (POs)"
                         : "Net Project Margin"}
                     </span>
-                    <div className="w-8 h-8 rounded-xl bg-slate-100 border border-slate-200 flex items-center justify-center">
+                    <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-xl bg-slate-100 border border-slate-200 flex items-center justify-center shrink-0">
                       {grossProfitInr >= 0 ? (
-                        <TrendingUp className="w-4 h-4 text-emerald-600" />
+                        <TrendingUp className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-emerald-600" />
                       ) : (
-                        <TrendingDown className="w-4 h-4 text-red-600" />
+                        <TrendingDown className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-red-600" />
                       )}
                     </div>
                   </div>
-                  <p className={`text-2xl font-extrabold tracking-tight mt-2.5 ${data.businessProfile?.accountType === "product_based" ? "text-slate-950" : grossProfitInr >= 0 ? "text-emerald-700" : "text-red-700"}`}>
+                  <p className={`text-lg sm:text-2xl font-extrabold tracking-tight mt-2 sm:mt-2.5 truncate ${data.businessProfile?.accountType === "product_based" ? "text-slate-950" : grossProfitInr >= 0 ? "text-emerald-700" : "text-red-700"}`}>
                     ₹{(data.businessProfile?.accountType === "product_based" ? totalPurchasesInr : grossProfitInr).toLocaleString("en-IN")}
                   </p>
-                  <div className="flex items-center justify-between text-[11px] text-slate-600 font-semibold mt-2 pt-2 border-t border-slate-100">
-                    <span>
+                  <div className="flex items-center justify-between text-[10px] sm:text-[11px] text-slate-600 font-semibold mt-2 pt-2 border-t border-slate-100 gap-1">
+                    <span className="truncate">
                       {data.businessProfile?.accountType === "product_based"
                         ? `${data.purchases.length} Supplier POs`
                         : "Detailed P&L Statement"}
                     </span>
-                    <ArrowRight className="w-3.5 h-3.5 opacity-60 group-hover:translate-x-0.5 group-hover:opacity-100 transition" />
+                    <ArrowRight className="w-3.5 h-3.5 opacity-60 group-hover:translate-x-0.5 group-hover:opacity-100 transition shrink-0" />
                   </div>
                 </div>
 
                 <div
                   onClick={() => setActiveView("approvals")}
-                  className="bg-gradient-to-br from-amber-50/70 to-white p-5 rounded-2xl border border-amber-200/90 shadow-xs cursor-pointer hover:-translate-y-0.5 hover:shadow-md hover:border-amber-300 transition-all group"
+                  className="bg-gradient-to-br from-amber-50/70 to-white p-3.5 sm:p-5 rounded-2xl border border-amber-200/90 shadow-xs cursor-pointer hover:-translate-y-0.5 hover:shadow-md hover:border-amber-300 active:scale-[0.98] transition-all group"
                 >
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold text-amber-900">Pending Approvals</span>
-                    <div className="w-8 h-8 rounded-xl bg-amber-100 border border-amber-200 flex items-center justify-center">
-                      <ShieldAlert className="w-4 h-4 text-amber-700" />
+                  <div className="flex items-center justify-between gap-1.5">
+                    <span className="text-[11px] sm:text-xs font-semibold text-amber-900 truncate">Pending Approvals</span>
+                    <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-xl bg-amber-100 border border-amber-200 flex items-center justify-center shrink-0">
+                      <ShieldAlert className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-700" />
                     </div>
                   </div>
-                  <p className="text-2xl font-extrabold tracking-tight text-amber-950 mt-2.5">{pendingApprovalsCount} Queued</p>
-                  <div className="flex items-center justify-between text-[11px] text-amber-800 font-bold mt-2 pt-2 border-t border-amber-200/50">
-                    <span>Review &amp; Confirm</span>
-                    <ArrowRight className="w-3.5 h-3.5 opacity-70 group-hover:translate-x-0.5 group-hover:opacity-100 transition" />
+                  <p className="text-lg sm:text-2xl font-extrabold tracking-tight text-amber-950 mt-2 sm:mt-2.5 truncate">{pendingApprovalsCount} Queued</p>
+                  <div className="flex items-center justify-between text-[10px] sm:text-[11px] text-amber-800 font-bold mt-2 pt-2 border-t border-amber-200/50 gap-1">
+                    <span className="truncate">Review &amp; Confirm</span>
+                    <ArrowRight className="w-3.5 h-3.5 opacity-70 group-hover:translate-x-0.5 group-hover:opacity-100 transition shrink-0" />
                   </div>
                 </div>
               </div>
@@ -8540,18 +8657,18 @@ function DashboardContent() {
           setModalOpen(data.businessProfile?.accountType === "product_based" ? "pos_bill" : "sale")
         }
         title={data.businessProfile?.accountType === "product_based" ? "New POS Bill" : "New Sale"}
-        className="md:hidden fixed bottom-20 right-4 z-40 w-12 h-12 rounded-full bg-slate-900 text-white shadow-xl flex items-center justify-center hover:bg-slate-800 active:scale-95 transition"
+        className="md:hidden fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] right-4 z-40 w-12 h-12 rounded-2xl bg-slate-900 text-white shadow-xl border border-slate-700/60 flex items-center justify-center hover:bg-slate-800 active:scale-95 transition"
       >
         <Plus className="w-5 h-5" />
       </button>
 
       {/* Fixed Mobile App Bottom Tab Bar */}
-      <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 px-2 py-1.5 flex items-center justify-around shadow-[0_-4px_20px_rgba(15,23,42,0.06)]">
+      <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-xl border-t border-slate-200/90 px-2 pt-1.5 pb-[calc(0.375rem+env(safe-area-inset-bottom))] flex items-center justify-around shadow-[0_-6px_24px_rgba(15,23,42,0.08)]">
         <button
           type="button"
           onClick={() => setActiveView("overview")}
-          className={`flex flex-col items-center gap-0.5 px-3 py-1 rounded-xl text-[10px] font-bold transition ${
-            activeView === "overview" ? "text-slate-950 bg-slate-100" : "text-slate-500"
+          className={`flex flex-col items-center gap-0.5 px-3 py-1.5 rounded-2xl text-[10px] font-bold transition active:scale-95 ${
+            activeView === "overview" ? "text-white bg-slate-900 shadow-xs" : "text-slate-500 hover:text-slate-900"
           }`}
         >
           <LayoutDashboard className="w-4 h-4" />
@@ -8560,8 +8677,8 @@ function DashboardContent() {
         <button
           type="button"
           onClick={() => setActiveView(data.businessProfile?.accountType === "product_based" ? "shops" : "sites")}
-          className={`flex flex-col items-center gap-0.5 px-3 py-1 rounded-xl text-[10px] font-bold transition ${
-            activeView === "shops" || activeView === "sites" ? "text-slate-950 bg-slate-100" : "text-slate-500"
+          className={`flex flex-col items-center gap-0.5 px-3 py-1.5 rounded-2xl text-[10px] font-bold transition active:scale-95 ${
+            activeView === "shops" || activeView === "sites" ? "text-white bg-slate-900 shadow-xs" : "text-slate-500 hover:text-slate-900"
           }`}
         >
           {data.businessProfile?.accountType === "product_based" ? (
@@ -8574,8 +8691,8 @@ function DashboardContent() {
         <button
           type="button"
           onClick={() => setActiveView("inventory")}
-          className={`flex flex-col items-center gap-0.5 px-3 py-1 rounded-xl text-[10px] font-bold transition ${
-            activeView === "inventory" ? "text-slate-950 bg-slate-100" : "text-slate-500"
+          className={`flex flex-col items-center gap-0.5 px-3 py-1.5 rounded-2xl text-[10px] font-bold transition active:scale-95 ${
+            activeView === "inventory" ? "text-white bg-slate-900 shadow-xs" : "text-slate-500 hover:text-slate-900"
           }`}
         >
           <Warehouse className="w-4 h-4" />
@@ -8584,8 +8701,8 @@ function DashboardContent() {
         <button
           type="button"
           onClick={() => setActiveView("ai_chat")}
-          className={`flex flex-col items-center gap-0.5 px-3 py-1 rounded-xl text-[10px] font-bold transition ${
-            activeView === "ai_chat" ? "text-indigo-700 bg-indigo-50" : "text-slate-500"
+          className={`flex flex-col items-center gap-0.5 px-3 py-1.5 rounded-2xl text-[10px] font-bold transition active:scale-95 ${
+            activeView === "ai_chat" ? "text-white bg-indigo-600 shadow-xs" : "text-slate-500 hover:text-slate-900"
           }`}
         >
           <Bot className="w-4 h-4" />
@@ -8594,14 +8711,16 @@ function DashboardContent() {
         <button
           type="button"
           onClick={() => setActiveView("approvals")}
-          className={`relative flex flex-col items-center gap-0.5 px-3 py-1 rounded-xl text-[10px] font-bold transition ${
-            activeView === "approvals" ? "text-amber-800 bg-amber-50" : "text-slate-500"
+          className={`relative flex flex-col items-center gap-0.5 px-3 py-1.5 rounded-2xl text-[10px] font-bold transition active:scale-95 ${
+            activeView === "approvals" ? "text-white bg-amber-600 shadow-xs" : "text-slate-500 hover:text-slate-900"
           }`}
         >
           <ShieldAlert className="w-4 h-4" />
           <span>Approvals</span>
           {pendingApprovalsCount > 0 && (
-            <span className="absolute top-0.5 right-2 w-4 h-4 rounded-full bg-amber-600 text-white text-[9px] flex items-center justify-center font-extrabold">
+            <span className={`absolute top-0.5 right-1.5 min-w-[16px] h-4 px-1 rounded-full text-[9px] flex items-center justify-center font-extrabold ${
+              activeView === "approvals" ? "bg-white text-amber-700" : "bg-amber-600 text-white"
+            }`}>
               {pendingApprovalsCount}
             </span>
           )}
