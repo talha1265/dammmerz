@@ -745,7 +745,7 @@ function DashboardContent() {
   // AI Chatbot State for Site Staff
   const [chatInput, setChatInput] = useState("");
   const [chatMessages, setChatMessages] = useState<
-    Array<{ sender: "user" | "ai"; text: string; time: string; queuedItem?: unknown }>
+    Array<{ sender: "user" | "ai"; text: string; time: string; queuedItem?: MockState["approvalQueue"][number] }>
   >([
     {
       sender: "ai",
