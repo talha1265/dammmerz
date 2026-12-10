@@ -83,21 +83,38 @@ function DashboardContent() {
   const authErrorParam = searchParams.get("auth_error");
   const authEmailParam = searchParams.get("email");
 
-  // CRM State with LocalStorage Persistence
+  // CRM State with Multi-Business Workspace & LocalStorage Persistence
+  const [workspaceId, setWorkspaceId] = useState<string>("default");
   const [data, setData] = useState<MockState>(initialMockState);
   const [isLoaded, setIsLoaded] = useState(false);
 
-  // Authentication & Role-Based Access State
+  // Authentication & Business Registration State
   const [currentUser, setCurrentUser] = useState<UserAccount | null>(null);
+  const [authTab, setAuthTab] = useState<"login" | "register">("login");
   const [loginUsername, setLoginUsername] = useState("");
   const [loginPassword, setLoginPassword] = useState("");
   const [loginError, setLoginError] = useState("");
   const [showLoginPassword, setShowLoginPassword] = useState(false);
+  const [regForm, setRegForm] = useState({
+    companyName: "",
+    ownerName: "",
+    email: "",
+    password: "",
+    phone: "",
+    accountType: "service_based" as BusinessAccountType,
+    businessSize: "small_local" as "small_local" | "mid_enterprise",
+  });
+  const [regLoading, setRegLoading] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
     const initWorkspace = async () => {
       try {
+        const urlWs = searchParams.get("workspace");
+        const storedWs = localStorage.getItem("dammerz_workspace_id");
+        const activeWs = (urlWs || storedWs || "default").trim() || "default";
+        setWorkspaceId(activeWs);
+
         const saved = localStorage.getItem("dammerz_crm_state");
         const savedProfileRaw = localStorage.getItem("dammerz_business_profile");
         const savedProfile = savedProfileRaw ? (JSON.parse(savedProfileRaw) as BusinessProfile) : null;
@@ -127,34 +144,50 @@ function DashboardContent() {
 
         // Hydrate multi-device state from Neon PostgreSQL & verify HTTP-only session cookie
         const [dbRes, sessionRes] = await Promise.allSettled([
-          fetch("/api/crm/state?workspace=default", { cache: "no-store" }),
+          fetch(`/api/crm/state?workspace=${encodeURIComponent(activeWs)}`, { cache: "no-store" }),
           fetch("/api/auth/session", { cache: "no-store", credentials: "include" }),
         ]);
 
-        if (!cancelled && dbRes.status === "fulfilled" && dbRes.value.ok) {
-          const dbJson = await dbRes.value.json();
-          if (dbJson.syncedFromDb && dbJson.state) {
-            const merged: MockState = {
-              ...initialMockState,
-              ...dbJson.state,
-              users: dbJson.state.users?.length ? dbJson.state.users : [defaultOwnerAccount],
-              businessProfile: savedProfile || dbJson.state.businessProfile || defaultBusinessProfile,
-            };
-            setData(merged);
-            try {
-              localStorage.setItem("dammerz_crm_state", JSON.stringify(merged));
-            } catch { }
-          }
-        }
-
+        let resolvedWs = activeWs;
         if (!cancelled && sessionRes.status === "fulfilled" && sessionRes.value.ok) {
           const sessionJson = await sessionRes.value.json();
           if (sessionJson.authenticated && sessionJson.user) {
             setCurrentUser(sessionJson.user);
+            if (sessionJson.workspaceId) {
+              resolvedWs = sessionJson.workspaceId;
+              setWorkspaceId(resolvedWs);
+              try {
+                localStorage.setItem("dammerz_workspace_id", resolvedWs);
+              } catch { }
+            }
             try {
               localStorage.setItem("dammerz_current_user", JSON.stringify(sessionJson.user));
             } catch { }
           }
+        }
+
+        let finalDbJson =
+          dbRes.status === "fulfilled" && dbRes.value.ok ? await dbRes.value.json() : null;
+
+        if (resolvedWs !== activeWs) {
+          try {
+            const wsRes = await fetch(`/api/crm/state?workspace=${encodeURIComponent(resolvedWs)}`, { cache: "no-store" });
+            if (wsRes.ok) finalDbJson = await wsRes.json();
+          } catch { }
+        }
+
+        if (!cancelled && finalDbJson?.syncedFromDb && finalDbJson.state) {
+          const merged: MockState = {
+            ...initialMockState,
+            ...finalDbJson.state,
+            users: finalDbJson.state.users?.length ? finalDbJson.state.users : [defaultOwnerAccount],
+            businessProfile: finalDbJson.state.businessProfile || savedProfile || defaultBusinessProfile,
+          };
+          setData(merged);
+          try {
+            localStorage.setItem("dammerz_crm_state", JSON.stringify(merged));
+            localStorage.setItem("dammerz_business_profile", JSON.stringify(merged.businessProfile));
+          } catch { }
         }
       } catch (e) {
         console.error("Failed to load workspace state", e);
@@ -168,7 +201,8 @@ function DashboardContent() {
     };
   }, []);
 
-  const updateStateAndPersist = (updater: (prev: MockState) => MockState) => {
+  const updateStateAndPersist = (updater: (prev: MockState) => MockState, overrideWorkspaceId?: string) => {
+    const activeWs = overrideWorkspaceId || workspaceId || "default";
     setData((prev) => {
       const next = updater(prev);
       try {
@@ -180,7 +214,7 @@ function DashboardContent() {
       fetch("/api/crm/state", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ workspaceId: "default", state: next }),
+        body: JSON.stringify({ workspaceId: activeWs, state: next }),
       }).catch((err) => console.warn("Background DB sync skipped:", err));
       return next;
     });
@@ -198,7 +232,7 @@ function DashboardContent() {
         body: JSON.stringify({
           username: loginUsername.trim(),
           password: loginPassword,
-          workspaceId: "default",
+          workspaceId,
           fallbackUsers: usersList,
         }),
       });
@@ -207,6 +241,26 @@ function DashboardContent() {
         setLoginError(result.error || "Invalid username/email or password.");
         return;
       }
+      const nextWs = result.workspaceId || workspaceId || "default";
+      setWorkspaceId(nextWs);
+      try {
+        localStorage.setItem("dammerz_workspace_id", nextWs);
+      } catch { }
+
+      // Hydrate that business workspace's state if switching accounts
+      try {
+        const wsRes = await fetch(`/api/crm/state?workspace=${encodeURIComponent(nextWs)}`, { cache: "no-store" });
+        if (wsRes.ok) {
+          const wsJson = await wsRes.json();
+          if (wsJson.syncedFromDb && wsJson.state) {
+            const merged = { ...initialMockState, ...wsJson.state };
+            setData(merged);
+            localStorage.setItem("dammerz_crm_state", JSON.stringify(merged));
+            localStorage.setItem("dammerz_business_profile", JSON.stringify(merged.businessProfile));
+          }
+        }
+      } catch { }
+
       setCurrentUser(result.user);
       try {
         localStorage.setItem("dammerz_current_user", JSON.stringify(result.user));
@@ -216,6 +270,108 @@ function DashboardContent() {
       setActiveView("overview");
     } catch {
       setLoginError("Unable to reach authentication service.");
+    }
+  };
+
+  const handleRegisterBusiness = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoginError("");
+    if (!regForm.companyName.trim() || !regForm.ownerName.trim() || !regForm.email.trim() || !regForm.password) {
+      setLoginError("Please fill all required business registration fields.");
+      return;
+    }
+    setRegLoading(true);
+    try {
+      const slug = regForm.companyName
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "")
+        .slice(0, 12) || "biz";
+      const newWsId = `biz_${slug}_${Date.now().toString(36)}`;
+      const cleanPhone = regForm.phone.trim();
+
+      const ownerUser: UserAccount = {
+        id: Date.now(),
+        name: regForm.ownerName.trim(),
+        username: regForm.email.trim().toLowerCase(),
+        password: regForm.password,
+        role: "owner",
+        assignedSite: "Head Office & All Locations",
+        phone: cleanPhone,
+        status: "active",
+        createdAt: new Date().toISOString().split("T")[0],
+      };
+
+      const newProfile: BusinessProfile = {
+        ...defaultBusinessProfile,
+        companyName: regForm.companyName.trim(),
+        ownerName: regForm.ownerName.trim(),
+        email: regForm.email.trim().toLowerCase(),
+        phone: cleanPhone,
+        accountType: regForm.accountType,
+        businessSize: regForm.businessSize,
+        onboardingCompleted: true,
+      };
+
+      const newState: MockState = {
+        ...initialMockState,
+        users: [ownerUser],
+        businessProfile: newProfile,
+      };
+
+      const saveRes = await fetch("/api/crm/state", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ workspaceId: newWsId, state: newState }),
+      });
+      if (!saveRes.ok) {
+        setLoginError("Could not register business workspace. Please try again.");
+        return;
+      }
+
+      // Sign in as the new Owner
+      const loginRes = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({
+          username: ownerUser.username,
+          password: regForm.password,
+          workspaceId: newWsId,
+          fallbackUsers: [ownerUser],
+        }),
+      });
+      const loginJson = await loginRes.json();
+
+      setWorkspaceId(newWsId);
+      setData(newState);
+      if (cleanPhone) setWhatsappOwnerPhone(cleanPhone);
+      try {
+        localStorage.setItem("dammerz_workspace_id", newWsId);
+        localStorage.setItem("dammerz_crm_state", JSON.stringify(newState));
+        localStorage.setItem("dammerz_business_profile", JSON.stringify(newProfile));
+        localStorage.setItem("dammerz_current_user", JSON.stringify(loginJson.user || ownerUser));
+      } catch { }
+
+      // If Owner entered a WhatsApp number during registration, send WhatsApp confirmation immediately
+      if (cleanPhone && cleanPhone.replace(/\D/g, "").length >= 10) {
+        fetch("/api/whatsapp/setup", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            phone: cleanPhone,
+            sendTest: true,
+            workspaceId: newWsId,
+            companyName: newProfile.companyName,
+          }),
+        }).catch(() => {});
+      }
+
+      setCurrentUser(loginJson.user || ownerUser);
+      setActiveView("whatsapp");
+    } catch {
+      setLoginError("Registration failed. Please check your connection and try again.");
+    } finally {
+      setRegLoading(false);
     }
   };
 
@@ -390,7 +546,21 @@ function DashboardContent() {
 
   // Site Staff AI Chatbot & Owner WhatsApp Setup State
   const [chatSiteId, setChatSiteId] = useState<string>("");
-  const [whatsappRoleMode, setWhatsappRoleMode] = useState<"owner" | "employee">("owner");
+  const [whatsappSyncToPhone, setWhatsappSyncToPhone] = useState(true);
+  const [isWhatsappAgentLoading, setIsWhatsappAgentLoading] = useState(false);
+  const [whatsappOwnerPhone, setWhatsappOwnerPhone] = useState<string>("");
+  const [whatsappSaving, setWhatsappSaving] = useState(false);
+  const [whatsappSetupFeedback, setWhatsappSetupFeedback] = useState<{
+    type: "success" | "warning" | "error";
+    text: string;
+  } | null>(null);
+  const [whatsappGateway, setWhatsappGateway] = useState<{
+    provider: "meta" | "sandbox";
+    verifyToken: string;
+  }>({
+    provider: "sandbox",
+    verifyToken: "dammerz_secure_webhook_verify_token",
+  });
   const [isListeningSpeech, setIsListeningSpeech] = useState(false);
 
   // Business Profile Draft & Owner Password Confirmation
@@ -412,6 +582,46 @@ function DashboardContent() {
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [selectedCalendarStaffId, setSelectedCalendarStaffId] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (activeView !== "whatsapp") return;
+    let cancelled = false;
+    fetch(`/api/whatsapp/setup?workspace=${encodeURIComponent(workspaceId)}`, { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((info) => {
+        if (!cancelled && info) {
+          setWhatsappGateway({
+            provider: info.provider || "sandbox",
+            verifyToken: info.verifyToken || "dammerz_secure_webhook_verify_token",
+          });
+          if (info.savedOwnerPhone && !whatsappOwnerPhone) {
+            setWhatsappOwnerPhone(info.savedOwnerPhone);
+          }
+        }
+      })
+      .catch(() => {});
+
+    // Keep dashboard synced with live CRM operations triggered from real WhatsApp phone
+    const syncTimer = setInterval(() => {
+      fetch(`/api/crm/state?workspace=${encodeURIComponent(workspaceId)}`, { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((dbJson) => {
+          if (!cancelled && dbJson?.syncedFromDb && dbJson?.state) {
+            setData((prev) => ({
+              ...prev,
+              ...dbJson.state,
+              users: dbJson.state.users?.length ? dbJson.state.users : prev.users,
+            }));
+          }
+        })
+        .catch(() => {});
+    }, 12000);
+
+    return () => {
+      cancelled = true;
+      clearInterval(syncTimer);
+    };
+  }, [activeView]);
 
   const todayIsoDate = new Date().toISOString().split("T")[0];
   const currentYearMonth = todayIsoDate.slice(0, 7);
@@ -466,13 +676,13 @@ function DashboardContent() {
       staff: prev.staff.map((st) =>
         st.id === staffId
           ? {
-              ...st,
-              attendanceToday: dateKey === todayIsoDate ? status : st.attendanceToday,
-              attendanceLog: {
-                ...(st.attendanceLog || {}),
-                [dateKey]: status,
-              },
-            }
+            ...st,
+            attendanceToday: dateKey === todayIsoDate ? status : st.attendanceToday,
+            attendanceLog: {
+              ...(st.attendanceLog || {}),
+              [dateKey]: status,
+            },
+          }
           : st
       ),
     }));
@@ -762,14 +972,14 @@ function DashboardContent() {
     Array<{ from: string; text: string; time: string; isOwner: boolean }>
   >([
     {
-      from: "+91 98112 34567 (Owner)",
-      text: "Show me today's labor and cement stock across all sites",
+      from: "Owner",
+      text: "Show me today's sales and stock status",
       time: "10:15 AM",
       isOwner: true,
     },
     {
-      from: "DAMMERZ AI BOT",
-      text: "📊 Executive Summary: All systems live. Ready to receive site supervisor reports or direct owner updates.",
+      from: "DAMMERZ WHATSAPP AGENT",
+      text: "📊 Connect your WhatsApp number above to receive your live CRM welcome message & manage sales, stock, attendance, and approvals from WhatsApp.",
       time: "10:15 AM",
       isOwner: false,
     },
@@ -877,8 +1087,8 @@ function DashboardContent() {
                     category: itemNameRaw.toLowerCase().includes("steel")
                       ? "TMT Steel"
                       : itemNameRaw.toLowerCase().includes("cement")
-                      ? "Cement"
-                      : "Materials",
+                        ? "Cement"
+                        : "Materials",
                     unit: unitStr,
                     currentStock: newStock,
                     minThreshold: Math.max(10, Math.round(qty * 0.2)),
@@ -895,16 +1105,16 @@ function DashboardContent() {
                 statusFromDetails === "absent" || /\b(absent|chutti|nahi aaya)\b/i.test(rawAndSummary)
                   ? "absent"
                   : statusFromDetails === "half_day" || /\b(half\s*day|aadha din)\b/i.test(rawAndSummary)
-                  ? "half_day"
-                  : "present";
+                    ? "half_day"
+                    : "present";
 
               const dayFromDetails = Number(details.dayOfMonth || 0);
               const dayRegexMatch = rawAndSummary.match(/(\d{1,2})\s*(?:tareek|tarikh|tareekh|date|th|st|nd|rd)/i);
               const parsedDay = dayFromDetails >= 1 && dayFromDetails <= 31
                 ? dayFromDetails
                 : dayRegexMatch
-                ? Number(dayRegexMatch[1])
-                : 0;
+                  ? Number(dayRegexMatch[1])
+                  : 0;
               const targetDateKey =
                 parsedDay >= 1 && parsedDay <= 31
                   ? `${currentYearMonth}-${String(parsedDay).padStart(2, "0")}`
@@ -924,13 +1134,13 @@ function DashboardContent() {
                 updatedStaff = prev.staff.map((st) =>
                   st.id === matchedStaff.id
                     ? {
-                        ...st,
-                        attendanceToday: targetDateKey === todayIsoDate ? targetStatus : st.attendanceToday,
-                        attendanceLog: {
-                          ...(st.attendanceLog || {}),
-                          [targetDateKey]: targetStatus,
-                        },
-                      }
+                      ...st,
+                      attendanceToday: targetDateKey === todayIsoDate ? targetStatus : st.attendanceToday,
+                      attendanceLog: {
+                        ...(st.attendanceLog || {}),
+                        [targetDateKey]: targetStatus,
+                      },
+                    }
                     : st
                 );
               } else {
@@ -1127,6 +1337,7 @@ function DashboardContent() {
           submitterRole: subRole,
           siteId: chosen.id,
           siteName: chosen.name,
+          ownerPhone: data.businessProfile?.phone,
         }),
       });
       const result = await res.json();
@@ -1154,185 +1365,204 @@ function DashboardContent() {
     }
   };
 
-  // 3. Handle WhatsApp simulator
+  // 3. Handle WhatsApp AI Agent Chat (Owner <-> WhatsApp AI Agent)
   const handleSendWhatsApp = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!whatsappInput.trim()) return;
+    if (!whatsappInput.trim() || isWhatsappAgentLoading) return;
 
     const msg = whatsappInput.trim();
+    const ownerPhone = whatsappOwnerPhone || data.businessProfile?.phone || "";
     setWhatsappInput("");
     setWhatsappLogs((prev) => [
       ...prev,
       {
-        from:
-          whatsappRoleMode === "employee"
-            ? "+91 99100 55667 (Employee / Staff)"
-            : `${data.businessProfile?.phone || "+91 98112 34567"} (Owner)`,
+        from: `${ownerPhone || "Owner"} (You)`,
         text: msg,
         time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-        isOwner: whatsappRoleMode === "owner",
+        isOwner: true,
       },
     ]);
 
-    if (whatsappRoleMode === "employee") {
-      try {
-        const targetLoc =
-          data.businessProfile?.accountType === "product_based"
-            ? (data.shops?.[0] || { id: 1, name: "Main Shop" })
-            : (data.sites?.[0] || { id: 1, name: "Main Site" });
-        const res = await fetch("/api/ai/chat", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            message: msg,
-            submitterName: "WhatsApp Staff",
-            submitterRole: "EMPLOYEE",
-            siteId: targetLoc.id,
-            siteName: targetLoc.name,
-          }),
-        });
-        const result = await res.json();
-        if (result.success && result.queuedItem) {
-          updateStateAndPersist((prev) => ({
-            ...prev,
-            approvalQueue: [result.queuedItem, ...prev.approvalQueue],
-          }));
-          setWhatsappLogs((prev) => [
-            ...prev,
-            {
-              from: "DAMMERZ AI BOT",
-              text: `🤖 Gemini Analyzed Employee Update:\n• Type: ${result.queuedItem.entityType.toUpperCase()}\n• Summary: ${result.queuedItem.summary}\n• Request ID: #${result.queuedItem.id}\n\n📲 Owner Alert Sent! Reply APPROVE ${result.queuedItem.id} in Owner Mode to commit to database.`,
-              time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-              isOwner: false,
-            },
-          ]);
-        }
-      } catch (err) {
-        console.error(err);
-      }
-      return;
-    }
-
-    if (/^APPROVE\s+ALL$/i.test(msg)) {
-      if (currentUser?.role !== "owner") {
-        setTimeout(() => {
-          setWhatsappLogs((prev) => [
-            ...prev,
-            {
-              from: "DAMMERZ AI BOT",
-              text: "⛔ Restricted Action: Only the Owner login can approve pending requests.",
-              time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-              isOwner: false,
-            },
-          ]);
-        }, 300);
-        return;
-      }
-      const pendingItems = data.approvalQueue.filter((q) => q.status === "pending");
-      pendingItems.forEach((q) => handleApprovalAction(q.id, "approve"));
-      setTimeout(() => {
-        setWhatsappLogs((prev) => [
-          ...prev,
-          {
-            from: "DAMMERZ AI BOT",
-            text: `✅ Batch Confirmed: All ${pendingItems.length} pending site supervisor updates have been APPROVED and written to live PostgreSQL tables!`,
-            time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-            isOwner: false,
-          },
-        ]);
-      }, 500);
-      return;
-    }
-
-    const approveMatch = msg.match(/^APPROVE\s+(\d+)/i);
-    if (approveMatch) {
-      if (currentUser?.role !== "owner") {
-        setTimeout(() => {
-          setWhatsappLogs((prev) => [
-            ...prev,
-            {
-              from: "DAMMERZ AI BOT",
-              text: "⛔ Restricted Action: Only the Owner login can approve pending requests.",
-              time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-              isOwner: false,
-            },
-          ]);
-        }, 300);
-        return;
-      }
-      const id = parseInt(approveMatch[1], 10);
-      handleApprovalAction(id, "approve");
-      setTimeout(() => {
-        setWhatsappLogs((prev) => [
-          ...prev,
-          {
-            from: "DAMMERZ AI BOT",
-            text: `✅ Status Updated: Request #${id} has been APPROVED and committed to the live database. Inventory & logs synced.`,
-            time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-            isOwner: false,
-          },
-        ]);
-      }, 500);
-      return;
-    }
-
-    if (/^REPORT|SUMMARY$/i.test(msg)) {
-      setTimeout(() => {
-        setWhatsappLogs((prev) => [
-          ...prev,
-          {
-            from: "DAMMERZ AI BOT",
-            text: `📊 Real-Time Executive Financial Summary:\n• Billed Sales: ₹${totalSalesInr.toLocaleString("en-IN")}\n• Vendor Purchases: ₹${totalPurchasesInr.toLocaleString("en-IN")}\n• Net Gross Margin: ₹${grossProfitInr.toLocaleString("en-IN")}\n• Active Labor On-Site: ${totalLaborActive} Workers\n• Pending Approvals: ${pendingApprovalsCount} Queued`,
-            time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-            isOwner: false,
-          },
-        ]);
-      }, 500);
-      return;
-    }
-
-    if (/^STATUS|INVENTORY$/i.test(msg)) {
-      const lowStockItems = data.inventory.filter((i) => i.currentStock <= i.minThreshold);
-      setTimeout(() => {
-        setWhatsappLogs((prev) => [
-          ...prev,
-          {
-            from: "DAMMERZ AI BOT",
-            text: `🏗️ Sites & Materials Health Status:\n• Active Projects: ${data.sites.length} Sites\n• Critical/Low Stock Alerts: ${lowStockItems.length} items (${lowStockItems.map((i) => i.name).join(", ") || "All Stock Healthy"})\n• Pending Supervisor Logs: ${pendingApprovalsCount} awaiting your approval.`,
-            time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-            isOwner: false,
-          },
-        ]);
-      }, 500);
-      return;
-    }
-
-    if (/^EXPENSES|PURCHASES$/i.test(msg)) {
-      setTimeout(() => {
-        setWhatsappLogs((prev) => [
-          ...prev,
-          {
-            from: "DAMMERZ AI BOT",
-            text: `💰 Material Procurement & Expense Log:\n• Total PO Outflow: ₹${totalPurchasesInr.toLocaleString("en-IN")}\n• Total PO Count: ${data.purchases.length} Purchase Orders\n• Recent Vendor: ${data.purchases[0]?.vendorName || "None"} (₹${data.purchases[0]?.totalAmount?.toLocaleString("en-IN") || 0})`,
-            time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-            isOwner: false,
-          },
-        ]);
-      }, 500);
-      return;
-    }
-
-    setTimeout(() => {
+    const pushBotReply = (replyText: string) => {
       setWhatsappLogs((prev) => [
         ...prev,
         {
-          from: "DAMMERZ AI BOT",
-          text: `Roger that, Boss! Received: "${msg}". Data verified and synced across site database.`,
+          from: "DAMMERZ WHATSAPP AGENT",
+          text: replyText,
           time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
           isOwner: false,
         },
       ]);
-    }, 600);
+    };
+
+    if (/^APPROVE\s+ALL$/i.test(msg)) {
+      if (currentUser?.role !== "owner") {
+        pushBotReply("⛔ Restricted Action: Only the Owner login can approve pending requests.");
+        return;
+      }
+      const pendingItems = data.approvalQueue.filter((q) => q.status === "pending");
+      pendingItems.forEach((q) => handleApprovalAction(q.id, "approve"));
+      pushBotReply(`✅ Batch Confirmed: All ${pendingItems.length} pending requests have been APPROVED and synced to your live database!`);
+      return;
+    }
+
+    const approveMatch = msg.match(/^APPROVE\s+#?(\d+)/i);
+    if (approveMatch) {
+      if (currentUser?.role !== "owner") {
+        pushBotReply("⛔ Restricted Action: Only the Owner login can approve pending requests.");
+        return;
+      }
+      const id = parseInt(approveMatch[1], 10);
+      handleApprovalAction(id, "approve");
+      pushBotReply(`✅ Status Updated: Request #${id} has been APPROVED and committed to the live database.`);
+      return;
+    }
+
+    const rejectMatch = msg.match(/^REJECT\s+#?(\d+)/i);
+    if (rejectMatch) {
+      if (currentUser?.role !== "owner") {
+        pushBotReply("⛔ Restricted Action: Only the Owner login can decline pending requests.");
+        return;
+      }
+      const id = parseInt(rejectMatch[1], 10);
+      handleApprovalAction(id, "reject");
+      pushBotReply(`❌ Status Updated: Request #${id} has been DECLINED.`);
+      return;
+    }
+
+    // Route through live Gemini WhatsApp AI Agent (& optionally send to connected WhatsApp phone)
+    setIsWhatsappAgentLoading(true);
+    try {
+      const lowStockNames = data.inventory
+        .filter((i) => i.currentStock <= i.minThreshold)
+        .map((i) => `${i.name} (${i.currentStock} ${i.unit})`);
+      const res = await fetch("/api/whatsapp/agent", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          message: msg,
+          ownerPhone,
+          sendToWhatsapp: whatsappSyncToPhone && Boolean(ownerPhone),
+          crmContext: {
+            companyName: data.businessProfile?.companyName,
+            totalSalesInr,
+            totalPurchasesInr,
+            inventoryCount: data.inventory.length,
+            staffCount: data.staff.length,
+            inventoryNames: data.inventory.map((i) => `${i.name} (${i.currentStock} ${i.unit})`),
+            staffNames: data.staff.map((s) => `${s.name} (${s.attendanceToday})`),
+            lowStockNames,
+            pendingApprovals: data.approvalQueue
+              .filter((q) => q.status === "pending")
+              .map((q) => ({ id: q.id, summary: q.summary, entityType: q.entityType })),
+          },
+        }),
+      });
+      const result = await res.json();
+      if (result.success && result.reply) {
+        const mut = result.mutation;
+        if (mut && mut.action && mut.action !== "none") {
+          const loc =
+            data.businessProfile?.accountType === "product_based"
+              ? data.shops?.[0] || { id: 1, name: data.businessProfile?.companyName || "Main Shop" }
+              : data.sites?.[0] || { id: 1, name: data.businessProfile?.companyName || "Main Site" };
+
+          if (mut.action === "add_inventory" && mut.itemName) {
+            const qty = Number(mut.quantity) || 1;
+            const unitStr = mut.unit || "Units";
+            const itemLower = mut.itemName.toLowerCase();
+            updateStateAndPersist((prev) => {
+              const idx = prev.inventory.findIndex((i) => i.name.toLowerCase().includes(itemLower));
+              if (idx >= 0) {
+                const copy = [...prev.inventory];
+                copy[idx] = { ...copy[idx], currentStock: copy[idx].currentStock + qty };
+                return { ...prev, inventory: copy };
+              }
+              return {
+                ...prev,
+                inventory: [
+                  {
+                    id: Date.now(),
+                    siteId: loc.id,
+                    siteName: loc.name,
+                    name: mut.itemName!,
+                    category: itemLower.includes("steel") ? "TMT Steel" : itemLower.includes("cement") ? "Cement" : "Materials",
+                    unit: unitStr,
+                    currentStock: qty,
+                    minThreshold: Math.max(10, Math.round(qty * 0.2)),
+                    unitCost: Number(mut.unitCost) || 400,
+                    status: "healthy" as const,
+                  },
+                  ...prev.inventory,
+                ],
+              };
+            });
+          } else if (mut.action === "add_sale" && (mut.amount || mut.itemsSummary)) {
+            const totalAmt = Number(mut.amount) || 0;
+            const baseAmt = Math.round(totalAmt / 1.18);
+            const gstAmt = totalAmt - baseAmt;
+            updateStateAndPersist((prev) => ({
+              ...prev,
+              sales: [
+                {
+                  id: Date.now(),
+                  siteId: loc.id,
+                  siteName: loc.name,
+                  invoiceNumber: `INV-${String(Date.now()).slice(-4)}`,
+                  clientName: mut.partyName || "WhatsApp Customer",
+                  amount: baseAmt,
+                  taxGst: gstAmt,
+                  totalAmount: totalAmt,
+                  paymentStatus: "paid",
+                  dueDate: new Date().toISOString().split("T")[0],
+                },
+                ...prev.sales,
+              ],
+            }));
+          } else if (mut.action === "add_purchase" && (mut.amount || mut.itemsSummary)) {
+            const totalAmt = Number(mut.amount) || 0;
+            updateStateAndPersist((prev) => ({
+              ...prev,
+              purchases: [
+                {
+                  id: Date.now(),
+                  siteId: loc.id,
+                  siteName: loc.name,
+                  poNumber: `PO-${String(Date.now()).slice(-4)}`,
+                  vendorName: mut.partyName || "Supplier",
+                  vendorGstin: "07AAACS0000F1Z0",
+                  itemsSummary: mut.itemsSummary || "Materials via WhatsApp Agent",
+                  totalAmount: totalAmt,
+                  paymentStatus: "pending",
+                  deliveryStatus: "delivered",
+                },
+                ...prev.purchases,
+              ],
+            }));
+          } else if (mut.action === "mark_attendance" && mut.staffName) {
+            const targetLower = mut.staffName.toLowerCase();
+            const status = mut.attendanceStatus || "present";
+            const matched = data.staff.find((s) => s.name.toLowerCase().includes(targetLower));
+            if (matched) {
+              handleSetStaffAttendance(matched.id, todayIsoDate, status);
+            }
+          }
+        }
+
+        const suffix = result.deliveredToPhone
+          ? `\n\n📲 Sent to your WhatsApp (${ownerPhone})`
+          : result.deliveryError
+          ? `\n\n⚠️ WhatsApp delivery note: ${result.deliveryError}`
+          : "";
+        pushBotReply(`${result.reply}${suffix}`);
+      } else {
+        pushBotReply(`⚠️ ${result.error || "Unable to reach WhatsApp AI Agent."}`);
+      }
+    } catch {
+      pushBotReply("⚠️ Network error reaching WhatsApp AI Agent.");
+    } finally {
+      setIsWhatsappAgentLoading(false);
+    }
   };
 
   // 4. Run Market Research Agent
@@ -1931,10 +2161,128 @@ function DashboardContent() {
             </div>
             <h1 className="text-2xl font-extrabold tracking-tight text-slate-950">DAMMERZ CRM</h1>
             <p className="text-xs text-slate-500">
-              Sign in with your Owner, Project Manager, Manager, Site Engineer, or Supervisor credentials.
+              {authTab === "login"
+                ? "Sign in with your Owner, Manager, Site Engineer, or Supervisor credentials."
+                : "Register your business workspace & connect your Owner WhatsApp AI Agent."}
             </p>
           </div>
 
+          <div className="grid grid-cols-2 p-1 rounded-xl bg-slate-100 text-xs font-bold">
+            <button
+              type="button"
+              onClick={() => {
+                setAuthTab("login");
+                setLoginError("");
+              }}
+              className={`py-2 rounded-lg transition ${authTab === "login" ? "bg-white text-slate-950 shadow-xs" : "text-slate-500 hover:text-slate-800"}`}
+            >
+              Sign In
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setAuthTab("register");
+                setLoginError("");
+              }}
+              className={`py-2 rounded-lg transition ${authTab === "register" ? "bg-white text-slate-950 shadow-xs" : "text-slate-500 hover:text-slate-800"}`}
+            >
+              Register Business
+            </button>
+          </div>
+
+          {authTab === "register" ? (
+            <form onSubmit={handleRegisterBusiness} className="space-y-3 text-xs">
+              {loginError && (
+                <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 font-semibold flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 shrink-0" />
+                  <span>{loginError}</span>
+                </div>
+              )}
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Business Name *</label>
+                  <input
+                    required
+                    type="text"
+                    placeholder="e.g. Sharma Traders"
+                    value={regForm.companyName}
+                    onChange={(e) => setRegForm({ ...regForm, companyName: e.target.value })}
+                    className="w-full px-3 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Owner Name *</label>
+                  <input
+                    required
+                    type="text"
+                    placeholder="e.g. Rajesh Sharma"
+                    value={regForm.ownerName}
+                    onChange={(e) => setRegForm({ ...regForm, ownerName: e.target.value })}
+                    className="w-full px-3 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Owner Email / Login ID *</label>
+                <input
+                  required
+                  type="email"
+                  placeholder="rajesh@sharmatraders.in"
+                  value={regForm.email}
+                  onChange={(e) => setRegForm({ ...regForm, email: e.target.value })}
+                  className="w-full px-3 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Password *</label>
+                  <input
+                    required
+                    type="password"
+                    placeholder="Create password"
+                    value={regForm.password}
+                    onChange={(e) => setRegForm({ ...regForm, password: e.target.value })}
+                    className="w-full px-3 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">WhatsApp Number</label>
+                  <input
+                    type="tel"
+                    placeholder="+91 98XXXXXXXX"
+                    value={regForm.phone}
+                    onChange={(e) => setRegForm({ ...regForm, phone: e.target.value })}
+                    className="w-full px-3 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setRegForm({ ...regForm, businessSize: "small_local", accountType: "product_based" })}
+                  className={`p-2.5 rounded-xl border text-left transition ${regForm.businessSize === "small_local" ? "bg-emerald-50 border-emerald-500 text-emerald-950" : "border-slate-200 text-slate-700"}`}
+                >
+                  <div className="font-bold">Shop / Local Store</div>
+                  <div className="text-[10px] opacity-75">Simple POS, Stock &amp; Staff</div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRegForm({ ...regForm, businessSize: "mid_enterprise", accountType: "service_based" })}
+                  className={`p-2.5 rounded-xl border text-left transition ${regForm.businessSize === "mid_enterprise" ? "bg-blue-50 border-blue-500 text-blue-950" : "border-slate-200 text-slate-700"}`}
+                >
+                  <div className="font-bold">Contractors / Mid-Size</div>
+                  <div className="text-[10px] opacity-75">Sites, Tenders &amp; Full Suite</div>
+                </button>
+              </div>
+              <button
+                type="submit"
+                disabled={regLoading}
+                className="w-full py-3 rounded-xl bg-[#075E54] text-white font-bold text-sm hover:bg-[#064e46] transition shadow-sm disabled:opacity-50"
+              >
+                {regLoading ? "Creating Workspace..." : "Register & Open WhatsApp Setup"}
+              </button>
+            </form>
+          ) : (
           <form onSubmit={handleLogin} className="space-y-4 text-xs">
             {(loginError || authErrorParam) && (
               <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 font-semibold flex items-center gap-2">
@@ -1944,10 +2292,10 @@ function DashboardContent() {
                     (authErrorParam === "google_not_configured"
                       ? "Google OAuth is not configured yet. Add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in .env."
                       : authErrorParam === "google_unregistered"
-                      ? `Google email (${authEmailParam || ""}) is not registered in Team Logins. Ask the Owner to add this email first.`
-                      : authErrorParam === "account_disabled"
-                      ? "This login has been disabled by the Owner."
-                      : "Google sign-in failed. Please try again.")}
+                        ? `Google email (${authEmailParam || ""}) is not registered in Team Logins. Ask the Owner to add this email first.`
+                        : authErrorParam === "account_disabled"
+                          ? "This login has been disabled by the Owner."
+                          : "Google sign-in failed. Please try again.")}
                 </span>
               </div>
             )}
@@ -2014,6 +2362,7 @@ function DashboardContent() {
               <span>Continue with Google</span>
             </a>
           </form>
+          )}
 
           <div className="pt-4 border-t border-slate-100 space-y-2.5">
             <p className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
@@ -2077,22 +2426,20 @@ function DashboardContent() {
           <div className="bg-white rounded-3xl border border-slate-200 px-8 py-7 shadow-2xl max-w-sm w-full text-center space-y-3 animate-crm-pop-in">
             <div className="relative w-16 h-16 mx-auto flex items-center justify-center">
               <span
-                className={`absolute inset-0 rounded-full animate-crm-pulse-ring ${
-                  motionConfirm.type === "approved" || motionConfirm.type === "saved"
-                    ? "bg-emerald-400/40"
-                    : motionConfirm.type === "declined"
+                className={`absolute inset-0 rounded-full animate-crm-pulse-ring ${motionConfirm.type === "approved" || motionConfirm.type === "saved"
+                  ? "bg-emerald-400/40"
+                  : motionConfirm.type === "declined"
                     ? "bg-red-400/40"
                     : "bg-indigo-400/40"
-                }`}
+                  }`}
               />
               <div
-                className={`relative w-16 h-16 rounded-full flex items-center justify-center shadow-lg ${
-                  motionConfirm.type === "approved" || motionConfirm.type === "saved"
-                    ? "bg-emerald-600 text-white"
-                    : motionConfirm.type === "declined"
+                className={`relative w-16 h-16 rounded-full flex items-center justify-center shadow-lg ${motionConfirm.type === "approved" || motionConfirm.type === "saved"
+                  ? "bg-emerald-600 text-white"
+                  : motionConfirm.type === "declined"
                     ? "bg-red-600 text-white"
                     : "bg-indigo-600 text-white"
-                }`}
+                  }`}
               >
                 {motionConfirm.type === "approved" || motionConfirm.type === "saved" ? (
                   <svg className="w-8 h-8" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
@@ -2107,13 +2454,12 @@ function DashboardContent() {
             </div>
             <div className="space-y-1">
               <p
-                className={`text-[11px] font-extrabold tracking-widest uppercase ${
-                  motionConfirm.type === "approved" || motionConfirm.type === "saved"
-                    ? "text-emerald-700"
-                    : motionConfirm.type === "declined"
+                className={`text-[11px] font-extrabold tracking-widest uppercase ${motionConfirm.type === "approved" || motionConfirm.type === "saved"
+                  ? "text-emerald-700"
+                  : motionConfirm.type === "declined"
                     ? "text-red-700"
                     : "text-indigo-700"
-                }`}
+                  }`}
               >
                 {motionConfirm.title}
               </p>
@@ -2134,145 +2480,145 @@ function DashboardContent() {
       {/* Top Application Bar */}
       <header className="sticky top-0 z-40 bg-white/90 backdrop-blur-lg border-b border-slate-200/90 pt-[env(safe-area-inset-top)]">
         <div className="h-14 flex items-center justify-between px-3.5 sm:px-6 gap-2 sm:gap-4">
-        <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
-          <button
-            type="button"
-            onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-            className="md:hidden w-9 h-9 rounded-xl border border-slate-200/90 bg-slate-50 text-slate-700 hover:bg-slate-100 active:scale-95 transition flex items-center justify-center shrink-0"
-            aria-label="Toggle Menu"
-          >
-            {mobileMenuOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
-          </button>
-          <Link href="/" className="flex items-center gap-2 sm:gap-2.5 shrink-0 min-w-0">
-            <div className="w-8 h-8 rounded-xl bg-slate-900 flex items-center justify-center text-white font-bold text-sm shadow-xs shrink-0">
-              <Building2 className="w-4 h-4" />
-            </div>
-            <div className="min-w-0">
-              <span className="font-extrabold tracking-tight text-slate-950 text-sm sm:text-base whitespace-nowrap block leading-tight">
-                DAMMERZ<span className="hidden xs:inline sm:inline"> CRM</span>
-              </span>
-              <span className="sm:hidden text-[10px] font-semibold text-slate-500 block leading-none truncate max-w-[130px]">
-                {data.businessProfile?.companyName || (data.businessProfile?.accountType === "product_based" ? "Retail & Stock" : "Service & Sites")}
-              </span>
-            </div>
-          </Link>
-          <span className="hidden sm:inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full bg-slate-100 text-slate-700 font-semibold border border-slate-200 whitespace-nowrap shrink-0">
-            {data.businessProfile?.accountType === "product_based" ? (
-              <>
-                <Store className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                <span>Product-Based</span>
-              </>
-            ) : (
-              <>
-                <HardHat className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-                <span>Service-Based</span>
-              </>
-            )}
-          </span>
-          {userRole === "owner" && (
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
             <button
-              onClick={() => {
-                setProfileDraft(data.businessProfile || defaultBusinessProfile);
-                setProfileConfirmPassword("");
-                setProfileConfirmError("");
-                setModalOpen("business_profile");
-              }}
-              className="hidden md:inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-lg bg-blue-50 text-blue-700 font-semibold border border-blue-200 hover:bg-blue-100 transition whitespace-nowrap max-w-[200px] truncate"
+              type="button"
+              onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
+              className="md:hidden w-9 h-9 rounded-xl border border-slate-200/90 bg-slate-50 text-slate-700 hover:bg-slate-100 active:scale-95 transition flex items-center justify-center shrink-0"
+              aria-label="Toggle Menu"
             >
-              <span className="truncate">{data.businessProfile?.companyName || "Business Profile"}</span>
+              {mobileMenuOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
             </button>
-          )}
-        </div>
+            <Link href="/" className="flex items-center gap-2 sm:gap-2.5 shrink-0 min-w-0">
+              <div className="w-8 h-8 rounded-xl bg-slate-900 flex items-center justify-center text-white font-bold text-sm shadow-xs shrink-0">
+                <Building2 className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <span className="font-extrabold tracking-tight text-slate-950 text-sm sm:text-base whitespace-nowrap block leading-tight">
+                  DAMMERZ<span className="hidden xs:inline sm:inline"> CRM</span>
+                </span>
+                <span className="sm:hidden text-[10px] font-semibold text-slate-500 block leading-none truncate max-w-[130px]">
+                  {data.businessProfile?.companyName || (data.businessProfile?.accountType === "product_based" ? "Retail & Stock" : "Service & Sites")}
+                </span>
+              </div>
+            </Link>
+            <span className="hidden sm:inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full bg-slate-100 text-slate-700 font-semibold border border-slate-200 whitespace-nowrap shrink-0">
+              {data.businessProfile?.accountType === "product_based" ? (
+                <>
+                  <Store className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                  <span>Product-Based</span>
+                </>
+              ) : (
+                <>
+                  <HardHat className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                  <span>Service-Based</span>
+                </>
+              )}
+            </span>
+            {userRole === "owner" && (
+              <button
+                onClick={() => {
+                  setProfileDraft(data.businessProfile || defaultBusinessProfile);
+                  setProfileConfirmPassword("");
+                  setProfileConfirmError("");
+                  setModalOpen("business_profile");
+                }}
+                className="hidden md:inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-lg bg-blue-50 text-blue-700 font-semibold border border-blue-200 hover:bg-blue-100 transition whitespace-nowrap max-w-[200px] truncate"
+              >
+                <span className="truncate">{data.businessProfile?.companyName || "Business Profile"}</span>
+              </button>
+            )}
+          </div>
 
-        {/* Global Controls */}
-        <div className="flex items-center gap-2.5 shrink-0">
-          {/* Site / Shop Selector — Adapted to Business Profile Type */}
-          <div className="relative hidden sm:block">
-            <div className="flex items-center gap-2 bg-slate-50 border border-slate-200/90 hover:border-slate-300 px-3 py-1.5 rounded-xl shadow-xs transition whitespace-nowrap">
-              <Layers className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-              <span className="text-xs text-slate-500 font-medium">
-                {data.businessProfile?.accountType === "product_based" ? "Shop:" : "Site:"}
-              </span>
-              <div className="relative flex items-center min-w-[140px]">
-                {data.businessProfile?.accountType === "product_based" ? (
-                  <ModernSelect
-                    value={selectedShopFilter}
-                    onChange={(e) =>
-                      setSelectedShopFilter(e.target.value === "all" ? "all" : Number(e.target.value))
-                    }
-                    className="bg-transparent pr-1 text-xs font-bold text-slate-900 focus:outline-none"
-                  >
-                    <option value="all">All Shops ({(data.shops || []).length})</option>
-                    {(data.shops || []).map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.name} ({s.code})
-                      </option>
-                    ))}
-                  </ModernSelect>
-                ) : (
-                  <ModernSelect
-                    value={selectedSiteFilter}
-                    onChange={(e) =>
-                      setSelectedSiteFilter(e.target.value === "all" ? "all" : Number(e.target.value))
-                    }
-                    className="bg-transparent pr-1 text-xs font-bold text-slate-900 focus:outline-none"
-                  >
-                    <option value="all">All Sites ({data.sites.length})</option>
-                    {data.sites.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.name} ({s.code})
-                      </option>
-                    ))}
-                  </ModernSelect>
-                )}
+          {/* Global Controls */}
+          <div className="flex items-center gap-2.5 shrink-0">
+            {/* Site / Shop Selector — Adapted to Business Profile Type */}
+            <div className="relative hidden sm:block">
+              <div className="flex items-center gap-2 bg-slate-50 border border-slate-200/90 hover:border-slate-300 px-3 py-1.5 rounded-xl shadow-xs transition whitespace-nowrap">
+                <Layers className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                <span className="text-xs text-slate-500 font-medium">
+                  {data.businessProfile?.accountType === "product_based" ? "Shop:" : "Site:"}
+                </span>
+                <div className="relative flex items-center min-w-[140px]">
+                  {data.businessProfile?.accountType === "product_based" ? (
+                    <ModernSelect
+                      value={selectedShopFilter}
+                      onChange={(e) =>
+                        setSelectedShopFilter(e.target.value === "all" ? "all" : Number(e.target.value))
+                      }
+                      className="bg-transparent pr-1 text-xs font-bold text-slate-900 focus:outline-none"
+                    >
+                      <option value="all">All Shops ({(data.shops || []).length})</option>
+                      {(data.shops || []).map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.name} ({s.code})
+                        </option>
+                      ))}
+                    </ModernSelect>
+                  ) : (
+                    <ModernSelect
+                      value={selectedSiteFilter}
+                      onChange={(e) =>
+                        setSelectedSiteFilter(e.target.value === "all" ? "all" : Number(e.target.value))
+                      }
+                      className="bg-transparent pr-1 text-xs font-bold text-slate-900 focus:outline-none"
+                    >
+                      <option value="all">All Sites ({data.sites.length})</option>
+                      {data.sites.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.name} ({s.code})
+                        </option>
+                      ))}
+                    </ModernSelect>
+                  )}
+                </div>
               </div>
             </div>
-          </div>
 
-          {/* Pending Approvals Alert Pill (hidden on xs mobile since Bottom Tab Bar has Approvals) */}
-          <button
-            onClick={() => setActiveView("approvals")}
-            className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100 transition"
-          >
-            <ShieldAlert className="w-3.5 h-3.5 text-amber-600" />
-            <span>Approvals</span>
-            <span className="w-4 h-4 rounded-full bg-amber-600 text-white flex items-center justify-center text-[10px]">
-              {pendingApprovalsCount}
-            </span>
-          </button>
+            {/* Pending Approvals Alert Pill (hidden on xs mobile since Bottom Tab Bar has Approvals) */}
+            <button
+              onClick={() => setActiveView("approvals")}
+              className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100 transition"
+            >
+              <ShieldAlert className="w-3.5 h-3.5 text-amber-600" />
+              <span>Approvals</span>
+              <span className="w-4 h-4 rounded-full bg-amber-600 text-white flex items-center justify-center text-[10px]">
+                {pendingApprovalsCount}
+              </span>
+            </button>
 
-          {/* Active Profile Indicator & Logout */}
-          <div className="flex items-center gap-2.5 pl-2 border-l border-slate-200">
-            <div className={`w-7 h-7 rounded-full text-white flex items-center justify-center text-xs font-bold ${userRole === "owner" ? "bg-slate-900" : "bg-blue-600"
-              }`}>
-              {(currentUser?.name || "U").split(" ").map((w) => w[0]).join("").slice(0, 2).toUpperCase()}
+            {/* Active Profile Indicator & Logout */}
+            <div className="flex items-center gap-2.5 pl-2 border-l border-slate-200">
+              <div className={`w-7 h-7 rounded-full text-white flex items-center justify-center text-xs font-bold ${userRole === "owner" ? "bg-slate-900" : "bg-blue-600"
+                }`}>
+                {(currentUser?.name || "U").split(" ").map((w) => w[0]).join("").slice(0, 2).toUpperCase()}
+              </div>
+              <div className="hidden lg:block text-left">
+                <p className="text-xs font-bold text-slate-900 leading-none">
+                  {currentUser?.name || "User"}
+                </p>
+                <p className="text-[10px] text-slate-500 leading-none mt-0.5 capitalize">
+                  {userRole.replace("_", " ")}
+                </p>
+              </div>
+              <button
+                onClick={() => setModalOpen("help_guide")}
+                title="How to use Dammerz CRM"
+                className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:text-slate-950 hover:bg-slate-100 border border-slate-200 transition"
+              >
+                <HelpCircle className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Guide</span>
+              </button>
+              <button
+                onClick={handleLogout}
+                title="Sign Out"
+                className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-semibold text-slate-600 hover:text-red-600 hover:bg-red-50 border border-slate-200 transition"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Logout</span>
+              </button>
             </div>
-            <div className="hidden lg:block text-left">
-              <p className="text-xs font-bold text-slate-900 leading-none">
-                {currentUser?.name || "User"}
-              </p>
-              <p className="text-[10px] text-slate-500 leading-none mt-0.5 capitalize">
-                {userRole.replace("_", " ")}
-              </p>
-            </div>
-            <button
-              onClick={() => setModalOpen("help_guide")}
-              title="How to use Dammerz CRM"
-              className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:text-slate-950 hover:bg-slate-100 border border-slate-200 transition"
-            >
-              <HelpCircle className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Guide</span>
-            </button>
-            <button
-              onClick={handleLogout}
-              title="Sign Out"
-              className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-semibold text-slate-600 hover:text-red-600 hover:bg-red-50 border border-slate-200 transition"
-            >
-              <LogOut className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Logout</span>
-            </button>
           </div>
-        </div>
         </div>
 
         {/* Mobile Quick Site / Shop Selector Strip */}
@@ -2362,9 +2708,8 @@ function DashboardContent() {
             <div className="flex items-center justify-between gap-3 p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80">
               <div className="flex items-center gap-3 min-w-0">
                 <div
-                  className={`w-10 h-10 rounded-2xl text-white flex items-center justify-center text-xs font-extrabold shrink-0 ${
-                    userRole === "owner" ? "bg-slate-900" : "bg-blue-600"
-                  }`}
+                  className={`w-10 h-10 rounded-2xl text-white flex items-center justify-center text-xs font-extrabold shrink-0 ${userRole === "owner" ? "bg-slate-900" : "bg-blue-600"
+                    }`}
                 >
                   {(currentUser?.name || "U").split(" ").map((w) => w[0]).join("").slice(0, 2).toUpperCase()}
                 </div>
@@ -2422,11 +2767,10 @@ function DashboardContent() {
                     setActiveView(viewKey);
                     setMobileMenuOpen(false);
                   }}
-                  className={`px-3.5 py-3 rounded-2xl border text-left transition flex items-center justify-between gap-2 active:scale-[0.98] ${
-                    activeView === viewKey
-                      ? "bg-slate-900 text-white border-slate-900 shadow-sm"
-                      : "bg-slate-50/80 text-slate-800 border-slate-200/90 hover:bg-slate-100"
-                  }`}
+                  className={`px-3.5 py-3 rounded-2xl border text-left transition flex items-center justify-between gap-2 active:scale-[0.98] ${activeView === viewKey
+                    ? "bg-slate-900 text-white border-slate-900 shadow-sm"
+                    : "bg-slate-50/80 text-slate-800 border-slate-200/90 hover:bg-slate-100"
+                    }`}
                 >
                   <span className="truncate">{label}</span>
                   <ChevronRight className={`w-3.5 h-3.5 shrink-0 ${activeView === viewKey ? "text-slate-300" : "text-slate-400"}`} />
@@ -2778,682 +3122,461 @@ function DashboardContent() {
         {/* Dynamic Content Panel */}
         <main className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8 pb-24 md:pb-8">
           <div key={activeView} className="animate-crm-fade-up">
-          {/* 1. OVERVIEW DASHBOARD */}
-          {activeView === "overview" && (
-            <div className="space-y-6 max-w-7xl mx-auto">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div>
-                  <h1 className="text-xl sm:text-2xl font-extrabold text-slate-950">
-                    {data.businessProfile?.accountType === "product_based"
-                      ? "Retail & Warehouse Command Center"
-                      : "Service & Project Command Center"}
-                  </h1>
-                  <p className="text-xs text-slate-500 mt-1">
-                    {data.businessProfile?.accountType === "product_based"
-                      ? "Real-time POS retail sales, warehouse stock valuation, supplier POs, and GST billing."
-                      : "Real-time status across active client sites, labor attendance, DPRs, and project billing."}
-                  </p>
-                </div>
-                <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5 sm:flex-wrap sm:overflow-visible">
-                  <button
-                    onClick={() => setActiveView("reports")}
-                    className="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border border-slate-200 text-slate-800 text-xs font-semibold shadow-xs hover:bg-slate-50 active:scale-95 transition whitespace-nowrap"
-                  >
-                    <BarChart3 className="w-3.5 h-3.5 text-emerald-600" />
-                    <span>View P&amp;L Report</span>
-                  </button>
-                  {data.businessProfile?.accountType === "product_based" ? (
-                    <button
-                      onClick={() => setModalOpen("pos_bill")}
-                      className="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold shadow-sm hover:bg-slate-800 active:scale-95 transition whitespace-nowrap"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      <span>New POS Bill</span>
-                    </button>
-                  ) : (
-                    <button
-                      onClick={() => setModalOpen("site")}
-                      className="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold shadow-sm hover:bg-slate-800 active:scale-95 transition whitespace-nowrap"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      <span>Create Site</span>
-                    </button>
-                  )}
-                  <button
-                    onClick={() => setModalOpen("sale")}
-                    className="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-semibold shadow-sm hover:bg-emerald-700 active:scale-95 transition whitespace-nowrap"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>New Sale</span>
-                  </button>
-                </div>
-              </div>
-
-              {/* Metrics Row — Adapted to Service-Based vs Product-Based (All Clickable) */}
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4">
-                <div
-                  onClick={() => setActiveView(data.businessProfile?.accountType === "product_based" ? "shops" : "sales")}
-                  className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200/90 shadow-xs cursor-pointer hover:-translate-y-0.5 hover:shadow-md hover:border-emerald-300 active:scale-[0.98] transition-all group"
-                >
-                  <div className="flex items-center justify-between gap-1.5">
-                    <span className="text-[11px] sm:text-xs font-semibold text-slate-500 truncate">
-                      {data.businessProfile?.accountType === "product_based"
-                        ? "Sales & POS Revenue"
-                        : "Project Billing (Sales)"}
-                    </span>
-                    <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-xl bg-emerald-50 border border-emerald-100 flex items-center justify-center shrink-0">
-                      <Receipt className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-emerald-600" />
-                    </div>
-                  </div>
-                  <p className="text-lg sm:text-2xl font-extrabold tracking-tight text-slate-950 mt-2 sm:mt-2.5 truncate">
-                    ₹{(data.businessProfile?.accountType === "product_based" ? totalSalesInr + (data.shopSales || []).reduce((acc, s) => acc + s.totalAmount, 0) : totalSalesInr).toLocaleString("en-IN")}
-                  </p>
-                  <div className="flex items-center justify-between text-[10px] sm:text-[11px] text-emerald-700 font-semibold mt-2 pt-2 border-t border-slate-100 gap-1">
-                    <span className="truncate">
-                      {data.businessProfile?.accountType === "product_based"
-                        ? `${data.sales.length} Invoices • ${(data.shopSales || []).length} POS`
-                        : `${data.sales.length} Client GST Invoices`}
-                    </span>
-                    <ArrowRight className="w-3.5 h-3.5 opacity-60 group-hover:translate-x-0.5 group-hover:opacity-100 transition shrink-0" />
-                  </div>
-                </div>
-
-                <div
-                  onClick={() => setActiveView(data.businessProfile?.accountType === "product_based" ? "inventory" : "purchases")}
-                  className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200/90 shadow-xs cursor-pointer hover:-translate-y-0.5 hover:shadow-md hover:border-blue-300 active:scale-[0.98] transition-all group"
-                >
-                  <div className="flex items-center justify-between gap-1.5">
-                    <span className="text-[11px] sm:text-xs font-semibold text-slate-500 truncate">
-                      {data.businessProfile?.accountType === "product_based"
-                        ? "Warehouse Stock Value"
-                        : "Subcontractor & POs"}
-                    </span>
-                    <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-xl bg-blue-50 border border-blue-100 flex items-center justify-center shrink-0">
-                      <ShoppingCart className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-blue-600" />
-                    </div>
-                  </div>
-                  <p className="text-lg sm:text-2xl font-extrabold tracking-tight text-slate-950 mt-2 sm:mt-2.5 truncate">
-                    ₹{(data.businessProfile?.accountType === "product_based" ? totalInventoryValuationInr : totalPurchasesInr).toLocaleString("en-IN")}
-                  </p>
-                  <div className="flex items-center justify-between text-[10px] sm:text-[11px] text-blue-700 font-semibold mt-2 pt-2 border-t border-slate-100 gap-1">
-                    <span className="truncate">
-                      {data.businessProfile?.accountType === "product_based"
-                        ? `${data.inventory.length} SKUs in Warehouses`
-                        : `${data.purchases.length} Purchase Orders`}
-                    </span>
-                    <ArrowRight className="w-3.5 h-3.5 opacity-60 group-hover:translate-x-0.5 group-hover:opacity-100 transition shrink-0" />
-                  </div>
-                </div>
-
-                <div
-                  onClick={() => setActiveView(data.businessProfile?.accountType === "product_based" ? "purchases" : "reports")}
-                  className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200/90 shadow-xs cursor-pointer hover:-translate-y-0.5 hover:shadow-md hover:border-slate-300 active:scale-[0.98] transition-all group"
-                >
-                  <div className="flex items-center justify-between gap-1.5">
-                    <span className="text-[11px] sm:text-xs font-semibold text-slate-500 truncate">
-                      {data.businessProfile?.accountType === "product_based"
-                        ? "Restock Purchases (POs)"
-                        : "Net Project Margin"}
-                    </span>
-                    <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-xl bg-slate-100 border border-slate-200 flex items-center justify-center shrink-0">
-                      {grossProfitInr >= 0 ? (
-                        <TrendingUp className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-emerald-600" />
-                      ) : (
-                        <TrendingDown className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-red-600" />
-                      )}
-                    </div>
-                  </div>
-                  <p className={`text-lg sm:text-2xl font-extrabold tracking-tight mt-2 sm:mt-2.5 truncate ${data.businessProfile?.accountType === "product_based" ? "text-slate-950" : grossProfitInr >= 0 ? "text-emerald-700" : "text-red-700"}`}>
-                    ₹{(data.businessProfile?.accountType === "product_based" ? totalPurchasesInr : grossProfitInr).toLocaleString("en-IN")}
-                  </p>
-                  <div className="flex items-center justify-between text-[10px] sm:text-[11px] text-slate-600 font-semibold mt-2 pt-2 border-t border-slate-100 gap-1">
-                    <span className="truncate">
-                      {data.businessProfile?.accountType === "product_based"
-                        ? `${data.purchases.length} Supplier POs`
-                        : "Detailed P&L Statement"}
-                    </span>
-                    <ArrowRight className="w-3.5 h-3.5 opacity-60 group-hover:translate-x-0.5 group-hover:opacity-100 transition shrink-0" />
-                  </div>
-                </div>
-
-                <div
-                  onClick={() => setActiveView("approvals")}
-                  className="bg-gradient-to-br from-amber-50/70 to-white p-3.5 sm:p-5 rounded-2xl border border-amber-200/90 shadow-xs cursor-pointer hover:-translate-y-0.5 hover:shadow-md hover:border-amber-300 active:scale-[0.98] transition-all group"
-                >
-                  <div className="flex items-center justify-between gap-1.5">
-                    <span className="text-[11px] sm:text-xs font-semibold text-amber-900 truncate">Pending Approvals</span>
-                    <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-xl bg-amber-100 border border-amber-200 flex items-center justify-center shrink-0">
-                      <ShieldAlert className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-700" />
-                    </div>
-                  </div>
-                  <p className="text-lg sm:text-2xl font-extrabold tracking-tight text-amber-950 mt-2 sm:mt-2.5 truncate">{pendingApprovalsCount} Queued</p>
-                  <div className="flex items-center justify-between text-[10px] sm:text-[11px] text-amber-800 font-bold mt-2 pt-2 border-t border-amber-200/50 gap-1">
-                    <span className="truncate">Review &amp; Confirm</span>
-                    <ArrowRight className="w-3.5 h-3.5 opacity-70 group-hover:translate-x-0.5 group-hover:opacity-100 transition shrink-0" />
-                  </div>
-                </div>
-              </div>
-
-              {/* Priority Split: Pending Owner Confirmation & WhatsApp Two-Way Sync */}
-              <div className="grid md:grid-cols-2 gap-6">
-                {/* Pending Approvals Widget */}
-                <div className="bg-white rounded-2xl border border-slate-200/90 p-6 shadow-xs flex flex-col justify-between">
+            {/* 1. OVERVIEW DASHBOARD */}
+            {activeView === "overview" && (
+              <div className="space-y-6 max-w-7xl mx-auto">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
-                    <div className="flex items-center justify-between mb-4">
-                      <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                        <div className="w-7 h-7 rounded-lg bg-amber-50 border border-amber-200 flex items-center justify-center">
-                          <ShieldAlert className="w-4 h-4 text-amber-600" />
-                        </div>
-                        <span>Pending Owner Confirmation</span>
-                      </h3>
-                      <button
-                        onClick={() => setActiveView("approvals")}
-                        className="text-xs text-slate-700 hover:text-slate-950 font-semibold inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 transition"
-                      >
-                        <span>Open Queue</span>
-                        <ArrowRight className="w-3 h-3" />
-                      </button>
-                    </div>
-
-                    {data.approvalQueue.filter((q) => q.status === "pending").length === 0 ? (
-                      <div className="py-10 text-center text-xs text-slate-500 bg-slate-50/80 rounded-xl border border-dashed border-slate-200">
-                        <CheckCircle2 className="w-6 h-6 text-emerald-500 mx-auto mb-2" />
-                        No pending updates. All team logs have been reviewed.
-                      </div>
-                    ) : (
-                      <div className="space-y-3">
-                        {data.approvalQueue
-                          .filter((q) => q.status === "pending")
-                          .slice(0, 3)
-                          .map((item) => (
-                            <div
-                              key={item.id}
-                              onClick={() => setActiveView("approvals")}
-                              className="p-4 rounded-xl border border-slate-200/90 bg-slate-50/70 hover:bg-white hover:border-amber-300 hover:shadow-xs cursor-pointer transition space-y-2.5"
-                            >
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 border border-blue-200">
-                                  {item.entityType.replace("_", " ")}
-                                </span>
-                                <span className="text-[11px] font-mono font-semibold text-slate-500">
-                                  REQ #{item.id}
-                                </span>
-                              </div>
-                              <p className="text-xs font-bold text-slate-900 leading-snug">
-                                {item.summary}
-                              </p>
-                              <div className="flex items-center justify-between gap-3 pt-1">
-                                <p className="text-[11px] text-slate-500 truncate">
-                                  {item.submitterName} • {item.siteName}
-                                </p>
-                                <div className="flex items-center gap-1.5 shrink-0" onClick={(e) => e.stopPropagation()}>
-                                  {userRole === "owner" ? (
-                                    <>
-                                      <button
-                                        onClick={() => openEditApprovalModal(item)}
-                                        title="Edit before approving"
-                                        className="p-1.5 rounded-lg bg-white border border-slate-200 text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition"
-                                      >
-                                        <Pencil className="w-3.5 h-3.5" />
-                                      </button>
-                                      <button
-                                        onClick={() => handleApprovalAction(item.id, "approve")}
-                                        className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 shadow-2xs transition"
-                                      >
-                                        Approve
-                                      </button>
-                                      <button
-                                        onClick={() => handleApprovalAction(item.id, "reject")}
-                                        className="px-3 py-1.5 rounded-lg bg-white border border-red-200 text-red-600 text-xs font-semibold hover:bg-red-50 transition"
-                                      >
-                                        Decline
-                                      </button>
-                                    </>
-                                  ) : (
-                                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 text-slate-500 text-[11px] font-semibold border border-slate-200">
-                                      <Lock className="w-3 h-3" />
-                                      Owner Only
-                                    </span>
-                                  )}
-                                </div>
-                              </div>
-                            </div>
-                          ))}
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                {/* WhatsApp Status Widget */}
-                <div
-                  onClick={() => setActiveView("whatsapp")}
-                  className="bg-white rounded-2xl border border-slate-200/90 p-6 shadow-xs cursor-pointer hover:border-emerald-300 hover:shadow-md transition flex flex-col justify-between group"
-                >
-                  <div>
-                    <div className="flex items-center justify-between mb-4">
-                      <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                        <div className="w-7 h-7 rounded-lg bg-emerald-50 border border-emerald-200 flex items-center justify-center">
-                          <Smartphone className="w-4 h-4 text-emerald-600" />
-                        </div>
-                        <span>WhatsApp Two-Way Sync</span>
-                      </h3>
-                      <span className="text-xs text-emerald-700 font-semibold inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 group-hover:bg-emerald-100 transition">
-                        <span>Open Console</span>
-                        <ArrowRight className="w-3 h-3" />
-                      </span>
-                    </div>
-
-                    <div className="p-4 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2.5 text-xs">
-                      <div className="flex items-center justify-between text-[11px] text-slate-500 pb-2 border-b border-slate-200/70">
-                        <span className="font-semibold text-slate-700">
-                          Owner: {data.businessProfile?.phone || "+91 98112 34567"}
-                        </span>
-                        <span className="inline-flex items-center gap-1 text-emerald-700 font-bold">
-                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                          Connected
-                        </span>
-                      </div>
-                      {whatsappLogs.slice(-2).map((log, i) => (
-                        <div
-                          key={i}
-                          className={`p-3 rounded-xl border text-xs ${
-                            log.isOwner
-                              ? "bg-white border-slate-200 text-slate-800"
-                              : "bg-emerald-50/80 border-emerald-200 text-emerald-950"
-                          }`}
-                        >
-                          <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-0.5">
-                            <span>{log.isOwner ? "Owner Command" : "Dammerz AI Bot"}</span>
-                            <span>{log.time}</span>
-                          </div>
-                          <p className="line-clamp-2 leading-relaxed font-medium">{log.text}</p>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Agentic AI Autopilot (Perceive -> Reason -> Act with HITL) */}
-              <div className="bg-gradient-to-br from-slate-950 via-slate-900 to-indigo-950 rounded-2xl border border-slate-800 p-6 text-white shadow-lg">
-                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-                  <div className="space-y-1">
-                    <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-indigo-500/20 border border-indigo-400/30 text-indigo-200 text-[11px] font-bold">
-                      <Sparkles className="w-3.5 h-3.5 text-amber-300" />
-                      <span>
-                        Agentic AI Autopilot • {data.businessProfile?.accountType === "product_based" ? "Retail & Inventory Mode" : "Project & Site Ops Mode"}
-                      </span>
-                    </div>
-                    <h2 className="text-lg font-extrabold tracking-tight">
-                      Proactive CRM Operations Agent (Perceive → Reason → Act)
-                    </h2>
-                    <p className="text-xs text-slate-300">
-                      Autonomously scans {data.businessProfile?.accountType === "product_based" ? "low-stock SKUs, POS velocity & unpaid invoices" : "site budget burn, material stockouts & pending DPRs"} and stages ready-to-execute actions for Owner approval.
+                    <h1 className="text-xl sm:text-2xl font-extrabold text-slate-950">
+                      {data.businessProfile?.accountType === "product_based"
+                        ? "Retail & Warehouse Command Center"
+                        : "Service & Project Command Center"}
+                    </h1>
+                    <p className="text-xs text-slate-500 mt-1">
+                      {data.businessProfile?.accountType === "product_based"
+                        ? "Real-time POS retail sales, warehouse stock valuation, supplier POs, and GST billing."
+                        : "Real-time status across active client sites, labor attendance, DPRs, and project billing."}
                     </p>
                   </div>
-                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 shrink-0">
-                    <input
-                      type="text"
-                      value={agenticGoal}
-                      onChange={(e) => setAgenticGoal(e.target.value)}
-                      placeholder={
-                        data.businessProfile?.accountType === "product_based"
-                          ? "Optional goal: e.g. Prevent stockouts..."
-                          : "Optional goal: e.g. Protect site margin..."
-                      }
-                      className="px-3.5 py-2 rounded-xl bg-white/10 border border-white/15 text-xs text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-400 sm:w-60"
-                    />
+                  <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5 sm:flex-wrap sm:overflow-visible">
                     <button
-                      type="button"
-                      onClick={handleRunAgenticCopilot}
-                      disabled={isAgenticLoading}
-                      className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-indigo-500 hover:bg-indigo-400 text-white text-xs font-bold shadow-sm transition disabled:opacity-60 whitespace-nowrap"
+                      onClick={() => setActiveView("reports")}
+                      className="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border border-slate-200 text-slate-800 text-xs font-semibold shadow-xs hover:bg-slate-50 active:scale-95 transition whitespace-nowrap"
                     >
-                      <Sparkles className={`w-3.5 h-3.5 ${isAgenticLoading ? "animate-spin" : ""}`} />
-                      <span>{isAgenticLoading ? "Analyzing CRM..." : "Run Agentic Scan"}</span>
+                      <BarChart3 className="w-3.5 h-3.5 text-emerald-600" />
+                      <span>View P&amp;L Report</span>
                     </button>
-                  </div>
-                </div>
-
-                {agenticPlan && (
-                  <div className="mt-5 pt-5 border-t border-white/10 space-y-4">
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white/5 border border-white/10 rounded-xl p-4">
-                      <p className="text-xs text-slate-200 leading-relaxed">
-                        <span className="font-bold text-white">AI Executive Diagnosis: </span>
-                        {agenticPlan.executiveDiagnosis}
-                      </p>
-                      <div className="shrink-0 flex items-center gap-2 px-3 py-1.5 rounded-lg bg-emerald-500/20 border border-emerald-400/30 text-emerald-200 text-xs font-extrabold">
-                        <span>Health Score:</span>
-                        <span>{agenticPlan.healthScore}/100</span>
-                      </div>
-                    </div>
-
-                    <div className="grid md:grid-cols-3 gap-4">
-                      {agenticPlan.proactiveActions.map((act) => (
-                        <div
-                          key={act.id}
-                          className="p-4 rounded-xl bg-white/5 border border-white/10 flex flex-col justify-between gap-3 hover:bg-white/10 transition"
-                        >
-                          <div className="space-y-2">
-                            <div className="flex items-center justify-between gap-2">
-                              <span
-                                className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${
-                                  act.urgency === "critical"
-                                    ? "bg-red-500/20 text-red-200 border border-red-400/30"
-                                    : act.urgency === "high"
-                                    ? "bg-amber-500/20 text-amber-200 border border-amber-400/30"
-                                    : "bg-blue-500/20 text-blue-200 border border-blue-400/30"
-                                }`}
-                              >
-                                {act.urgency} priority
-                              </span>
-                              <span className="text-[11px] font-mono text-emerald-300 font-bold">
-                                ₹{Number(act.estimatedImpactInr || 0).toLocaleString("en-IN")}
-                              </span>
-                            </div>
-                            <h4 className="text-xs font-bold text-white leading-snug">{act.title}</h4>
-                            <p className="text-[11px] text-slate-300 leading-relaxed">{act.reasoning}</p>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => handleStageAgenticAction(act)}
-                            className="w-full py-2 rounded-lg bg-white text-slate-950 hover:bg-slate-100 text-xs font-bold transition shadow-xs"
-                          >
-                            Stage for Owner Approval →
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {/* Primary Operations Grid — Shops/Warehouses (Product-Based) vs Sites (Service-Based) */}
-              {data.businessProfile?.accountType === "product_based" ? (
-                <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
-                  <div className="flex items-center justify-between mb-4">
-                    <h2 className="text-sm font-bold text-slate-900 uppercase tracking-wider flex items-center gap-2">
-                      <Store className="w-4 h-4 text-emerald-600" />
-                      <span>Active Retail Shops &amp; Counters</span>
-                    </h2>
-                    <div className="flex items-center gap-3">
+                    {data.businessProfile?.accountType === "product_based" ? (
                       <button
                         onClick={() => setModalOpen("pos_bill")}
-                        className="text-xs text-emerald-600 hover:underline font-semibold flex items-center gap-1"
+                        className="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold shadow-sm hover:bg-slate-800 active:scale-95 transition whitespace-nowrap"
                       >
                         <Plus className="w-3.5 h-3.5" />
                         <span>New POS Bill</span>
                       </button>
-                      <button
-                        onClick={() => setModalOpen("shop")}
-                        className="text-xs text-blue-600 hover:underline font-semibold flex items-center gap-1"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                        <span>Add Shop / Depot</span>
-                      </button>
-                    </div>
-                  </div>
-
-                  {(data.shops || []).length === 0 ? (
-                    <div className="py-12 text-center rounded-xl border border-dashed border-slate-200 bg-slate-50/50">
-                      <Store className="w-8 h-8 text-emerald-500 mx-auto mb-2" />
-                      <p className="text-sm font-bold text-slate-800">No Retail Shops or Depots Added Yet</p>
-                      <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
-                        Register your retail counter, hardware store, or material depot to start POS billing and stock tracking.
-                      </p>
-                      <button
-                        onClick={() => setModalOpen("shop")}
-                        className="mt-4 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 shadow-sm"
-                      >
-                        + Register Retail Shop
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="grid md:grid-cols-3 gap-4">
-                      {(data.shops || []).map((shop) => {
-                        const shopSalesSum = (data.shopSales || [])
-                          .filter((b) => b.shopId === shop.id)
-                          .reduce((acc, b) => acc + b.totalAmount, 0);
-                        return (
-                          <div
-                            key={shop.id}
-                            onClick={() => {
-                              setSelectedShopFilter(shop.id);
-                              setActiveView("shops");
-                            }}
-                            className="p-4 rounded-xl border border-slate-100 bg-slate-50/50 cursor-pointer hover:border-emerald-300 hover:shadow-md transition"
-                          >
-                            <div className="flex items-start justify-between">
-                              <div>
-                                <span className="text-[10px] font-bold text-emerald-700 px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200">
-                                  {shop.code}
-                                </span>
-                                <h3 className="font-bold text-slate-900 text-sm mt-2">{shop.name}</h3>
-                                <p className="text-xs text-slate-500">{shop.location}, {shop.city}</p>
-                              </div>
-                            </div>
-                            <div className="mt-4 pt-3 border-t border-slate-200/60 flex items-center justify-between text-xs text-slate-600">
-                              <span>POS Today: <b className="text-emerald-700">₹{shopSalesSum.toLocaleString("en-IN")}</b></span>
-                              <span>Lead: <b>{shop.managerName}</b></span>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              ) : (
-                <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
-                  <div className="flex items-center justify-between mb-4">
-                    <h2 className="text-sm font-bold text-slate-900 uppercase tracking-wider">Active Projects Status</h2>
-                    <button
-                      onClick={() => setModalOpen("site")}
-                      className="text-xs text-blue-600 hover:underline font-semibold flex items-center gap-1"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      <span>New Project</span>
-                    </button>
-                  </div>
-
-                  {data.sites.length === 0 ? (
-                    <div className="py-12 text-center rounded-xl border border-dashed border-slate-200 bg-slate-50/50">
-                      <HardHat className="w-8 h-8 text-slate-400 mx-auto mb-2" />
-                      <p className="text-sm font-bold text-slate-800">No Projects Added Yet</p>
-                      <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
-                        Get started by adding your first construction site or commercial project.
-                      </p>
+                    ) : (
                       <button
                         onClick={() => setModalOpen("site")}
-                        className="mt-4 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 shadow-sm"
+                        className="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold shadow-sm hover:bg-slate-800 active:scale-95 transition whitespace-nowrap"
                       >
-                        + Add New Site
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Create Site</span>
+                      </button>
+                    )}
+                    <button
+                      onClick={() => setModalOpen("sale")}
+                      className="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-semibold shadow-sm hover:bg-emerald-700 active:scale-95 transition whitespace-nowrap"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>New Sale</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Metrics Row — Adapted to Service-Based vs Product-Based (All Clickable) */}
+                <div className="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4">
+                  <div
+                    onClick={() => setActiveView(data.businessProfile?.accountType === "product_based" ? "shops" : "sales")}
+                    className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200/90 shadow-xs cursor-pointer hover:-translate-y-0.5 hover:shadow-md hover:border-emerald-300 active:scale-[0.98] transition-all group"
+                  >
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span className="text-[11px] sm:text-xs font-semibold text-slate-500 truncate">
+                        {data.businessProfile?.accountType === "product_based"
+                          ? "Sales & POS Revenue"
+                          : "Project Billing (Sales)"}
+                      </span>
+                      <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-xl bg-emerald-50 border border-emerald-100 flex items-center justify-center shrink-0">
+                        <Receipt className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-emerald-600" />
+                      </div>
+                    </div>
+                    <p className="text-lg sm:text-2xl font-extrabold tracking-tight text-slate-950 mt-2 sm:mt-2.5 truncate">
+                      ₹{(data.businessProfile?.accountType === "product_based" ? totalSalesInr + (data.shopSales || []).reduce((acc, s) => acc + s.totalAmount, 0) : totalSalesInr).toLocaleString("en-IN")}
+                    </p>
+                    <div className="flex items-center justify-between text-[10px] sm:text-[11px] text-emerald-700 font-semibold mt-2 pt-2 border-t border-slate-100 gap-1">
+                      <span className="truncate">
+                        {data.businessProfile?.accountType === "product_based"
+                          ? `${data.sales.length} Invoices • ${(data.shopSales || []).length} POS`
+                          : `${data.sales.length} Client GST Invoices`}
+                      </span>
+                      <ArrowRight className="w-3.5 h-3.5 opacity-60 group-hover:translate-x-0.5 group-hover:opacity-100 transition shrink-0" />
+                    </div>
+                  </div>
+
+                  <div
+                    onClick={() => setActiveView(data.businessProfile?.accountType === "product_based" ? "inventory" : "purchases")}
+                    className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200/90 shadow-xs cursor-pointer hover:-translate-y-0.5 hover:shadow-md hover:border-blue-300 active:scale-[0.98] transition-all group"
+                  >
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span className="text-[11px] sm:text-xs font-semibold text-slate-500 truncate">
+                        {data.businessProfile?.accountType === "product_based"
+                          ? "Warehouse Stock Value"
+                          : "Subcontractor & POs"}
+                      </span>
+                      <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-xl bg-blue-50 border border-blue-100 flex items-center justify-center shrink-0">
+                        <ShoppingCart className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-blue-600" />
+                      </div>
+                    </div>
+                    <p className="text-lg sm:text-2xl font-extrabold tracking-tight text-slate-950 mt-2 sm:mt-2.5 truncate">
+                      ₹{(data.businessProfile?.accountType === "product_based" ? totalInventoryValuationInr : totalPurchasesInr).toLocaleString("en-IN")}
+                    </p>
+                    <div className="flex items-center justify-between text-[10px] sm:text-[11px] text-blue-700 font-semibold mt-2 pt-2 border-t border-slate-100 gap-1">
+                      <span className="truncate">
+                        {data.businessProfile?.accountType === "product_based"
+                          ? `${data.inventory.length} SKUs in Warehouses`
+                          : `${data.purchases.length} Purchase Orders`}
+                      </span>
+                      <ArrowRight className="w-3.5 h-3.5 opacity-60 group-hover:translate-x-0.5 group-hover:opacity-100 transition shrink-0" />
+                    </div>
+                  </div>
+
+                  <div
+                    onClick={() => setActiveView(data.businessProfile?.accountType === "product_based" ? "purchases" : "reports")}
+                    className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200/90 shadow-xs cursor-pointer hover:-translate-y-0.5 hover:shadow-md hover:border-slate-300 active:scale-[0.98] transition-all group"
+                  >
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span className="text-[11px] sm:text-xs font-semibold text-slate-500 truncate">
+                        {data.businessProfile?.accountType === "product_based"
+                          ? "Restock Purchases (POs)"
+                          : "Net Project Margin"}
+                      </span>
+                      <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-xl bg-slate-100 border border-slate-200 flex items-center justify-center shrink-0">
+                        {grossProfitInr >= 0 ? (
+                          <TrendingUp className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-emerald-600" />
+                        ) : (
+                          <TrendingDown className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-red-600" />
+                        )}
+                      </div>
+                    </div>
+                    <p className={`text-lg sm:text-2xl font-extrabold tracking-tight mt-2 sm:mt-2.5 truncate ${data.businessProfile?.accountType === "product_based" ? "text-slate-950" : grossProfitInr >= 0 ? "text-emerald-700" : "text-red-700"}`}>
+                      ₹{(data.businessProfile?.accountType === "product_based" ? totalPurchasesInr : grossProfitInr).toLocaleString("en-IN")}
+                    </p>
+                    <div className="flex items-center justify-between text-[10px] sm:text-[11px] text-slate-600 font-semibold mt-2 pt-2 border-t border-slate-100 gap-1">
+                      <span className="truncate">
+                        {data.businessProfile?.accountType === "product_based"
+                          ? `${data.purchases.length} Supplier POs`
+                          : "Detailed P&L Statement"}
+                      </span>
+                      <ArrowRight className="w-3.5 h-3.5 opacity-60 group-hover:translate-x-0.5 group-hover:opacity-100 transition shrink-0" />
+                    </div>
+                  </div>
+
+                  <div
+                    onClick={() => setActiveView("approvals")}
+                    className="bg-gradient-to-br from-amber-50/70 to-white p-3.5 sm:p-5 rounded-2xl border border-amber-200/90 shadow-xs cursor-pointer hover:-translate-y-0.5 hover:shadow-md hover:border-amber-300 active:scale-[0.98] transition-all group"
+                  >
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span className="text-[11px] sm:text-xs font-semibold text-amber-900 truncate">Pending Approvals</span>
+                      <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-xl bg-amber-100 border border-amber-200 flex items-center justify-center shrink-0">
+                        <ShieldAlert className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-700" />
+                      </div>
+                    </div>
+                    <p className="text-lg sm:text-2xl font-extrabold tracking-tight text-amber-950 mt-2 sm:mt-2.5 truncate">{pendingApprovalsCount} Queued</p>
+                    <div className="flex items-center justify-between text-[10px] sm:text-[11px] text-amber-800 font-bold mt-2 pt-2 border-t border-amber-200/50 gap-1">
+                      <span className="truncate">Review &amp; Confirm</span>
+                      <ArrowRight className="w-3.5 h-3.5 opacity-70 group-hover:translate-x-0.5 group-hover:opacity-100 transition shrink-0" />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Priority Split: Pending Owner Confirmation & WhatsApp Two-Way Sync */}
+                <div className="grid md:grid-cols-2 gap-6">
+                  {/* Pending Approvals Widget */}
+                  <div className="bg-white rounded-2xl border border-slate-200/90 p-6 shadow-xs flex flex-col justify-between">
+                    <div>
+                      <div className="flex items-center justify-between mb-4">
+                        <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                          <div className="w-7 h-7 rounded-lg bg-amber-50 border border-amber-200 flex items-center justify-center">
+                            <ShieldAlert className="w-4 h-4 text-amber-600" />
+                          </div>
+                          <span>Pending Owner Confirmation</span>
+                        </h3>
+                        <button
+                          onClick={() => setActiveView("approvals")}
+                          className="text-xs text-slate-700 hover:text-slate-950 font-semibold inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 transition"
+                        >
+                          <span>Open Queue</span>
+                          <ArrowRight className="w-3 h-3" />
+                        </button>
+                      </div>
+
+                      {data.approvalQueue.filter((q) => q.status === "pending").length === 0 ? (
+                        <div className="py-10 text-center text-xs text-slate-500 bg-slate-50/80 rounded-xl border border-dashed border-slate-200">
+                          <CheckCircle2 className="w-6 h-6 text-emerald-500 mx-auto mb-2" />
+                          No pending updates. All team logs have been reviewed.
+                        </div>
+                      ) : (
+                        <div className="space-y-3">
+                          {data.approvalQueue
+                            .filter((q) => q.status === "pending")
+                            .slice(0, 3)
+                            .map((item) => (
+                              <div
+                                key={item.id}
+                                onClick={() => setActiveView("approvals")}
+                                className="p-4 rounded-xl border border-slate-200/90 bg-slate-50/70 hover:bg-white hover:border-amber-300 hover:shadow-xs cursor-pointer transition space-y-2.5"
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 border border-blue-200">
+                                    {item.entityType.replace("_", " ")}
+                                  </span>
+                                  <span className="text-[11px] font-mono font-semibold text-slate-500">
+                                    REQ #{item.id}
+                                  </span>
+                                </div>
+                                <p className="text-xs font-bold text-slate-900 leading-snug">
+                                  {item.summary}
+                                </p>
+                                <div className="flex items-center justify-between gap-3 pt-1">
+                                  <p className="text-[11px] text-slate-500 truncate">
+                                    {item.submitterName} • {item.siteName}
+                                  </p>
+                                  <div className="flex items-center gap-1.5 shrink-0" onClick={(e) => e.stopPropagation()}>
+                                    {userRole === "owner" ? (
+                                      <>
+                                        <button
+                                          onClick={() => openEditApprovalModal(item)}
+                                          title="Edit before approving"
+                                          className="p-1.5 rounded-lg bg-white border border-slate-200 text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition"
+                                        >
+                                          <Pencil className="w-3.5 h-3.5" />
+                                        </button>
+                                        <button
+                                          onClick={() => handleApprovalAction(item.id, "approve")}
+                                          className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 shadow-2xs transition"
+                                        >
+                                          Approve
+                                        </button>
+                                        <button
+                                          onClick={() => handleApprovalAction(item.id, "reject")}
+                                          className="px-3 py-1.5 rounded-lg bg-white border border-red-200 text-red-600 text-xs font-semibold hover:bg-red-50 transition"
+                                        >
+                                          Decline
+                                        </button>
+                                      </>
+                                    ) : (
+                                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 text-slate-500 text-[11px] font-semibold border border-slate-200">
+                                        <Lock className="w-3 h-3" />
+                                        Owner Only
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+                              </div>
+                            ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* WhatsApp Status Widget */}
+                  <div
+                    onClick={() => setActiveView("whatsapp")}
+                    className="bg-white rounded-2xl border border-slate-200/90 p-6 shadow-xs cursor-pointer hover:border-emerald-300 hover:shadow-md transition flex flex-col justify-between group"
+                  >
+                    <div>
+                      <div className="flex items-center justify-between mb-4">
+                        <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                          <div className="w-7 h-7 rounded-lg bg-emerald-50 border border-emerald-200 flex items-center justify-center">
+                            <Smartphone className="w-4 h-4 text-emerald-600" />
+                          </div>
+                          <span>WhatsApp Two-Way Sync</span>
+                        </h3>
+                        <span className="text-xs text-emerald-700 font-semibold inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 group-hover:bg-emerald-100 transition">
+                          <span>Open Console</span>
+                          <ArrowRight className="w-3 h-3" />
+                        </span>
+                      </div>
+
+                      <div className="p-4 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2.5 text-xs">
+                        <div className="flex items-center justify-between text-[11px] text-slate-500 pb-2 border-b border-slate-200/70">
+                          <span className="font-semibold text-slate-700">
+                            Owner: {data.businessProfile?.phone || "+91 98112 34567"}
+                          </span>
+                          <span className="inline-flex items-center gap-1 text-emerald-700 font-bold">
+                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                            Connected
+                          </span>
+                        </div>
+                        {whatsappLogs.slice(-2).map((log, i) => (
+                          <div
+                            key={i}
+                            className={`p-3 rounded-xl border text-xs ${log.isOwner
+                              ? "bg-white border-slate-200 text-slate-800"
+                              : "bg-emerald-50/80 border-emerald-200 text-emerald-950"
+                              }`}
+                          >
+                            <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-0.5">
+                              <span>{log.isOwner ? "Owner Command" : "Dammerz AI Bot"}</span>
+                              <span>{log.time}</span>
+                            </div>
+                            <p className="line-clamp-2 leading-relaxed font-medium">{log.text}</p>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Agentic AI Autopilot (Perceive -> Reason -> Act with HITL) */}
+                <div className="bg-gradient-to-br from-slate-950 via-slate-900 to-indigo-950 rounded-2xl border border-slate-800 p-6 text-white shadow-lg">
+                  <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                    <div className="space-y-1">
+                      <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-indigo-500/20 border border-indigo-400/30 text-indigo-200 text-[11px] font-bold">
+                        <Sparkles className="w-3.5 h-3.5 text-amber-300" />
+                        <span>
+                          Agentic AI Autopilot • {data.businessProfile?.accountType === "product_based" ? "Retail & Inventory Mode" : "Project & Site Ops Mode"}
+                        </span>
+                      </div>
+                      <h2 className="text-lg font-extrabold tracking-tight">
+                        Proactive CRM Operations Agent (Perceive → Reason → Act)
+                      </h2>
+                      <p className="text-xs text-slate-300">
+                        Autonomously scans {data.businessProfile?.accountType === "product_based" ? "low-stock SKUs, POS velocity & unpaid invoices" : "site budget burn, material stockouts & pending DPRs"} and stages ready-to-execute actions for Owner approval.
+                      </p>
+                    </div>
+                    <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 shrink-0">
+                      <input
+                        type="text"
+                        value={agenticGoal}
+                        onChange={(e) => setAgenticGoal(e.target.value)}
+                        placeholder={
+                          data.businessProfile?.accountType === "product_based"
+                            ? "Optional goal: e.g. Prevent stockouts..."
+                            : "Optional goal: e.g. Protect site margin..."
+                        }
+                        className="px-3.5 py-2 rounded-xl bg-white/10 border border-white/15 text-xs text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-400 sm:w-60"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleRunAgenticCopilot}
+                        disabled={isAgenticLoading}
+                        className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-indigo-500 hover:bg-indigo-400 text-white text-xs font-bold shadow-sm transition disabled:opacity-60 whitespace-nowrap"
+                      >
+                        <Sparkles className={`w-3.5 h-3.5 ${isAgenticLoading ? "animate-spin" : ""}`} />
+                        <span>{isAgenticLoading ? "Analyzing CRM..." : "Run Agentic Scan"}</span>
                       </button>
                     </div>
-                  ) : (
-                    <div className="grid md:grid-cols-3 gap-4">
-                      {data.sites.map((site) => (
-                        <div
-                          key={site.id}
-                          onClick={() => {
-                            setSelectedSiteFilter(site.id);
-                            setActiveView("sites");
-                          }}
-                          className="p-4 rounded-xl border border-slate-100 bg-slate-50/50 cursor-pointer hover:border-blue-300 hover:shadow-md transition"
-                        >
-                          <div className="flex items-start justify-between">
-                            <div>
-                              <span className="text-[10px] font-bold text-blue-700 px-2 py-0.5 rounded bg-blue-50 border border-blue-200">
-                                {site.code}
-                              </span>
-                              <h3 className="font-bold text-slate-900 text-sm mt-2">{site.name}</h3>
-                              <p className="text-xs text-slate-500">{site.city}, {site.state}</p>
-                            </div>
-                          </div>
+                  </div>
 
-                          <div className="mt-4">
-                            <div className="flex justify-between text-xs text-slate-600 mb-1">
-                              <span>Work Completed</span>
-                              <span className="font-bold">{site.progressPercent}%</span>
-                            </div>
-                            <div className="w-full h-2 rounded-full bg-slate-200 overflow-hidden">
-                              <div
-                                className="h-full bg-slate-900 rounded-full"
-                                style={{ width: `${site.progressPercent}%` }}
-                              />
-                            </div>
-                          </div>
-
-                          <div className="mt-4 pt-3 border-t border-slate-200/60 flex items-center justify-between text-xs text-slate-600">
-                            <span>Budget: <b>₹{(site.budget / 100000).toFixed(1)}L</b></span>
-                            <span>Manager: <b>{site.managerName}</b></span>
-                          </div>
+                  {agenticPlan && (
+                    <div className="mt-5 pt-5 border-t border-white/10 space-y-4">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white/5 border border-white/10 rounded-xl p-4">
+                        <p className="text-xs text-slate-200 leading-relaxed">
+                          <span className="font-bold text-white">AI Executive Diagnosis: </span>
+                          {agenticPlan.executiveDiagnosis}
+                        </p>
+                        <div className="shrink-0 flex items-center gap-2 px-3 py-1.5 rounded-lg bg-emerald-500/20 border border-emerald-400/30 text-emerald-200 text-xs font-extrabold">
+                          <span>Health Score:</span>
+                          <span>{agenticPlan.healthScore}/100</span>
                         </div>
-                      ))}
+                      </div>
+
+                      <div className="grid md:grid-cols-3 gap-4">
+                        {agenticPlan.proactiveActions.map((act) => (
+                          <div
+                            key={act.id}
+                            className="p-4 rounded-xl bg-white/5 border border-white/10 flex flex-col justify-between gap-3 hover:bg-white/10 transition"
+                          >
+                            <div className="space-y-2">
+                              <div className="flex items-center justify-between gap-2">
+                                <span
+                                  className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${act.urgency === "critical"
+                                    ? "bg-red-500/20 text-red-200 border border-red-400/30"
+                                    : act.urgency === "high"
+                                      ? "bg-amber-500/20 text-amber-200 border border-amber-400/30"
+                                      : "bg-blue-500/20 text-blue-200 border border-blue-400/30"
+                                    }`}
+                                >
+                                  {act.urgency} priority
+                                </span>
+                                <span className="text-[11px] font-mono text-emerald-300 font-bold">
+                                  ₹{Number(act.estimatedImpactInr || 0).toLocaleString("en-IN")}
+                                </span>
+                              </div>
+                              <h4 className="text-xs font-bold text-white leading-snug">{act.title}</h4>
+                              <p className="text-[11px] text-slate-300 leading-relaxed">{act.reasoning}</p>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => handleStageAgenticAction(act)}
+                              className="w-full py-2 rounded-lg bg-white text-slate-950 hover:bg-slate-100 text-xs font-bold transition shadow-xs"
+                            >
+                              Stage for Owner Approval →
+                            </button>
+                          </div>
+                        ))}
+                      </div>
                     </div>
                   )}
                 </div>
-              )}
 
-              {/* ============================================================== */}
-              {/* EXECUTIVE VISUAL ANALYTICS & MATERIAL RADAR */}
-              {/* ============================================================== */}
-              <div className="grid lg:grid-cols-3 gap-6">
-                {/* 1. Cashflow Ledger Visual Chart */}
-                <div className="lg:col-span-2 bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
-                  <div className="flex items-center justify-between mb-4">
-                    <div>
-                      <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                        <BarChart3 className="w-4 h-4 text-emerald-600" />
-                        Cashflow & Financial Realization
-                      </h3>
-                      <p className="text-xs text-slate-500">Sales Invoiced vs Material Purchases Outflow</p>
-                    </div>
-                    <div className="flex items-center gap-3 text-xs">
-                      <div className="flex items-center gap-1.5">
-                        <span className="w-3 h-3 rounded-sm bg-emerald-600" />
-                        <span className="text-slate-600 font-medium">Billed Sales</span>
+                {/* Primary Operations Grid — Shops/Warehouses (Product-Based) vs Sites (Service-Based) */}
+                {data.businessProfile?.accountType === "product_based" ? (
+                  <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
+                    <div className="flex items-center justify-between mb-4">
+                      <h2 className="text-sm font-bold text-slate-900 uppercase tracking-wider flex items-center gap-2">
+                        <Store className="w-4 h-4 text-emerald-600" />
+                        <span>Active Retail Shops &amp; Counters</span>
+                      </h2>
+                      <div className="flex items-center gap-3">
+                        <button
+                          onClick={() => setModalOpen("pos_bill")}
+                          className="text-xs text-emerald-600 hover:underline font-semibold flex items-center gap-1"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>New POS Bill</span>
+                        </button>
+                        <button
+                          onClick={() => setModalOpen("shop")}
+                          className="text-xs text-blue-600 hover:underline font-semibold flex items-center gap-1"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>Add Shop / Depot</span>
+                        </button>
                       </div>
-                      <div className="flex items-center gap-1.5">
-                        <span className="w-3 h-3 rounded-sm bg-slate-800" />
-                        <span className="text-slate-600 font-medium">Vendor Outflow</span>
-                      </div>
                     </div>
-                  </div>
 
-                  <div className="space-y-4 pt-2">
-                    {data.businessProfile?.accountType === "product_based" ? (
-                      (data.shopSales || []).length === 0 && data.sales.length === 0 ? (
-                        <div className="py-8 text-center text-xs text-slate-400 bg-slate-50 rounded-xl">
-                          Record POS counter bills or GST sales to see retail cashflow &amp; turnover breakdown.
-                        </div>
-                      ) : (
-                        (data.shops || []).slice(0, 4).map((shop) => {
-                          const posSales = (data.shopSales || [])
+                    {(data.shops || []).length === 0 ? (
+                      <div className="py-12 text-center rounded-xl border border-dashed border-slate-200 bg-slate-50/50">
+                        <Store className="w-8 h-8 text-emerald-500 mx-auto mb-2" />
+                        <p className="text-sm font-bold text-slate-800">No Retail Shops or Depots Added Yet</p>
+                        <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
+                          Register your retail counter, hardware store, or material depot to start POS billing and stock tracking.
+                        </p>
+                        <button
+                          onClick={() => setModalOpen("shop")}
+                          className="mt-4 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 shadow-sm"
+                        >
+                          + Register Retail Shop
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="grid md:grid-cols-3 gap-4">
+                        {(data.shops || []).map((shop) => {
+                          const shopSalesSum = (data.shopSales || [])
                             .filter((b) => b.shopId === shop.id)
                             .reduce((acc, b) => acc + b.totalAmount, 0);
-                          const maxVal = Math.max(posSales, shop.monthlyTurnoverInr || 100000, 1);
-                          return (
-                            <div key={shop.id} className="space-y-1.5">
-                              <div className="flex justify-between text-xs font-semibold text-slate-800">
-                                <span>{shop.name} ({shop.code})</span>
-                                <span className="font-mono text-emerald-700">₹{posSales.toLocaleString("en-IN")} POS</span>
-                              </div>
-                              <div className="h-2.5 rounded-full bg-slate-100 overflow-hidden">
-                                <div
-                                  className="h-full bg-emerald-600 rounded-full"
-                                  style={{ width: `${Math.min(100, Math.max(8, (posSales / maxVal) * 100))}%` }}
-                                />
-                              </div>
-                            </div>
-                          );
-                        })
-                      )
-                    ) : data.sites.length === 0 ? (
-                      <div className="py-8 text-center text-xs text-slate-400 bg-slate-50 rounded-xl">
-                        Add project sites to generate comparative cashflow charts.
-                      </div>
-                    ) : (
-                      data.sites.slice(0, 4).map((site) => {
-                        const siteSales = data.sales.filter((s) => s.siteId === site.id).reduce((acc, cur) => acc + cur.totalAmount, 0);
-                        const sitePurchases = data.purchases.filter((p) => p.siteId === site.id).reduce((acc, cur) => acc + cur.totalAmount, 0);
-                        const maxVal = Math.max(siteSales, sitePurchases, site.budget * 0.4, 100000);
-                        const salesPct = Math.min(100, Math.round((siteSales / maxVal) * 100));
-                        const purchasePct = Math.min(100, Math.round((sitePurchases / maxVal) * 100));
-
-                        return (
-                          <div key={site.id} className="space-y-1.5">
-                            <div className="flex items-center justify-between text-xs font-semibold text-slate-800">
-                              <span>{site.name} ({site.code})</span>
-                              <span className="text-[11px] text-slate-500 font-mono">
-                                Invoiced: ₹{(siteSales / 100000).toFixed(1)}L | Spent: ₹{(sitePurchases / 100000).toFixed(1)}L
-                              </span>
-                            </div>
-                            <div className="grid grid-cols-2 gap-2">
-                              <div className="w-full bg-slate-100 rounded-full h-3 overflow-hidden">
-                                <div
-                                  className="bg-emerald-600 h-full rounded-full transition-all duration-500"
-                                  style={{ width: `${Math.max(5, salesPct)}%` }}
-                                  title={`Sales: ₹${siteSales.toLocaleString("en-IN")}`}
-                                />
-                              </div>
-                              <div className="w-full bg-slate-100 rounded-full h-3 overflow-hidden">
-                                <div
-                                  className="bg-slate-800 h-full rounded-full transition-all duration-500"
-                                  style={{ width: `${Math.max(5, purchasePct)}%` }}
-                                  title={`Purchases: ₹${sitePurchases.toLocaleString("en-IN")}`}
-                                />
-                              </div>
-                            </div>
-                          </div>
-                        );
-                      })
-                    )}
-                  </div>
-                </div>
-
-                {/* 2. Critical Material Health Radar */}
-                <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm flex flex-col justify-between">
-                  <div>
-                    <div className="flex items-center justify-between mb-4">
-                      <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                        <Package className="w-4 h-4 text-amber-500" />
-                        Critical Material Stock
-                      </h3>
-                      <button
-                        onClick={() => setActiveView("inventory")}
-                        className="text-xs text-slate-700 hover:text-slate-950 font-semibold inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 transition"
-                      >
-                        <span>View All</span>
-                        <ArrowRight className="w-3 h-3" />
-                      </button>
-                    </div>
-
-                    {data.inventory.length === 0 ? (
-                      <div className="py-8 text-center text-xs text-slate-400 bg-slate-50 rounded-xl">
-                        No materials in stock ledger yet.
-                      </div>
-                    ) : (
-                      <div className="space-y-2.5">
-                        {data.inventory.slice(0, 4).map((item) => {
-                          const isLow = item.currentStock <= item.minThreshold;
-                          const pct = Math.min(100, Math.round((item.currentStock / (item.minThreshold * 2.5)) * 100));
                           return (
                             <div
-                              key={item.id}
-                              onClick={() => setActiveView("inventory")}
-                              className="p-3 rounded-xl border border-slate-100 bg-slate-50/70 hover:bg-white hover:border-slate-300 hover:shadow-xs cursor-pointer transition text-xs"
+                              key={shop.id}
+                              onClick={() => {
+                                setSelectedShopFilter(shop.id);
+                                setActiveView("shops");
+                              }}
+                              className="p-4 rounded-xl border border-slate-100 bg-slate-50/50 cursor-pointer hover:border-emerald-300 hover:shadow-md transition"
                             >
-                              <div className="flex items-center justify-between font-semibold text-slate-900">
-                                <span>{item.name}</span>
-                                <span className={`font-mono text-[11px] ${isLow ? "text-amber-700 font-bold" : "text-emerald-700"}`}>
-                                  {item.currentStock} {item.unit}
-                                </span>
+                              <div className="flex items-start justify-between">
+                                <div>
+                                  <span className="text-[10px] font-bold text-emerald-700 px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200">
+                                    {shop.code}
+                                  </span>
+                                  <h3 className="font-bold text-slate-900 text-sm mt-2">{shop.name}</h3>
+                                  <p className="text-xs text-slate-500">{shop.location}, {shop.city}</p>
+                                </div>
                               </div>
-                              <div className="mt-1.5 w-full bg-slate-200 rounded-full h-1.5 overflow-hidden">
-                                <div
-                                  className={`h-full rounded-full ${isLow ? "bg-amber-500" : "bg-emerald-500"}`}
-                                  style={{ width: `${pct}%` }}
-                                />
+                              <div className="mt-4 pt-3 border-t border-slate-200/60 flex items-center justify-between text-xs text-slate-600">
+                                <span>POS Today: <b className="text-emerald-700">₹{shopSalesSum.toLocaleString("en-IN")}</b></span>
+                                <span>Lead: <b>{shop.managerName}</b></span>
                               </div>
                             </div>
                           );
@@ -3461,442 +3584,1984 @@ function DashboardContent() {
                       </div>
                     )}
                   </div>
+                ) : (
+                  <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
+                    <div className="flex items-center justify-between mb-4">
+                      <h2 className="text-sm font-bold text-slate-900 uppercase tracking-wider">Active Projects Status</h2>
+                      <button
+                        onClick={() => setModalOpen("site")}
+                        className="text-xs text-blue-600 hover:underline font-semibold flex items-center gap-1"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>New Project</span>
+                      </button>
+                    </div>
 
-                  {/* Labor Run Rate Quick Badge */}
-                  <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs">
-                    <span className="text-slate-500">Active Labor Today:</span>
-                    <span className="font-bold text-slate-900 flex items-center gap-1">
-                      <Users className="w-3.5 h-3.5 text-blue-600" />
-                      {totalLaborActive} Workers On-Site
-                    </span>
+                    {data.sites.length === 0 ? (
+                      <div className="py-12 text-center rounded-xl border border-dashed border-slate-200 bg-slate-50/50">
+                        <HardHat className="w-8 h-8 text-slate-400 mx-auto mb-2" />
+                        <p className="text-sm font-bold text-slate-800">No Projects Added Yet</p>
+                        <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
+                          Get started by adding your first construction site or commercial project.
+                        </p>
+                        <button
+                          onClick={() => setModalOpen("site")}
+                          className="mt-4 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 shadow-sm"
+                        >
+                          + Add New Site
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="grid md:grid-cols-3 gap-4">
+                        {data.sites.map((site) => (
+                          <div
+                            key={site.id}
+                            onClick={() => {
+                              setSelectedSiteFilter(site.id);
+                              setActiveView("sites");
+                            }}
+                            className="p-4 rounded-xl border border-slate-100 bg-slate-50/50 cursor-pointer hover:border-blue-300 hover:shadow-md transition"
+                          >
+                            <div className="flex items-start justify-between">
+                              <div>
+                                <span className="text-[10px] font-bold text-blue-700 px-2 py-0.5 rounded bg-blue-50 border border-blue-200">
+                                  {site.code}
+                                </span>
+                                <h3 className="font-bold text-slate-900 text-sm mt-2">{site.name}</h3>
+                                <p className="text-xs text-slate-500">{site.city}, {site.state}</p>
+                              </div>
+                            </div>
+
+                            <div className="mt-4">
+                              <div className="flex justify-between text-xs text-slate-600 mb-1">
+                                <span>Work Completed</span>
+                                <span className="font-bold">{site.progressPercent}%</span>
+                              </div>
+                              <div className="w-full h-2 rounded-full bg-slate-200 overflow-hidden">
+                                <div
+                                  className="h-full bg-slate-900 rounded-full"
+                                  style={{ width: `${site.progressPercent}%` }}
+                                />
+                              </div>
+                            </div>
+
+                            <div className="mt-4 pt-3 border-t border-slate-200/60 flex items-center justify-between text-xs text-slate-600">
+                              <span>Budget: <b>₹{(site.budget / 100000).toFixed(1)}L</b></span>
+                              <span>Manager: <b>{site.managerName}</b></span>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* ============================================================== */}
+                {/* EXECUTIVE VISUAL ANALYTICS & MATERIAL RADAR */}
+                {/* ============================================================== */}
+                <div className="grid lg:grid-cols-3 gap-6">
+                  {/* 1. Cashflow Ledger Visual Chart */}
+                  <div className="lg:col-span-2 bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
+                    <div className="flex items-center justify-between mb-4">
+                      <div>
+                        <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                          <BarChart3 className="w-4 h-4 text-emerald-600" />
+                          Cashflow & Financial Realization
+                        </h3>
+                        <p className="text-xs text-slate-500">Sales Invoiced vs Material Purchases Outflow</p>
+                      </div>
+                      <div className="flex items-center gap-3 text-xs">
+                        <div className="flex items-center gap-1.5">
+                          <span className="w-3 h-3 rounded-sm bg-emerald-600" />
+                          <span className="text-slate-600 font-medium">Billed Sales</span>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <span className="w-3 h-3 rounded-sm bg-slate-800" />
+                          <span className="text-slate-600 font-medium">Vendor Outflow</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="space-y-4 pt-2">
+                      {data.businessProfile?.accountType === "product_based" ? (
+                        (data.shopSales || []).length === 0 && data.sales.length === 0 ? (
+                          <div className="py-8 text-center text-xs text-slate-400 bg-slate-50 rounded-xl">
+                            Record POS counter bills or GST sales to see retail cashflow &amp; turnover breakdown.
+                          </div>
+                        ) : (
+                          (data.shops || []).slice(0, 4).map((shop) => {
+                            const posSales = (data.shopSales || [])
+                              .filter((b) => b.shopId === shop.id)
+                              .reduce((acc, b) => acc + b.totalAmount, 0);
+                            const maxVal = Math.max(posSales, shop.monthlyTurnoverInr || 100000, 1);
+                            return (
+                              <div key={shop.id} className="space-y-1.5">
+                                <div className="flex justify-between text-xs font-semibold text-slate-800">
+                                  <span>{shop.name} ({shop.code})</span>
+                                  <span className="font-mono text-emerald-700">₹{posSales.toLocaleString("en-IN")} POS</span>
+                                </div>
+                                <div className="h-2.5 rounded-full bg-slate-100 overflow-hidden">
+                                  <div
+                                    className="h-full bg-emerald-600 rounded-full"
+                                    style={{ width: `${Math.min(100, Math.max(8, (posSales / maxVal) * 100))}%` }}
+                                  />
+                                </div>
+                              </div>
+                            );
+                          })
+                        )
+                      ) : data.sites.length === 0 ? (
+                        <div className="py-8 text-center text-xs text-slate-400 bg-slate-50 rounded-xl">
+                          Add project sites to generate comparative cashflow charts.
+                        </div>
+                      ) : (
+                        data.sites.slice(0, 4).map((site) => {
+                          const siteSales = data.sales.filter((s) => s.siteId === site.id).reduce((acc, cur) => acc + cur.totalAmount, 0);
+                          const sitePurchases = data.purchases.filter((p) => p.siteId === site.id).reduce((acc, cur) => acc + cur.totalAmount, 0);
+                          const maxVal = Math.max(siteSales, sitePurchases, site.budget * 0.4, 100000);
+                          const salesPct = Math.min(100, Math.round((siteSales / maxVal) * 100));
+                          const purchasePct = Math.min(100, Math.round((sitePurchases / maxVal) * 100));
+
+                          return (
+                            <div key={site.id} className="space-y-1.5">
+                              <div className="flex items-center justify-between text-xs font-semibold text-slate-800">
+                                <span>{site.name} ({site.code})</span>
+                                <span className="text-[11px] text-slate-500 font-mono">
+                                  Invoiced: ₹{(siteSales / 100000).toFixed(1)}L | Spent: ₹{(sitePurchases / 100000).toFixed(1)}L
+                                </span>
+                              </div>
+                              <div className="grid grid-cols-2 gap-2">
+                                <div className="w-full bg-slate-100 rounded-full h-3 overflow-hidden">
+                                  <div
+                                    className="bg-emerald-600 h-full rounded-full transition-all duration-500"
+                                    style={{ width: `${Math.max(5, salesPct)}%` }}
+                                    title={`Sales: ₹${siteSales.toLocaleString("en-IN")}`}
+                                  />
+                                </div>
+                                <div className="w-full bg-slate-100 rounded-full h-3 overflow-hidden">
+                                  <div
+                                    className="bg-slate-800 h-full rounded-full transition-all duration-500"
+                                    style={{ width: `${Math.max(5, purchasePct)}%` }}
+                                    title={`Purchases: ₹${sitePurchases.toLocaleString("en-IN")}`}
+                                  />
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
+
+                  {/* 2. Critical Material Health Radar */}
+                  <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm flex flex-col justify-between">
+                    <div>
+                      <div className="flex items-center justify-between mb-4">
+                        <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                          <Package className="w-4 h-4 text-amber-500" />
+                          Critical Material Stock
+                        </h3>
+                        <button
+                          onClick={() => setActiveView("inventory")}
+                          className="text-xs text-slate-700 hover:text-slate-950 font-semibold inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 transition"
+                        >
+                          <span>View All</span>
+                          <ArrowRight className="w-3 h-3" />
+                        </button>
+                      </div>
+
+                      {data.inventory.length === 0 ? (
+                        <div className="py-8 text-center text-xs text-slate-400 bg-slate-50 rounded-xl">
+                          No materials in stock ledger yet.
+                        </div>
+                      ) : (
+                        <div className="space-y-2.5">
+                          {data.inventory.slice(0, 4).map((item) => {
+                            const isLow = item.currentStock <= item.minThreshold;
+                            const pct = Math.min(100, Math.round((item.currentStock / (item.minThreshold * 2.5)) * 100));
+                            return (
+                              <div
+                                key={item.id}
+                                onClick={() => setActiveView("inventory")}
+                                className="p-3 rounded-xl border border-slate-100 bg-slate-50/70 hover:bg-white hover:border-slate-300 hover:shadow-xs cursor-pointer transition text-xs"
+                              >
+                                <div className="flex items-center justify-between font-semibold text-slate-900">
+                                  <span>{item.name}</span>
+                                  <span className={`font-mono text-[11px] ${isLow ? "text-amber-700 font-bold" : "text-emerald-700"}`}>
+                                    {item.currentStock} {item.unit}
+                                  </span>
+                                </div>
+                                <div className="mt-1.5 w-full bg-slate-200 rounded-full h-1.5 overflow-hidden">
+                                  <div
+                                    className={`h-full rounded-full ${isLow ? "bg-amber-500" : "bg-emerald-500"}`}
+                                    style={{ width: `${pct}%` }}
+                                  />
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Labor Run Rate Quick Badge */}
+                    <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs">
+                      <span className="text-slate-500">Active Labor Today:</span>
+                      <span className="font-bold text-slate-900 flex items-center gap-1">
+                        <Users className="w-3.5 h-3.5 text-blue-600" />
+                        {totalLaborActive} Workers On-Site
+                      </span>
+                    </div>
                   </div>
                 </div>
               </div>
-            </div>
-          )}
+            )}
 
-          {/* 2. SITES & PROJECTS */}
-          {activeView === "sites" && (
-            <div className="space-y-6 max-w-7xl mx-auto">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h1 className="text-2xl font-extrabold text-slate-950">Projects & Construction Sites</h1>
-                  <p className="text-xs text-slate-500 mt-1">Manage sites, budgets, assigned engineers and completion milestones.</p>
-                </div>
-                <button
-                  onClick={() => setModalOpen("site")}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold shadow-sm hover:bg-slate-800 transition"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>Add New Site</span>
-                </button>
-              </div>
-
-              {data.sites.length === 0 ? (
-                <div className="bg-white rounded-2xl border border-dashed border-slate-200 p-12 text-center">
-                  <HardHat className="w-10 h-10 text-slate-400 mx-auto mb-3" />
-                  <h3 className="font-bold text-slate-900 text-base">No Construction Sites Created</h3>
-                  <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
-                    Create your first site to track inventory, staff attendance, sales, and daily progress.
-                  </p>
+            {/* 2. SITES & PROJECTS */}
+            {activeView === "sites" && (
+              <div className="space-y-6 max-w-7xl mx-auto">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h1 className="text-2xl font-extrabold text-slate-950">Projects & Construction Sites</h1>
+                    <p className="text-xs text-slate-500 mt-1">Manage sites, budgets, assigned engineers and completion milestones.</p>
+                  </div>
                   <button
                     onClick={() => setModalOpen("site")}
-                    className="mt-4 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold shadow-sm hover:bg-slate-800 transition"
                   >
-                    + Create New Site
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Add New Site</span>
                   </button>
                 </div>
-              ) : (
-                <div className="grid md:grid-cols-3 gap-6">
-                  {data.sites.map((site) => (
-                    <div key={site.id} className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm flex flex-col justify-between">
-                      <div>
-                        <div className="flex items-center justify-between">
-                          <span className="text-xs font-bold text-blue-700 px-2 py-0.5 rounded bg-blue-50 border border-blue-200">
-                            {site.code}
-                          </span>
-                          <span className="text-xs px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-semibold border border-emerald-200 capitalize">
-                            {site.status.replace("_", " ")}
-                          </span>
-                        </div>
-                        <h3 className="font-bold text-slate-950 text-lg mt-3">{site.name}</h3>
-                        <p className="text-xs text-slate-500 mt-0.5">{site.clientName}</p>
-                        <p className="text-xs text-slate-600 mt-2 font-medium flex items-center gap-1.5">
-                          <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                          <span>{site.location}, {site.city}</span>
-                        </p>
 
-                        <div className="mt-6 space-y-3 pt-4 border-t border-slate-100 text-xs">
-                          <div className="flex justify-between">
-                            <span className="text-slate-500">Contract Budget:</span>
-                            <span className="font-bold text-slate-900">₹{site.budget.toLocaleString("en-IN")}</span>
+                {data.sites.length === 0 ? (
+                  <div className="bg-white rounded-2xl border border-dashed border-slate-200 p-12 text-center">
+                    <HardHat className="w-10 h-10 text-slate-400 mx-auto mb-3" />
+                    <h3 className="font-bold text-slate-900 text-base">No Construction Sites Created</h3>
+                    <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
+                      Create your first site to track inventory, staff attendance, sales, and daily progress.
+                    </p>
+                    <button
+                      onClick={() => setModalOpen("site")}
+                      className="mt-4 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
+                    >
+                      + Create New Site
+                    </button>
+                  </div>
+                ) : (
+                  <div className="grid md:grid-cols-3 gap-6">
+                    {data.sites.map((site) => (
+                      <div key={site.id} className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm flex flex-col justify-between">
+                        <div>
+                          <div className="flex items-center justify-between">
+                            <span className="text-xs font-bold text-blue-700 px-2 py-0.5 rounded bg-blue-50 border border-blue-200">
+                              {site.code}
+                            </span>
+                            <span className="text-xs px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-semibold border border-emerald-200 capitalize">
+                              {site.status.replace("_", " ")}
+                            </span>
                           </div>
-                          <div className="flex justify-between">
-                            <span className="text-slate-500">Project Manager:</span>
-                            <span className="font-semibold text-slate-800">{site.managerName}</span>
+                          <h3 className="font-bold text-slate-950 text-lg mt-3">{site.name}</h3>
+                          <p className="text-xs text-slate-500 mt-0.5">{site.clientName}</p>
+                          <p className="text-xs text-slate-600 mt-2 font-medium flex items-center gap-1.5">
+                            <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                            <span>{site.location}, {site.city}</span>
+                          </p>
+
+                          <div className="mt-6 space-y-3 pt-4 border-t border-slate-100 text-xs">
+                            <div className="flex justify-between">
+                              <span className="text-slate-500">Contract Budget:</span>
+                              <span className="font-bold text-slate-900">₹{site.budget.toLocaleString("en-IN")}</span>
+                            </div>
+                            <div className="flex justify-between">
+                              <span className="text-slate-500">Project Manager:</span>
+                              <span className="font-semibold text-slate-800">{site.managerName}</span>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="mt-6 pt-4 border-t border-slate-100">
+                          <div className="flex justify-between text-xs font-semibold mb-1">
+                            <span>Milestone Progress</span>
+                            <span>{site.progressPercent}%</span>
+                          </div>
+                          <div className="w-full h-2 rounded-full bg-slate-100 overflow-hidden">
+                            <div className="h-full bg-slate-900 rounded-full" style={{ width: `${site.progressPercent}%` }} />
                           </div>
                         </div>
                       </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
 
-                      <div className="mt-6 pt-4 border-t border-slate-100">
-                        <div className="flex justify-between text-xs font-semibold mb-1">
-                          <span>Milestone Progress</span>
-                          <span>{site.progressPercent}%</span>
+            {/* 3A. SHOPS & RETAIL SHOWROOMS MODULE */}
+            {activeView === "shops" && (
+              <div className="space-y-6 max-w-7xl mx-auto">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div>
+                    <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 text-emerald-800 text-xs font-bold border border-emerald-200 mb-2">
+                      <Store className="w-3.5 h-3.5 text-emerald-600" />
+                      Commercial Retail & Material Counters
+                    </div>
+                    <h1 className="text-2xl font-extrabold text-slate-950">Shops & Counter POS Billing</h1>
+                    <p className="text-xs text-slate-500 mt-1">
+                      Manage building material depots, sanitaryware showrooms, hardware counters, and instant walk-in POS billing.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={() => setModalOpen("pos_bill")}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-semibold shadow-sm hover:bg-emerald-700 transition"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>+ New POS Counter Sale</span>
+                    </button>
+                    <button
+                      onClick={() => setModalOpen("shop")}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold shadow-sm hover:bg-slate-800 transition"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Add Retail Shop</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Shop Metric Cards */}
+                <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+                  <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+                    <span className="text-xs font-semibold text-slate-500">Active Retail Outlets</span>
+                    <p className="text-2xl font-bold text-slate-950 mt-1">{data.shops?.length || 0} Showrooms</p>
+                    <p className="text-[11px] text-slate-500 mt-1">Material Depots & Counters</p>
+                  </div>
+                  <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+                    <span className="text-xs font-semibold text-slate-500">Today&apos;s Counter Billed</span>
+                    <p className="text-2xl font-bold text-emerald-700 mt-1">
+                      ₹{(data.shopSales || []).reduce((acc, s) => acc + s.totalAmount, 0).toLocaleString("en-IN")}
+                    </p>
+                    <p className="text-[11px] text-slate-500 mt-1">{data.shopSales?.length || 0} Receipts Issued</p>
+                  </div>
+                  <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+                    <span className="text-xs font-semibold text-slate-500">Monthly Retail Turnover</span>
+                    <p className="text-2xl font-bold text-slate-950 mt-1">
+                      ₹{(((data.shops || []).reduce((acc, s) => acc + (s.monthlyTurnoverInr || 0), 0)) / 100000).toFixed(1)}L
+                    </p>
+                    <p className="text-[11px] text-slate-500 mt-1">Cumulative Target</p>
+                  </div>
+                  <div className="bg-white p-5 rounded-2xl border border-blue-200 bg-blue-50/20 shadow-sm">
+                    <span className="text-xs font-semibold text-blue-900">Payment Modes</span>
+                    <p className="text-sm font-bold text-blue-950 mt-1">UPI (QR) • Cash • Card</p>
+                    <p className="text-[11px] text-blue-700 mt-1">Instant GST Receipt Ready</p>
+                  </div>
+                </div>
+
+                {/* Shops Cards Grid */}
+                <div className="grid md:grid-cols-2 gap-6">
+                  {(data.shops || []).map((shp) => (
+                    <div key={shp.id} className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm flex flex-col justify-between">
+                      <div>
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-bold text-emerald-700 px-2.5 py-0.5 rounded bg-emerald-50 border border-emerald-200">
+                            {shp.code}
+                          </span>
+                          <span className="text-xs px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-semibold border border-emerald-200 capitalize">
+                            {shp.status}
+                          </span>
                         </div>
-                        <div className="w-full h-2 rounded-full bg-slate-100 overflow-hidden">
-                          <div className="h-full bg-slate-900 rounded-full" style={{ width: `${site.progressPercent}%` }} />
+                        <h3 className="font-bold text-slate-950 text-base mt-3">{shp.name}</h3>
+                        <p className="text-xs text-slate-500 mt-0.5 flex items-center gap-1.5">
+                          <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                          <span>{shp.location}, {shp.city}</span>
+                        </p>
+                        <div className="mt-4 pt-3 border-t border-slate-100 space-y-1 text-xs text-slate-600">
+                          <p>Manager: <b>{shp.managerName}</b></p>
+                          <p>Phone: <b>{shp.phone}</b></p>
+                          <p>Est. Monthly Turnover: <b>₹{(shp.monthlyTurnoverInr / 100000).toFixed(1)} Lakhs</b></p>
                         </div>
+                      </div>
+                      <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between">
+                        <button
+                          onClick={() => {
+                            setPosForm((prev) => ({ ...prev, shopId: String(shp.id) }));
+                            setModalOpen("pos_bill");
+                          }}
+                          className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition"
+                        >
+                          + Create Counter Bill
+                        </button>
+                        <span className="text-xs text-slate-400">POS Terminal Live</span>
                       </div>
                     </div>
                   ))}
                 </div>
-              )}
-            </div>
-          )}
 
-          {/* 3A. SHOPS & RETAIL SHOWROOMS MODULE */}
-          {activeView === "shops" && (
-            <div className="space-y-6 max-w-7xl mx-auto">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <div>
-                  <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 text-emerald-800 text-xs font-bold border border-emerald-200 mb-2">
-                    <Store className="w-3.5 h-3.5 text-emerald-600" />
-                    Commercial Retail & Material Counters
+                {/* Today's Counter Sales Register */}
+                <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto shadow-sm">
+                  <div className="p-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+                    <h3 className="font-bold text-slate-900 text-sm">Today&apos;s Retail Counter Sales & POS Receipts</h3>
+                    <span className="text-xs text-slate-500">{data.shopSales?.length || 0} Bills Logged</span>
                   </div>
-                  <h1 className="text-2xl font-extrabold text-slate-950">Shops & Counter POS Billing</h1>
-                  <p className="text-xs text-slate-500 mt-1">
-                    Manage building material depots, sanitaryware showrooms, hardware counters, and instant walk-in POS billing.
-                  </p>
+                  {(!data.shopSales || data.shopSales.length === 0) ? (
+                    <div className="p-8 text-center text-xs text-slate-400">
+                      No POS bills generated yet. Click &quot;+ New POS Counter Sale&quot; to issue a bill.
+                    </div>
+                  ) : (
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase font-semibold">
+                        <tr>
+                          <th className="px-5 py-3.5">Bill #</th>
+                          <th className="px-5 py-3.5">Shop / Counter</th>
+                          <th className="px-5 py-3.5">Customer Name</th>
+                          <th className="px-5 py-3.5">Items Summary</th>
+                          <th className="px-5 py-3.5">Payment</th>
+                          <th className="px-5 py-3.5">Total Amount</th>
+                          <th className="px-5 py-3.5 text-right">Receipt</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 text-slate-700">
+                        {data.shopSales.map((s) => (
+                          <tr key={s.id} className="hover:bg-slate-50/70 transition">
+                            <td className="px-5 py-4 font-mono font-bold text-slate-900">{s.billNumber}</td>
+                            <td className="px-5 py-4 font-semibold text-slate-900">{s.shopName}</td>
+                            <td className="px-5 py-4">{s.customerName} ({s.customerPhone})</td>
+                            <td className="px-5 py-4 text-slate-600">{s.itemsSummary}</td>
+                            <td className="px-5 py-4">
+                              <span className="px-2 py-0.5 rounded font-mono font-bold text-[11px] bg-slate-100 text-slate-800">
+                                {s.paymentMode}
+                              </span>
+                            </td>
+                            <td className="px-5 py-4 font-extrabold text-emerald-700">
+                              ₹{s.totalAmount.toLocaleString("en-IN")}
+                            </td>
+                            <td className="px-5 py-4 text-right">
+                              <button
+                                onClick={() => setSelectedShopBillForPrint(s)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-50 text-emerald-700 font-semibold border border-emerald-200 hover:bg-emerald-100 transition shadow-2xs"
+                              >
+                                <Printer className="w-3 h-3" />
+                                <span>View Slip</span>
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
                 </div>
-                <div className="flex items-center gap-2">
+              </div>
+            )}
+
+            {/* 3B. WAREHOUSE & MULTI-LOCATION INVENTORY SUITE */}
+            {activeView === "inventory" && (
+              <div className="space-y-6 max-w-7xl mx-auto">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div>
+                    <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-50 text-amber-800 text-xs font-bold border border-amber-200 mb-2">
+                      <Warehouse className="w-3.5 h-3.5 text-amber-600" />
+                      Multi-Location Logistics & Yard Management
+                    </div>
+                    <h1 className="text-2xl font-extrabold text-slate-950">Warehouse & Stock Inventory</h1>
+                    <p className="text-xs text-slate-500 mt-1">
+                      Central Stockyards (Hubs) $\leftrightarrow$ Site Stores (Spokes) $\leftrightarrow$ Retail Shops. Track stock transfers (MTN), GRN QC, and Issue Slips (MIS).
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {inventoryTab === "stock" && (
+                      <button
+                        onClick={() => setModalOpen("inventory")}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold shadow-sm hover:bg-slate-800 transition"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>+ Add Stock Item</span>
+                      </button>
+                    )}
+                    {inventoryTab === "transfers" && (
+                      <button
+                        onClick={() => setModalOpen("transfer")}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold shadow-sm hover:bg-slate-800 transition"
+                      >
+                        <Truck className="w-3.5 h-3.5" />
+                        <span>+ Create Material Transfer (MTN)</span>
+                      </button>
+                    )}
+                    {inventoryTab === "grn" && (
+                      <button
+                        onClick={() => setModalOpen("grn")}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold shadow-sm hover:bg-slate-800 transition"
+                      >
+                        <ClipboardCheck className="w-3.5 h-3.5" />
+                        <span>+ Log Inward GRN Receipt</span>
+                      </button>
+                    )}
+                    {inventoryTab === "issues" && (
+                      <button
+                        onClick={() => setModalOpen("issue")}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold shadow-sm hover:bg-slate-800 transition"
+                      >
+                        <FileCheck className="w-3.5 h-3.5" />
+                        <span>+ Issue Material (MIS)</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Warehouse Metrics */}
+                <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+                  <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+                    <span className="text-xs font-semibold text-slate-500">Total Inventory Asset Value</span>
+                    <p className="text-2xl font-bold text-slate-950 mt-1">₹{totalInventoryValuationInr.toLocaleString("en-IN")}</p>
+                    <p className="text-[11px] text-slate-500 mt-1">Valued at Weighted Average Cost (WAC)</p>
+                  </div>
+                  <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+                    <span className="text-xs font-semibold text-slate-500">Central Hubs & Yards</span>
+                    <p className="text-2xl font-bold text-slate-950 mt-1">{data.warehouses?.length || 3} Locations</p>
+                    <p className="text-[11px] text-slate-500 mt-1">Hubs, Stores & Outlets</p>
+                  </div>
+                  <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+                    <span className="text-xs font-semibold text-slate-500">In-Transit Transfers</span>
+                    <p className="text-2xl font-bold text-amber-700 mt-1">
+                      {(data.stockTransfers || []).filter((t) => t.status === "in_transit").length} MTNs
+                    </p>
+                    <p className="text-[11px] text-slate-500 mt-1">Moving on Vehicles</p>
+                  </div>
+                  <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+                    <span className="text-xs font-semibold text-slate-500">Inward GRN Receipts</span>
+                    <p className="text-2xl font-bold text-emerald-700 mt-1">{data.goodsReceiptNotes?.length || 0} Inspected</p>
+                    <p className="text-[11px] text-slate-500 mt-1">Passed QC Verification</p>
+                  </div>
+                </div>
+
+                {/* Sub-Tabs Bar */}
+                <div className="flex items-center gap-2 border-b border-slate-200 pb-2 overflow-x-auto text-xs font-semibold">
                   <button
-                    onClick={() => setModalOpen("pos_bill")}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-semibold shadow-sm hover:bg-emerald-700 transition"
+                    onClick={() => setInventoryTab("stock")}
+                    className={`px-3 py-1.5 rounded-lg transition ${inventoryTab === "stock" ? "bg-slate-900 text-white shadow-sm" : "text-slate-600 hover:bg-slate-100"
+                      }`}
                   >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>+ New POS Counter Sale</span>
+                    1. Multi-Location Stock Ledger
                   </button>
                   <button
-                    onClick={() => setModalOpen("shop")}
+                    onClick={() => setInventoryTab("transfers")}
+                    className={`px-3 py-1.5 rounded-lg transition ${inventoryTab === "transfers" ? "bg-slate-900 text-white shadow-sm" : "text-slate-600 hover:bg-slate-100"
+                      }`}
+                  >
+                    2. Material Stock Transfers (MTN / STO)
+                  </button>
+                  <button
+                    onClick={() => setInventoryTab("grn")}
+                    className={`px-3 py-1.5 rounded-lg transition ${inventoryTab === "grn" ? "bg-slate-900 text-white shadow-sm" : "text-slate-600 hover:bg-slate-100"
+                      }`}
+                  >
+                    3. Goods Receipt Notes (GRN)
+                  </button>
+                  <button
+                    onClick={() => setInventoryTab("issues")}
+                    className={`px-3 py-1.5 rounded-lg transition ${inventoryTab === "issues" ? "bg-slate-900 text-white shadow-sm" : "text-slate-600 hover:bg-slate-100"
+                      }`}
+                  >
+                    4. Material Issue Slips (MIS)
+                  </button>
+                </div>
+
+                {/* TAB 1: MULTI-LOCATION STOCK LEDGER */}
+                {inventoryTab === "stock" && (
+                  <div className="space-y-4">
+                    {filteredInventory.length === 0 ? (
+                      <div className="bg-white rounded-2xl border border-dashed border-slate-200 p-12 text-center">
+                        <Package className="w-10 h-10 text-slate-400 mx-auto mb-3" />
+                        <h3 className="font-bold text-slate-900 text-base">No Inventory Recorded</h3>
+                        <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
+                          Add cement, steel, bricks, sand, or electrical materials to track site and warehouse stock.
+                        </p>
+                        <button
+                          onClick={() => setModalOpen("inventory")}
+                          className="mt-4 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
+                        >
+                          + Add Inventory Stock
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto shadow-sm">
+                        <table className="w-full text-left text-xs">
+                          <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase tracking-wider font-semibold">
+                            <tr>
+                              <th className="px-5 py-3.5">Material Name</th>
+                              <th className="px-5 py-3.5">Storage Bay / Hub</th>
+                              <th className="px-5 py-3.5">Category</th>
+                              <th className="px-5 py-3.5">Current Stock</th>
+                              <th className="px-5 py-3.5">Min Alert</th>
+                              <th className="px-5 py-3.5">Est. Unit Cost</th>
+                              <th className="px-5 py-3.5">Total Valuation</th>
+                              <th className="px-5 py-3.5">Status</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100 text-slate-700">
+                            {filteredInventory.map((item) => (
+                              <tr key={item.id} className="hover:bg-slate-50/70 transition">
+                                <td className="px-5 py-4 font-bold text-slate-950">
+                                  {item.name}
+                                  <span className="block text-[10px] text-slate-400 font-mono mt-0.5">
+                                    HSN: {item.hsnCode || "2523"} • Batch: {item.batchNo || "BATCH-01"}
+                                  </span>
+                                </td>
+                                <td className="px-5 py-4 font-medium text-slate-800">
+                                  {item.warehouseName || item.siteName}
+                                  <span className="block text-[10px] text-slate-400 font-mono">
+                                    {item.storageBay || "Main Rack A"}
+                                  </span>
+                                </td>
+                                <td className="px-5 py-4">
+                                  <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-medium">
+                                    {item.category}
+                                  </span>
+                                </td>
+                                <td className="px-5 py-4 font-bold text-slate-900">
+                                  {item.currentStock} {item.unit}
+                                </td>
+                                <td className="px-5 py-4 text-slate-500">
+                                  {item.minThreshold} {item.unit}
+                                </td>
+                                <td className="px-5 py-4 font-medium text-slate-800">
+                                  ₹{item.unitCost.toLocaleString("en-IN")} / {item.unit}
+                                </td>
+                                <td className="px-5 py-4 font-bold text-slate-950">
+                                  ₹{(item.currentStock * item.unitCost).toLocaleString("en-IN")}
+                                </td>
+                                <td className="px-5 py-4">
+                                  {item.status === "healthy" && (
+                                    <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-semibold border border-emerald-200">
+                                      Healthy
+                                    </span>
+                                  )}
+                                  {item.status === "low_stock" && (
+                                    <span className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 font-semibold border border-amber-200 flex items-center gap-1 w-fit">
+                                      <AlertTriangle className="w-3 h-3" />
+                                      Low Stock
+                                    </span>
+                                  )}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* TAB 2: MATERIAL STOCK TRANSFERS (MTN) */}
+                {inventoryTab === "transfers" && (
+                  <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto shadow-sm">
+                    <div className="p-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+                      <h3 className="font-bold text-slate-900 text-sm">Material Transfer Notes (Inter-Site & Central Yard Logistics)</h3>
+                      <button
+                        onClick={() => setModalOpen("transfer")}
+                        className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
+                      >
+                        + New Transfer
+                      </button>
+                    </div>
+                    {(!data.stockTransfers || data.stockTransfers.length === 0) ? (
+                      <div className="p-8 text-center text-xs text-slate-400">
+                        No material transfer notes logged. Click &quot;+ Create Material Transfer&quot; to transfer items between warehouses and sites.
+                      </div>
+                    ) : (
+                      <table className="w-full text-left text-xs">
+                        <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase font-semibold">
+                          <tr>
+                            <th className="px-5 py-3.5">MTN #</th>
+                            <th className="px-5 py-3.5">Date</th>
+                            <th className="px-5 py-3.5">From Location</th>
+                            <th className="px-5 py-3.5">To Destination</th>
+                            <th className="px-5 py-3.5">Item & Qty</th>
+                            <th className="px-5 py-3.5">Vehicle & Challan</th>
+                            <th className="px-5 py-3.5">Status</th>
+                            <th className="px-5 py-3.5 text-right">Action</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 text-slate-700">
+                          {data.stockTransfers.map((t) => (
+                            <tr key={t.id} className="hover:bg-slate-50/70 transition">
+                              <td className="px-5 py-4 font-mono font-bold text-slate-900">{t.transferNo}</td>
+                              <td className="px-5 py-4">{t.transferDate}</td>
+                              <td className="px-5 py-4 font-semibold text-slate-800">{t.fromLocation}</td>
+                              <td className="px-5 py-4 font-semibold text-blue-700">{t.toLocation}</td>
+                              <td className="px-5 py-4 font-bold text-slate-950">
+                                {t.quantity} {t.unit} - {t.itemName}
+                              </td>
+                              <td className="px-5 py-4 text-slate-600 font-mono text-[11px]">
+                                {t.vehicleNo} • {t.challanNo}
+                              </td>
+                              <td className="px-5 py-4">
+                                <span
+                                  className={`px-2 py-0.5 rounded-full font-semibold capitalize ${t.status === "received"
+                                    ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                                    : "bg-amber-50 text-amber-700 border border-amber-200 animate-pulse"
+                                    }`}
+                                >
+                                  {t.status.replace("_", " ")}
+                                </span>
+                              </td>
+                              <td className="px-5 py-4 text-right">
+                                {t.status === "in_transit" ? (
+                                  <button
+                                    onClick={() => handleReceiveTransfer(t.id)}
+                                    className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs transition"
+                                  >
+                                    Confirm Arrival
+                                  </button>
+                                ) : (
+                                  <span className="text-xs text-emerald-700 font-medium">✓ Received</span>
+                                )}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    )}
+                  </div>
+                )}
+
+                {/* TAB 3: GOODS RECEIPT NOTES (GRN) */}
+                {inventoryTab === "grn" && (
+                  <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto shadow-sm">
+                    <div className="p-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+                      <h3 className="font-bold text-slate-900 text-sm">Inward Goods Receipt Notes (Vendor PO Inward & QC)</h3>
+                      <button
+                        onClick={() => setModalOpen("grn")}
+                        className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
+                      >
+                        + New GRN
+                      </button>
+                    </div>
+                    {(!data.goodsReceiptNotes || data.goodsReceiptNotes.length === 0) ? (
+                      <div className="p-8 text-center text-xs text-slate-400">
+                        No Goods Receipt Notes generated yet. Click &quot;+ Log Inward GRN Receipt&quot; to inspect inward materials.
+                      </div>
+                    ) : (
+                      <table className="w-full text-left text-xs">
+                        <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase font-semibold">
+                          <tr>
+                            <th className="px-5 py-3.5">GRN #</th>
+                            <th className="px-5 py-3.5">PO Ref</th>
+                            <th className="px-5 py-3.5">Vendor Name</th>
+                            <th className="px-5 py-3.5">Delivery Destination</th>
+                            <th className="px-5 py-3.5">Material & Qty</th>
+                            <th className="px-5 py-3.5">QC Verification</th>
+                            <th className="px-5 py-3.5">Inspected By</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 text-slate-700">
+                          {data.goodsReceiptNotes.map((g) => (
+                            <tr key={g.id} className="hover:bg-slate-50/70 transition">
+                              <td className="px-5 py-4 font-mono font-bold text-slate-900">{g.grnNo}</td>
+                              <td className="px-5 py-4 font-mono text-slate-600">{g.poNumber}</td>
+                              <td className="px-5 py-4 font-bold text-slate-900">{g.vendorName}</td>
+                              <td className="px-5 py-4">{g.destination}</td>
+                              <td className="px-5 py-4 font-extrabold text-slate-950">
+                                {g.quantity} {g.unit} - {g.itemName}
+                              </td>
+                              <td className="px-5 py-4">
+                                <span
+                                  className={`px-2 py-0.5 rounded-full font-bold uppercase text-[10px] ${g.qcStatus === "passed"
+                                    ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                                    : "bg-red-50 text-red-700 border border-red-200"
+                                    }`}
+                                >
+                                  QC {g.qcStatus}
+                                </span>
+                              </td>
+                              <td className="px-5 py-4 text-slate-600">{g.receivedBy}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    )}
+                  </div>
+                )}
+
+                {/* TAB 4: MATERIAL ISSUE SLIPS (MIS) */}
+                {inventoryTab === "issues" && (
+                  <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto shadow-sm">
+                    <div className="p-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+                      <h3 className="font-bold text-slate-900 text-sm">Material Issue Slips (Subcontractor & Gang Consumption)</h3>
+                      <button
+                        onClick={() => setModalOpen("issue")}
+                        className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
+                      >
+                        + New Issue Slip
+                      </button>
+                    </div>
+                    {(!data.materialIssues || data.materialIssues.length === 0) ? (
+                      <div className="p-8 text-center text-xs text-slate-400">
+                        No material issue slips logged. Click &quot;+ Issue Material (MIS)&quot; to dispatch stock to site contractors.
+                      </div>
+                    ) : (
+                      <table className="w-full text-left text-xs">
+                        <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase font-semibold">
+                          <tr>
+                            <th className="px-5 py-3.5">MIS #</th>
+                            <th className="px-5 py-3.5">Date</th>
+                            <th className="px-5 py-3.5">Store Location</th>
+                            <th className="px-5 py-3.5">Issued To (Contractor/Gang)</th>
+                            <th className="px-5 py-3.5">Work Package / Floor</th>
+                            <th className="px-5 py-3.5">Material & Qty Issued</th>
+                            <th className="px-5 py-3.5">Authorized By</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 text-slate-700">
+                          {data.materialIssues.map((m) => (
+                            <tr key={m.id} className="hover:bg-slate-50/70 transition">
+                              <td className="px-5 py-4 font-mono font-bold text-slate-900">{m.misNo}</td>
+                              <td className="px-5 py-4">{m.date}</td>
+                              <td className="px-5 py-4 text-slate-700">{m.location}</td>
+                              <td className="px-5 py-4 font-bold text-slate-900">{m.contractorOrGang}</td>
+                              <td className="px-5 py-4 font-semibold text-blue-700">{m.workPackage}</td>
+                              <td className="px-5 py-4 font-extrabold text-slate-950">
+                                {m.quantity} {m.unit} - {m.itemName}
+                              </td>
+                              <td className="px-5 py-4 text-slate-600">{m.issuedBy}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* 4. STAFF, LABOR & ATTENDANCE */}
+            {activeView === "staff" && (
+              <div className="space-y-6 max-w-7xl mx-auto">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h1 className="text-2xl font-extrabold text-slate-950">Staff, Labor & Attendance</h1>
+                    <p className="text-xs text-slate-500 mt-1">
+                      Manage monthly engineers, daily wage workers, masons, bar-benders and contractor teams.
+                    </p>
+                  </div>
+                  <button
+                    onClick={() => setModalOpen("staff")}
                     className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold shadow-sm hover:bg-slate-800 transition"
                   >
                     <Plus className="w-3.5 h-3.5" />
-                    <span>Add Retail Shop</span>
+                    <span>Add Staff / Labor</span>
                   </button>
                 </div>
-              </div>
 
-              {/* Shop Metric Cards */}
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
-                  <span className="text-xs font-semibold text-slate-500">Active Retail Outlets</span>
-                  <p className="text-2xl font-bold text-slate-950 mt-1">{data.shops?.length || 0} Showrooms</p>
-                  <p className="text-[11px] text-slate-500 mt-1">Material Depots & Counters</p>
-                </div>
-                <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
-                  <span className="text-xs font-semibold text-slate-500">Today&apos;s Counter Billed</span>
-                  <p className="text-2xl font-bold text-emerald-700 mt-1">
-                    ₹{(data.shopSales || []).reduce((acc, s) => acc + s.totalAmount, 0).toLocaleString("en-IN")}
-                  </p>
-                  <p className="text-[11px] text-slate-500 mt-1">{data.shopSales?.length || 0} Receipts Issued</p>
-                </div>
-                <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
-                  <span className="text-xs font-semibold text-slate-500">Monthly Retail Turnover</span>
-                  <p className="text-2xl font-bold text-slate-950 mt-1">
-                    ₹{(((data.shops || []).reduce((acc, s) => acc + (s.monthlyTurnoverInr || 0), 0)) / 100000).toFixed(1)}L
-                  </p>
-                  <p className="text-[11px] text-slate-500 mt-1">Cumulative Target</p>
-                </div>
-                <div className="bg-white p-5 rounded-2xl border border-blue-200 bg-blue-50/20 shadow-sm">
-                  <span className="text-xs font-semibold text-blue-900">Payment Modes</span>
-                  <p className="text-sm font-bold text-blue-950 mt-1">UPI (QR) • Cash • Card</p>
-                  <p className="text-[11px] text-blue-700 mt-1">Instant GST Receipt Ready</p>
-                </div>
-              </div>
-
-              {/* Shops Cards Grid */}
-              <div className="grid md:grid-cols-2 gap-6">
-                {(data.shops || []).map((shp) => (
-                  <div key={shp.id} className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm flex flex-col justify-between">
-                    <div>
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs font-bold text-emerald-700 px-2.5 py-0.5 rounded bg-emerald-50 border border-emerald-200">
-                          {shp.code}
-                        </span>
-                        <span className="text-xs px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-semibold border border-emerald-200 capitalize">
-                          {shp.status}
-                        </span>
-                      </div>
-                      <h3 className="font-bold text-slate-950 text-base mt-3">{shp.name}</h3>
-                      <p className="text-xs text-slate-500 mt-0.5 flex items-center gap-1.5">
-                        <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                        <span>{shp.location}, {shp.city}</span>
-                      </p>
-                      <div className="mt-4 pt-3 border-t border-slate-100 space-y-1 text-xs text-slate-600">
-                        <p>Manager: <b>{shp.managerName}</b></p>
-                        <p>Phone: <b>{shp.phone}</b></p>
-                        <p>Est. Monthly Turnover: <b>₹{(shp.monthlyTurnoverInr / 100000).toFixed(1)} Lakhs</b></p>
-                      </div>
-                    </div>
-                    <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between">
-                      <button
-                        onClick={() => {
-                          setPosForm((prev) => ({ ...prev, shopId: String(shp.id) }));
-                          setModalOpen("pos_bill");
-                        }}
-                        className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition"
-                      >
-                        + Create Counter Bill
-                      </button>
-                      <span className="text-xs text-slate-400">POS Terminal Live</span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-
-              {/* Today's Counter Sales Register */}
-              <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto shadow-sm">
-                <div className="p-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
-                  <h3 className="font-bold text-slate-900 text-sm">Today&apos;s Retail Counter Sales & POS Receipts</h3>
-                  <span className="text-xs text-slate-500">{data.shopSales?.length || 0} Bills Logged</span>
-                </div>
-                {(!data.shopSales || data.shopSales.length === 0) ? (
-                  <div className="p-8 text-center text-xs text-slate-400">
-                    No POS bills generated yet. Click &quot;+ New POS Counter Sale&quot; to issue a bill.
+                {data.staff.length === 0 ? (
+                  <div className="bg-white rounded-2xl border border-dashed border-slate-200 p-12 text-center">
+                    <Users className="w-10 h-10 text-slate-400 mx-auto mb-3" />
+                    <h3 className="font-bold text-slate-900 text-base">No Workers or Staff Registered</h3>
+                    <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
+                      Add site engineers, daily wage masons, or contractor gangs to manage attendance and wages.
+                    </p>
+                    <button
+                      onClick={() => setModalOpen("staff")}
+                      className="mt-4 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
+                    >
+                      + Register Staff Member
+                    </button>
                   </div>
                 ) : (
-                  <table className="w-full text-left text-xs">
-                    <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase font-semibold">
-                      <tr>
-                        <th className="px-5 py-3.5">Bill #</th>
-                        <th className="px-5 py-3.5">Shop / Counter</th>
-                        <th className="px-5 py-3.5">Customer Name</th>
-                        <th className="px-5 py-3.5">Items Summary</th>
-                        <th className="px-5 py-3.5">Payment</th>
-                        <th className="px-5 py-3.5">Total Amount</th>
-                        <th className="px-5 py-3.5 text-right">Receipt</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 text-slate-700">
-                      {data.shopSales.map((s) => (
-                        <tr key={s.id} className="hover:bg-slate-50/70 transition">
-                          <td className="px-5 py-4 font-mono font-bold text-slate-900">{s.billNumber}</td>
-                          <td className="px-5 py-4 font-semibold text-slate-900">{s.shopName}</td>
-                          <td className="px-5 py-4">{s.customerName} ({s.customerPhone})</td>
-                          <td className="px-5 py-4 text-slate-600">{s.itemsSummary}</td>
-                          <td className="px-5 py-4">
-                            <span className="px-2 py-0.5 rounded font-mono font-bold text-[11px] bg-slate-100 text-slate-800">
-                              {s.paymentMode}
-                            </span>
-                          </td>
-                          <td className="px-5 py-4 font-extrabold text-emerald-700">
-                            ₹{s.totalAmount.toLocaleString("en-IN")}
-                          </td>
-                          <td className="px-5 py-4 text-right">
-                            <button
-                              onClick={() => setSelectedShopBillForPrint(s)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-50 text-emerald-700 font-semibold border border-emerald-200 hover:bg-emerald-100 transition shadow-2xs"
-                            >
-                              <Printer className="w-3 h-3" />
-                              <span>View Slip</span>
-                            </button>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                )}
-              </div>
-            </div>
-          )}
-
-          {/* 3B. WAREHOUSE & MULTI-LOCATION INVENTORY SUITE */}
-          {activeView === "inventory" && (
-            <div className="space-y-6 max-w-7xl mx-auto">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <div>
-                  <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-50 text-amber-800 text-xs font-bold border border-amber-200 mb-2">
-                    <Warehouse className="w-3.5 h-3.5 text-amber-600" />
-                    Multi-Location Logistics & Yard Management
-                  </div>
-                  <h1 className="text-2xl font-extrabold text-slate-950">Warehouse & Stock Inventory</h1>
-                  <p className="text-xs text-slate-500 mt-1">
-                    Central Stockyards (Hubs) $\leftrightarrow$ Site Stores (Spokes) $\leftrightarrow$ Retail Shops. Track stock transfers (MTN), GRN QC, and Issue Slips (MIS).
-                  </p>
-                </div>
-                <div className="flex items-center gap-2">
-                  {inventoryTab === "stock" && (
-                    <button
-                      onClick={() => setModalOpen("inventory")}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold shadow-sm hover:bg-slate-800 transition"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      <span>+ Add Stock Item</span>
-                    </button>
-                  )}
-                  {inventoryTab === "transfers" && (
-                    <button
-                      onClick={() => setModalOpen("transfer")}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold shadow-sm hover:bg-slate-800 transition"
-                    >
-                      <Truck className="w-3.5 h-3.5" />
-                      <span>+ Create Material Transfer (MTN)</span>
-                    </button>
-                  )}
-                  {inventoryTab === "grn" && (
-                    <button
-                      onClick={() => setModalOpen("grn")}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold shadow-sm hover:bg-slate-800 transition"
-                    >
-                      <ClipboardCheck className="w-3.5 h-3.5" />
-                      <span>+ Log Inward GRN Receipt</span>
-                    </button>
-                  )}
-                  {inventoryTab === "issues" && (
-                    <button
-                      onClick={() => setModalOpen("issue")}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold shadow-sm hover:bg-slate-800 transition"
-                    >
-                      <FileCheck className="w-3.5 h-3.5" />
-                      <span>+ Issue Material (MIS)</span>
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {/* Warehouse Metrics */}
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
-                  <span className="text-xs font-semibold text-slate-500">Total Inventory Asset Value</span>
-                  <p className="text-2xl font-bold text-slate-950 mt-1">₹{totalInventoryValuationInr.toLocaleString("en-IN")}</p>
-                  <p className="text-[11px] text-slate-500 mt-1">Valued at Weighted Average Cost (WAC)</p>
-                </div>
-                <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
-                  <span className="text-xs font-semibold text-slate-500">Central Hubs & Yards</span>
-                  <p className="text-2xl font-bold text-slate-950 mt-1">{data.warehouses?.length || 3} Locations</p>
-                  <p className="text-[11px] text-slate-500 mt-1">Hubs, Stores & Outlets</p>
-                </div>
-                <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
-                  <span className="text-xs font-semibold text-slate-500">In-Transit Transfers</span>
-                  <p className="text-2xl font-bold text-amber-700 mt-1">
-                    {(data.stockTransfers || []).filter((t) => t.status === "in_transit").length} MTNs
-                  </p>
-                  <p className="text-[11px] text-slate-500 mt-1">Moving on Vehicles</p>
-                </div>
-                <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
-                  <span className="text-xs font-semibold text-slate-500">Inward GRN Receipts</span>
-                  <p className="text-2xl font-bold text-emerald-700 mt-1">{data.goodsReceiptNotes?.length || 0} Inspected</p>
-                  <p className="text-[11px] text-slate-500 mt-1">Passed QC Verification</p>
-                </div>
-              </div>
-
-              {/* Sub-Tabs Bar */}
-              <div className="flex items-center gap-2 border-b border-slate-200 pb-2 overflow-x-auto text-xs font-semibold">
-                <button
-                  onClick={() => setInventoryTab("stock")}
-                  className={`px-3 py-1.5 rounded-lg transition ${inventoryTab === "stock" ? "bg-slate-900 text-white shadow-sm" : "text-slate-600 hover:bg-slate-100"
-                    }`}
-                >
-                  1. Multi-Location Stock Ledger
-                </button>
-                <button
-                  onClick={() => setInventoryTab("transfers")}
-                  className={`px-3 py-1.5 rounded-lg transition ${inventoryTab === "transfers" ? "bg-slate-900 text-white shadow-sm" : "text-slate-600 hover:bg-slate-100"
-                    }`}
-                >
-                  2. Material Stock Transfers (MTN / STO)
-                </button>
-                <button
-                  onClick={() => setInventoryTab("grn")}
-                  className={`px-3 py-1.5 rounded-lg transition ${inventoryTab === "grn" ? "bg-slate-900 text-white shadow-sm" : "text-slate-600 hover:bg-slate-100"
-                    }`}
-                >
-                  3. Goods Receipt Notes (GRN)
-                </button>
-                <button
-                  onClick={() => setInventoryTab("issues")}
-                  className={`px-3 py-1.5 rounded-lg transition ${inventoryTab === "issues" ? "bg-slate-900 text-white shadow-sm" : "text-slate-600 hover:bg-slate-100"
-                    }`}
-                >
-                  4. Material Issue Slips (MIS)
-                </button>
-              </div>
-
-              {/* TAB 1: MULTI-LOCATION STOCK LEDGER */}
-              {inventoryTab === "stock" && (
-                <div className="space-y-4">
-                  {filteredInventory.length === 0 ? (
-                    <div className="bg-white rounded-2xl border border-dashed border-slate-200 p-12 text-center">
-                      <Package className="w-10 h-10 text-slate-400 mx-auto mb-3" />
-                      <h3 className="font-bold text-slate-900 text-base">No Inventory Recorded</h3>
-                      <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
-                        Add cement, steel, bricks, sand, or electrical materials to track site and warehouse stock.
-                      </p>
-                      <button
-                        onClick={() => setModalOpen("inventory")}
-                        className="mt-4 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
-                      >
-                        + Add Inventory Stock
-                      </button>
-                    </div>
-                  ) : (
+                  <>
                     <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto shadow-sm">
                       <table className="w-full text-left text-xs">
                         <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase tracking-wider font-semibold">
                           <tr>
-                            <th className="px-5 py-3.5">Material Name</th>
-                            <th className="px-5 py-3.5">Storage Bay / Hub</th>
-                            <th className="px-5 py-3.5">Category</th>
-                            <th className="px-5 py-3.5">Current Stock</th>
-                            <th className="px-5 py-3.5">Min Alert</th>
-                            <th className="px-5 py-3.5">Est. Unit Cost</th>
-                            <th className="px-5 py-3.5">Total Valuation</th>
-                            <th className="px-5 py-3.5">Status</th>
+                            <th className="px-5 py-3.5">Name / Gang Name</th>
+                            <th className="px-5 py-3.5">Location &amp; Trade</th>
+                            <th className="px-5 py-3.5">Base Pay Rate</th>
+                            <th className="px-5 py-3.5">Today Present Toggle</th>
+                            <th className="px-5 py-3.5">Present Days (Month)</th>
+                            <th className="px-5 py-3.5">Salary (Present Basis)</th>
+                            <th className="px-5 py-3.5 text-right">Actions</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100 text-slate-700">
-                          {filteredInventory.map((item) => (
-                            <tr key={item.id} className="hover:bg-slate-50/70 transition">
-                              <td className="px-5 py-4 font-bold text-slate-950">
-                                {item.name}
-                                <span className="block text-[10px] text-slate-400 font-mono mt-0.5">
-                                  HSN: {item.hsnCode || "2523"} • Batch: {item.batchNo || "BATCH-01"}
-                                </span>
-                              </td>
-                              <td className="px-5 py-4 font-medium text-slate-800">
-                                {item.warehouseName || item.siteName}
-                                <span className="block text-[10px] text-slate-400 font-mono">
-                                  {item.storageBay || "Main Rack A"}
-                                </span>
-                              </td>
-                              <td className="px-5 py-4">
-                                <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-medium">
-                                  {item.category}
-                                </span>
-                              </td>
-                              <td className="px-5 py-4 font-bold text-slate-900">
-                                {item.currentStock} {item.unit}
-                              </td>
-                              <td className="px-5 py-4 text-slate-500">
-                                {item.minThreshold} {item.unit}
-                              </td>
-                              <td className="px-5 py-4 font-medium text-slate-800">
-                                ₹{item.unitCost.toLocaleString("en-IN")} / {item.unit}
-                              </td>
-                              <td className="px-5 py-4 font-bold text-slate-950">
-                                ₹{(item.currentStock * item.unitCost).toLocaleString("en-IN")}
-                              </td>
-                              <td className="px-5 py-4">
-                                {item.status === "healthy" && (
-                                  <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-semibold border border-emerald-200">
-                                    Healthy
+                          {data.staff.map((st) => {
+                            const summary = getStaffAttendanceSummary(st);
+                            const todayStatus = getStaffDayStatus(st, currentDayOfMonth);
+                            return (
+                              <tr key={st.id} className="hover:bg-slate-50/70 transition">
+                                <td className="px-5 py-4">
+                                  <div className="font-bold text-slate-950">{st.name}</div>
+                                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-medium capitalize">
+                                    {st.roleType.replace("_", " ")}
                                   </span>
+                                </td>
+                                <td className="px-5 py-4">
+                                  <div className="font-medium text-slate-800">{st.trade}</div>
+                                  <div className="text-[11px] text-slate-500">{st.siteName}</div>
+                                </td>
+                                <td className="px-5 py-4 font-semibold text-slate-900">
+                                  {st.dailyWage ? `₹${st.dailyWage}/day` : `₹${st.monthlySalary?.toLocaleString("en-IN")}/mo`}
+                                </td>
+                                <td className="px-5 py-4">
+                                  <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-[11px] font-bold">
+                                    <button
+                                      type="button"
+                                      onClick={() => handleSetStaffAttendance(st.id, todayIsoDate, "present")}
+                                      className={`px-2 py-1 rounded-md transition ${todayStatus === "present"
+                                        ? "bg-emerald-600 text-white shadow-2xs"
+                                        : "text-slate-600 hover:text-slate-900"
+                                        }`}
+                                    >
+                                      Present
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleSetStaffAttendance(st.id, todayIsoDate, "half_day")}
+                                      className={`px-2 py-1 rounded-md transition ${todayStatus === "half_day"
+                                        ? "bg-amber-500 text-white shadow-2xs"
+                                        : "text-slate-600 hover:text-slate-900"
+                                        }`}
+                                    >
+                                      Half
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleSetStaffAttendance(st.id, todayIsoDate, "absent")}
+                                      className={`px-2 py-1 rounded-md transition ${todayStatus === "absent"
+                                        ? "bg-red-600 text-white shadow-2xs"
+                                        : "text-slate-600 hover:text-slate-900"
+                                        }`}
+                                    >
+                                      Absent
+                                    </button>
+                                  </div>
+                                </td>
+                                <td className="px-5 py-4">
+                                  <button
+                                    type="button"
+                                    onClick={() => setSelectedCalendarStaffId(st.id)}
+                                    className="font-mono font-bold text-blue-700 hover:text-blue-900 bg-blue-50 px-2.5 py-1 rounded-lg border border-blue-200"
+                                  >
+                                    {summary.effectiveDays} / {daysInCurrentMonth} Days
+                                  </button>
+                                </td>
+                                <td className="px-5 py-4 font-extrabold text-emerald-700 text-sm">
+                                  ₹{summary.earnedSalary.toLocaleString("en-IN")}
+                                </td>
+                                <td className="px-5 py-4 text-right">
+                                  <button
+                                    onClick={() => setSelectedStaffForPayslip(st)}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-50 text-emerald-700 font-semibold border border-emerald-200 hover:bg-emerald-100 transition shadow-2xs"
+                                  >
+                                    <Printer className="w-3 h-3" />
+                                    <span>Payslip</span>
+                                  </button>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+
+                    {/* Monthly Attendance Calendar & Present-Basis Salary Breakdown */}
+                    {(() => {
+                      const activeStaff =
+                        data.staff.find((s) => s.id === selectedCalendarStaffId) || data.staff[0];
+                      if (!activeStaff) return null;
+                      const calSummary = getStaffAttendanceSummary(activeStaff);
+                      return (
+                        <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-4">
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100">
+                            <div>
+                              <h2 className="text-sm font-bold text-slate-950">
+                                Monthly Attendance Calendar ({currentYearMonth}) — {activeStaff.name}
+                              </h2>
+                              <p className="text-xs text-slate-500 mt-0.5">
+                                Click any date cell below to toggle Present (P) → Half Day (H) → Absent (A). Salary updates automatically on present basis.
+                              </p>
+                            </div>
+                            <ModernSelect
+                              value={activeStaff.id}
+                              onChange={(e) => setSelectedCalendarStaffId(Number(e.target.value))}
+                              className="px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold text-slate-900"
+                            >
+                              {data.staff.map((s) => (
+                                <option key={s.id} value={s.id}>
+                                  {s.name} ({s.trade})
+                                </option>
+                              ))}
+                            </ModernSelect>
+                          </div>
+
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                            <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200">
+                              <span className="text-emerald-700 font-semibold">Present Days</span>
+                              <p className="text-lg font-extrabold text-emerald-900 mt-0.5">{calSummary.present} Days</p>
+                            </div>
+                            <div className="p-3 rounded-xl bg-amber-50 border border-amber-200">
+                              <span className="text-amber-700 font-semibold">Half Days (0.5x)</span>
+                              <p className="text-lg font-extrabold text-amber-900 mt-0.5">{calSummary.half} Days</p>
+                            </div>
+                            <div className="p-3 rounded-xl bg-red-50 border border-red-200">
+                              <span className="text-red-700 font-semibold">Absent Days</span>
+                              <p className="text-lg font-extrabold text-red-900 mt-0.5">{calSummary.absent} Days</p>
+                            </div>
+                            <div className="p-3 rounded-xl bg-slate-900 text-white">
+                              <span className="text-slate-300 font-semibold">Earned Salary (Present Basis)</span>
+                              <p className="text-lg font-extrabold text-emerald-400 mt-0.5">
+                                ₹{calSummary.earnedSalary.toLocaleString("en-IN")}
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-7 gap-2 pt-2">
+                            {Array.from({ length: daysInCurrentMonth }, (_, idx) => idx + 1).map((dayNum) => {
+                              const status = getStaffDayStatus(activeStaff, dayNum);
+                              const dateKey = `${currentYearMonth}-${String(dayNum).padStart(2, "0")}`;
+                              const nextStatus =
+                                status === "present" ? "half_day" : status === "half_day" ? "absent" : "present";
+                              return (
+                                <button
+                                  key={dayNum}
+                                  type="button"
+                                  onClick={() => handleSetStaffAttendance(activeStaff.id, dateKey, nextStatus)}
+                                  className={`p-2.5 rounded-xl border text-center transition flex flex-col items-center justify-center gap-1 ${status === "present"
+                                    ? "bg-emerald-50 border-emerald-200 text-emerald-800 hover:bg-emerald-100"
+                                    : status === "half_day"
+                                      ? "bg-amber-50 border-amber-200 text-amber-800 hover:bg-amber-100"
+                                      : status === "absent"
+                                        ? "bg-red-50 border-red-200 text-red-700 hover:bg-red-100"
+                                        : "bg-slate-50 border-slate-200 text-slate-400 hover:bg-slate-100"
+                                    }`}
+                                >
+                                  <span className="text-[11px] font-bold">{dayNum}</span>
+                                  <span className="text-[10px] font-extrabold uppercase">
+                                    {status === "present" ? "P" : status === "half_day" ? "H" : status === "absent" ? "A" : "—"}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      );
+                    })()}
+                  </>
+                )}
+              </div>
+            )}
+
+            {/* 5. SALES & INVOICES */}
+            {activeView === "sales" && (
+              <div className="space-y-6 max-w-7xl mx-auto">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h1 className="text-2xl font-extrabold text-slate-950">Sales & Client GST Invoices</h1>
+                    <p className="text-xs text-slate-500 mt-1">Manage project billing, running account (RA) bills, and 18% GST reconciliation.</p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={exportSalesCSV}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-slate-200 text-slate-800 text-xs font-semibold shadow-xs hover:bg-slate-50 transition"
+                    >
+                      <Download className="w-3.5 h-3.5 text-blue-600" />
+                      <span>Export CSV</span>
+                    </button>
+                    <button
+                      onClick={() => setModalOpen("sale")}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold shadow-sm hover:bg-slate-800 transition"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Generate Invoice</span>
+                    </button>
+                  </div>
+                </div>
+
+                {data.sales.length === 0 ? (
+                  <div className="bg-white rounded-2xl border border-dashed border-slate-200 p-12 text-center">
+                    <Receipt className="w-10 h-10 text-slate-400 mx-auto mb-3" />
+                    <h3 className="font-bold text-slate-900 text-base">No Client Invoices Logged</h3>
+                    <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
+                      Create GST invoices for clients, track running bill milestones and payment receipts.
+                    </p>
+                    <button
+                      onClick={() => setModalOpen("sale")}
+                      className="mt-4 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
+                    >
+                      + Create First Invoice
+                    </button>
+                  </div>
+                ) : (
+                  <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto shadow-sm">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase tracking-wider font-semibold">
+                        <tr>
+                          <th className="px-5 py-3.5">Invoice #</th>
+                          <th className="px-5 py-3.5">Client Name</th>
+                          <th className="px-5 py-3.5">Site</th>
+                          <th className="px-5 py-3.5">Base Amount</th>
+                          <th className="px-5 py-3.5">GST (18%)</th>
+                          <th className="px-5 py-3.5">Total Amount</th>
+                          <th className="px-5 py-3.5">Payment Status</th>
+                          <th className="px-5 py-3.5 text-right">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 text-slate-700">
+                        {data.sales.map((sale) => (
+                          <tr key={sale.id} className="hover:bg-slate-50/70 transition">
+                            <td className="px-5 py-4 font-mono font-bold text-slate-900">{sale.invoiceNumber}</td>
+                            <td className="px-5 py-4 font-bold text-slate-950">{sale.clientName}</td>
+                            <td className="px-5 py-4">{sale.siteName}</td>
+                            <td className="px-5 py-4">₹{sale.amount.toLocaleString("en-IN")}</td>
+                            <td className="px-5 py-4 text-slate-500">₹{sale.taxGst.toLocaleString("en-IN")}</td>
+                            <td className="px-5 py-4 font-extrabold text-slate-950">
+                              ₹{sale.totalAmount.toLocaleString("en-IN")}
+                            </td>
+                            <td className="px-5 py-4">
+                              <span
+                                className={`px-2 py-0.5 rounded-full font-semibold capitalize ${sale.paymentStatus === "paid"
+                                  ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                                  : "bg-amber-50 text-amber-700 border border-amber-200"
+                                  }`}
+                              >
+                                {sale.paymentStatus}
+                              </span>
+                            </td>
+                            <td className="px-5 py-4 text-right">
+                              <button
+                                onClick={() => setSelectedInvoiceForBill(sale)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-blue-50 text-blue-700 font-semibold border border-blue-200 hover:bg-blue-100 transition shadow-2xs"
+                              >
+                                <Printer className="w-3 h-3" />
+                                <span>View Tax Bill</span>
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* 6. PURCHASES & POs */}
+            {activeView === "purchases" && (
+              <div className="space-y-6 max-w-7xl mx-auto">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h1 className="text-2xl font-extrabold text-slate-950">Purchases & Vendor Purchase Orders</h1>
+                    <p className="text-xs text-slate-500 mt-1">Manage material procurement, vendor GSTIN, and on-site delivery tracking.</p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={exportPurchasesCSV}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-slate-200 text-slate-800 text-xs font-semibold shadow-xs hover:bg-slate-50 transition"
+                    >
+                      <Download className="w-3.5 h-3.5 text-blue-600" />
+                      <span>Export CSV</span>
+                    </button>
+                    <button
+                      onClick={() => setModalOpen("purchase")}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold shadow-sm hover:bg-slate-800 transition"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Create Purchase Order</span>
+                    </button>
+                  </div>
+                </div>
+
+                {data.purchases.length === 0 ? (
+                  <div className="bg-white rounded-2xl border border-dashed border-slate-200 p-12 text-center">
+                    <ShoppingCart className="w-10 h-10 text-slate-400 mx-auto mb-3" />
+                    <h3 className="font-bold text-slate-900 text-base">No Purchase Orders Created</h3>
+                    <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
+                      Create purchase orders for steel rebars, cement, concrete, and construction equipment.
+                    </p>
+                    <button
+                      onClick={() => setModalOpen("purchase")}
+                      className="mt-4 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
+                    >
+                      + Create New PO
+                    </button>
+                  </div>
+                ) : (
+                  <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto shadow-sm">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase tracking-wider font-semibold">
+                        <tr>
+                          <th className="px-5 py-3.5">PO Number</th>
+                          <th className="px-5 py-3.5">Vendor Name</th>
+                          <th className="px-5 py-3.5">Items Summary</th>
+                          <th className="px-5 py-3.5">Site</th>
+                          <th className="px-5 py-3.5">Total Amount</th>
+                          <th className="px-5 py-3.5">Delivery Status</th>
+                          <th className="px-5 py-3.5 text-right">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 text-slate-700">
+                        {data.purchases.map((po) => (
+                          <tr key={po.id} className="hover:bg-slate-50/70 transition">
+                            <td className="px-5 py-4 font-mono font-bold text-slate-900">{po.poNumber}</td>
+                            <td className="px-5 py-4 font-bold text-slate-950">{po.vendorName}</td>
+                            <td className="px-5 py-4 text-slate-600">{po.itemsSummary}</td>
+                            <td className="px-5 py-4">{po.siteName}</td>
+                            <td className="px-5 py-4 font-extrabold text-slate-950">
+                              ₹{po.totalAmount.toLocaleString("en-IN")}
+                            </td>
+                            <td className="px-5 py-4">
+                              <span
+                                className={`px-2 py-0.5 rounded-full font-semibold capitalize ${po.deliveryStatus === "delivered"
+                                  ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                                  : "bg-blue-50 text-blue-700 border border-blue-200"
+                                  }`}
+                              >
+                                {po.deliveryStatus.replace("_", " ")}
+                              </span>
+                            </td>
+                            <td className="px-5 py-4 text-right">
+                              <button
+                                onClick={() => setSelectedPoForBill(po)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-100 text-slate-800 font-semibold border border-slate-200 hover:bg-slate-200 transition shadow-2xs"
+                              >
+                                <FileText className="w-3 h-3" />
+                                <span>View PO Slip</span>
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* 7. REPORTS & P&L FINANCIAL STATEMENT */}
+            {activeView === "reports" && (
+              <div className="space-y-6 max-w-7xl mx-auto">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div>
+                    <h1 className="text-2xl font-extrabold text-slate-950">Financial Reports & P&L Statement</h1>
+                    <p className="text-xs text-slate-500 mt-1">
+                      GST 18% reconciliation, site-wise margins, sales revenue vs procurement expenses.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={exportSalesCSV}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-slate-200 text-slate-800 text-xs font-semibold shadow-xs hover:bg-slate-50 transition"
+                    >
+                      <Download className="w-3.5 h-3.5 text-blue-600" />
+                      <span>Download Sales CSV</span>
+                    </button>
+                    <button
+                      onClick={exportPurchasesCSV}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-slate-200 text-slate-800 text-xs font-semibold shadow-xs hover:bg-slate-50 transition"
+                    >
+                      <Download className="w-3.5 h-3.5 text-emerald-600" />
+                      <span>Download Purchases CSV</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Financial Summary Cards */}
+                <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+                  <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+                    <span className="text-xs font-semibold text-slate-500">Gross Sales Billed</span>
+                    <p className="text-2xl font-bold text-slate-950 mt-1">₹{totalSalesInr.toLocaleString("en-IN")}</p>
+                    <p className="text-[11px] text-slate-500 mt-1">Base: ₹{totalSalesBaseInr.toLocaleString("en-IN")}</p>
+                  </div>
+
+                  <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+                    <span className="text-xs font-semibold text-slate-500">Procurements & POs</span>
+                    <p className="text-2xl font-bold text-slate-950 mt-1">₹{totalPurchasesInr.toLocaleString("en-IN")}</p>
+                    <p className="text-[11px] text-slate-500 mt-1">Materials & Subcontracts</p>
+                  </div>
+
+                  <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+                    <span className="text-xs font-semibold text-slate-500">Net Gross Margin</span>
+                    <p className={`text-2xl font-bold mt-1 ${grossProfitInr >= 0 ? "text-emerald-700" : "text-red-700"}`}>
+                      ₹{grossProfitInr.toLocaleString("en-IN")}
+                    </p>
+                    <p className="text-[11px] text-slate-500 mt-1">
+                      {totalSalesInr > 0 ? `${((grossProfitInr / totalSalesInr) * 100).toFixed(1)}% Margin` : "0% Margin"}
+                    </p>
+                  </div>
+
+                  <div className="bg-white p-5 rounded-2xl border border-blue-200 bg-blue-50/20 shadow-sm">
+                    <span className="text-xs font-semibold text-blue-900">Net GST Output Liability</span>
+                    <p className="text-2xl font-bold text-blue-950 mt-1">₹{netGstPayableInr.toLocaleString("en-IN")}</p>
+                    <p className="text-[11px] text-blue-700 mt-1">After 18% Input Tax Credit</p>
+                  </div>
+                </div>
+
+                {/* Site-wise P&L Table */}
+                <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
+                  <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider mb-4">
+                    Site-Wise Revenue & Expense Ledger
+                  </h3>
+
+                  {data.sites.length === 0 ? (
+                    <div className="py-8 text-center text-xs text-slate-500 bg-slate-50 rounded-xl">
+                      No sites available yet. Add projects to see site-wise profitability and revenue allocation.
+                    </div>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left text-xs">
+                        <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase font-semibold">
+                          <tr>
+                            <th className="px-4 py-3">Site Code</th>
+                            <th className="px-4 py-3">Project Name</th>
+                            <th className="px-4 py-3">Budget</th>
+                            <th className="px-4 py-3">Sales Invoiced</th>
+                            <th className="px-4 py-3">Purchases Spent</th>
+                            <th className="px-4 py-3">Net Site Margin</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 text-slate-700">
+                          {data.sites.map((site) => {
+                            const siteSales = data.sales
+                              .filter((s) => s.siteId === site.id)
+                              .reduce((acc, s) => acc + s.totalAmount, 0);
+                            const sitePurchases = data.purchases
+                              .filter((p) => p.siteId === site.id)
+                              .reduce((acc, p) => acc + p.totalAmount, 0);
+                            const siteMargin = siteSales - sitePurchases;
+
+                            return (
+                              <tr key={site.id} className="hover:bg-slate-50/60 transition">
+                                <td className="px-4 py-3.5 font-bold font-mono text-blue-700">{site.code}</td>
+                                <td className="px-4 py-3.5 font-bold text-slate-900">{site.name}</td>
+                                <td className="px-4 py-3.5">₹{site.budget.toLocaleString("en-IN")}</td>
+                                <td className="px-4 py-3.5 font-semibold text-emerald-700">
+                                  ₹{siteSales.toLocaleString("en-IN")}
+                                </td>
+                                <td className="px-4 py-3.5 font-semibold text-slate-800">
+                                  ₹{sitePurchases.toLocaleString("en-IN")}
+                                </td>
+                                <td className={`px-4 py-3.5 font-bold ${siteMargin >= 0 ? "text-emerald-700" : "text-red-700"}`}>
+                                  ₹{siteMargin.toLocaleString("en-IN")}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+
+                {/* ============================================================== */}
+                {/* EXECUTIVE VISUAL ANALYTICS & MATERIAL RADAR */}
+                {/* ============================================================== */}
+                <div className="grid lg:grid-cols-3 gap-6">
+                  {/* 1. Cashflow Ledger Visual Chart */}
+                  <div className="lg:col-span-2 bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
+                    <div className="flex items-center justify-between mb-4">
+                      <div>
+                        <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                          <BarChart3 className="w-4 h-4 text-emerald-600" />
+                          Cashflow & Financial Realization
+                        </h3>
+                        <p className="text-xs text-slate-500">Sales Invoiced vs Material Purchases Outflow</p>
+                      </div>
+                      <div className="flex items-center gap-3 text-xs">
+                        <div className="flex items-center gap-1.5">
+                          <span className="w-3 h-3 rounded-sm bg-emerald-600" />
+                          <span className="text-slate-600 font-medium">Billed Sales</span>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <span className="w-3 h-3 rounded-sm bg-slate-800" />
+                          <span className="text-slate-600 font-medium">Vendor Outflow</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="space-y-4 pt-2">
+                      {data.businessProfile?.accountType === "product_based" ? (
+                        (data.shopSales || []).length === 0 && data.sales.length === 0 ? (
+                          <div className="py-8 text-center text-xs text-slate-400 bg-slate-50 rounded-xl">
+                            Record POS counter bills or GST sales to see retail cashflow &amp; turnover breakdown.
+                          </div>
+                        ) : (
+                          (data.shops || []).slice(0, 4).map((shop) => {
+                            const posSales = (data.shopSales || [])
+                              .filter((b) => b.shopId === shop.id)
+                              .reduce((acc, b) => acc + b.totalAmount, 0);
+                            const maxVal = Math.max(posSales, shop.monthlyTurnoverInr || 100000, 1);
+                            return (
+                              <div key={shop.id} className="space-y-1.5">
+                                <div className="flex justify-between text-xs font-semibold text-slate-800">
+                                  <span>{shop.name} ({shop.code})</span>
+                                  <span className="font-mono text-emerald-700">₹{posSales.toLocaleString("en-IN")} POS</span>
+                                </div>
+                                <div className="h-2.5 rounded-full bg-slate-100 overflow-hidden">
+                                  <div
+                                    className="h-full bg-emerald-600 rounded-full"
+                                    style={{ width: `${Math.min(100, Math.max(8, (posSales / maxVal) * 100))}%` }}
+                                  />
+                                </div>
+                              </div>
+                            );
+                          })
+                        )
+                      ) : data.sites.length === 0 ? (
+                        <div className="py-8 text-center text-xs text-slate-400 bg-slate-50 rounded-xl">
+                          Add project sites to generate comparative cashflow charts.
+                        </div>
+                      ) : (
+                        data.sites.slice(0, 4).map((site) => {
+                          const siteSales = data.sales.filter((s) => s.siteId === site.id).reduce((acc, cur) => acc + cur.totalAmount, 0);
+                          const sitePurchases = data.purchases.filter((p) => p.siteId === site.id).reduce((acc, cur) => acc + cur.totalAmount, 0);
+                          const maxVal = Math.max(siteSales, sitePurchases, site.budget * 0.4, 100000);
+                          const salesPct = Math.min(100, Math.round((siteSales / maxVal) * 100));
+                          const purchasePct = Math.min(100, Math.round((sitePurchases / maxVal) * 100));
+
+                          return (
+                            <div key={site.id} className="space-y-1.5">
+                              <div className="flex items-center justify-between text-xs font-semibold text-slate-800">
+                                <span>{site.name} ({site.code})</span>
+                                <span className="text-[11px] text-slate-500 font-mono">
+                                  Invoiced: ₹{(siteSales / 100000).toFixed(1)}L | Spent: ₹{(sitePurchases / 100000).toFixed(1)}L
+                                </span>
+                              </div>
+                              <div className="grid grid-cols-2 gap-2">
+                                <div className="w-full bg-slate-100 rounded-full h-3 overflow-hidden">
+                                  <div
+                                    className="bg-emerald-600 h-full rounded-full transition-all duration-500"
+                                    style={{ width: `${Math.max(5, salesPct)}%` }}
+                                    title={`Sales: ₹${siteSales.toLocaleString("en-IN")}`}
+                                  />
+                                </div>
+                                <div className="w-full bg-slate-100 rounded-full h-3 overflow-hidden">
+                                  <div
+                                    className="bg-slate-800 h-full rounded-full transition-all duration-500"
+                                    style={{ width: `${Math.max(5, purchasePct)}%` }}
+                                    title={`Purchases: ₹${sitePurchases.toLocaleString("en-IN")}`}
+                                  />
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
+
+                  {/* 2. Critical Material Health Radar */}
+                  <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm flex flex-col justify-between">
+                    <div>
+                      <div className="flex items-center justify-between mb-4">
+                        <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                          <Package className="w-4 h-4 text-amber-500" />
+                          Critical Material Stock
+                        </h3>
+                        <button
+                          onClick={() => setActiveView("inventory")}
+                          className="text-xs text-slate-700 hover:text-slate-950 font-semibold inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 transition"
+                        >
+                          <span>View All</span>
+                          <ArrowRight className="w-3 h-3" />
+                        </button>
+                      </div>
+
+                      {data.inventory.length === 0 ? (
+                        <div className="py-8 text-center text-xs text-slate-400 bg-slate-50 rounded-xl">
+                          No materials in stock ledger yet.
+                        </div>
+                      ) : (
+                        <div className="space-y-2.5">
+                          {data.inventory.slice(0, 4).map((item) => {
+                            const isLow = item.currentStock <= item.minThreshold;
+                            const pct = Math.min(100, Math.round((item.currentStock / (item.minThreshold * 2.5)) * 100));
+                            return (
+                              <div
+                                key={item.id}
+                                onClick={() => setActiveView("inventory")}
+                                className="p-3 rounded-xl border border-slate-100 bg-slate-50/70 hover:bg-white hover:border-slate-300 hover:shadow-xs cursor-pointer transition text-xs"
+                              >
+                                <div className="flex items-center justify-between font-semibold text-slate-900">
+                                  <span>{item.name}</span>
+                                  <span className={`font-mono text-[11px] ${isLow ? "text-amber-700 font-bold" : "text-emerald-700"}`}>
+                                    {item.currentStock} {item.unit}
+                                  </span>
+                                </div>
+                                <div className="mt-1.5 w-full bg-slate-200 rounded-full h-1.5 overflow-hidden">
+                                  <div
+                                    className={`h-full rounded-full ${isLow ? "bg-amber-500" : "bg-emerald-500"}`}
+                                    style={{ width: `${pct}%` }}
+                                  />
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Labor Run Rate Quick Badge */}
+                    <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs">
+                      <span className="text-slate-500">Active Labor Today:</span>
+                      <span className="font-bold text-slate-900 flex items-center gap-1">
+                        <Users className="w-3.5 h-3.5 text-blue-600" />
+                        {totalLaborActive} Workers On-Site
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* 8. VENDORS DIRECTORY */}
+            {activeView === "vendors" && (
+              <div className="space-y-6 max-w-7xl mx-auto">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h1 className="text-2xl font-extrabold text-slate-950">Vendors & Subcontractors</h1>
+                    <p className="text-xs text-slate-500 mt-1">Verified suppliers for steel, RMC, cement, aggregates, and machinery.</p>
+                  </div>
+                  <button
+                    onClick={() => setModalOpen("vendor")}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold shadow-sm hover:bg-slate-800 transition"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Add New Vendor</span>
+                  </button>
+                </div>
+
+                {data.vendors.length === 0 ? (
+                  <div className="bg-white rounded-2xl border border-dashed border-slate-200 p-12 text-center">
+                    <Store className="w-10 h-10 text-slate-400 mx-auto mb-3" />
+                    <h3 className="font-bold text-slate-900 text-base">No Vendors Registered</h3>
+                    <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
+                      Add your cement mills, steel traders, and RMC plant suppliers to manage procurement.
+                    </p>
+                    <button
+                      onClick={() => setModalOpen("vendor")}
+                      className="mt-4 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
+                    >
+                      + Register Vendor
+                    </button>
+                  </div>
+                ) : (
+                  <div className="grid md:grid-cols-3 gap-6">
+                    {data.vendors.map((v) => (
+                      <div key={v.id} className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
+                        <div className="flex items-start justify-between">
+                          <h3 className="font-bold text-slate-950 text-base">{v.name}</h3>
+                          <span className="text-xs font-bold text-amber-700 px-2 py-0.5 rounded bg-amber-50 border border-amber-200">
+                            ★ {v.rating}
+                          </span>
+                        </div>
+                        <p className="text-xs text-blue-700 font-semibold mt-1">{v.category}</p>
+                        <div className="mt-4 space-y-1.5 text-xs text-slate-600">
+                          <p className="flex items-center gap-2"><User className="w-3.5 h-3.5 text-slate-400 shrink-0" /> Contact: <b>{v.contactPerson}</b></p>
+                          <p className="flex items-center gap-2"><Phone className="w-3.5 h-3.5 text-slate-400 shrink-0" /> Phone: <b>{v.phone}</b></p>
+                          <p className="flex items-center gap-2"><MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" /> Location: <b>{v.city}</b></p>
+                          <p className="font-mono text-[11px] text-slate-500">GSTIN: {v.gstin}</p>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* 9. TENDERS & EMD BIDS */}
+            {activeView === "tenders" && (
+              <div className="space-y-6 max-w-7xl mx-auto">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h1 className="text-2xl font-extrabold text-slate-950">Tenders & Infrastructure Bidding</h1>
+                    <p className="text-xs text-slate-500 mt-1">Track government tenders (NHAI, CPWD, PWD) and private bidding with EMD amounts.</p>
+                  </div>
+                  <button
+                    onClick={() => setModalOpen("tender")}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold shadow-sm hover:bg-slate-800 transition"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Track New Tender</span>
+                  </button>
+                </div>
+
+                {data.tenders.length === 0 ? (
+                  <div className="bg-white rounded-2xl border border-dashed border-slate-200 p-12 text-center">
+                    <FileText className="w-10 h-10 text-slate-400 mx-auto mb-3" />
+                    <h3 className="font-bold text-slate-900 text-base">No Tenders Tracked Yet</h3>
+                    <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
+                      Add upcoming CPWD, NHAI, or private civil infrastructure tenders with EMD and submission dates.
+                    </p>
+                    <button
+                      onClick={() => setModalOpen("tender")}
+                      className="mt-4 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
+                    >
+                      + Track Tender
+                    </button>
+                  </div>
+                ) : (
+                  <div className="grid md:grid-cols-2 gap-6">
+                    {data.tenders.map((tender) => (
+                      <div key={tender.id} className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
+                        <div className="flex items-start justify-between gap-3">
+                          <div>
+                            <span className="text-[10px] font-mono font-bold text-slate-500 px-2 py-0.5 rounded bg-slate-100">
+                              {tender.tenderNumber}
+                            </span>
+                            <h3 className="font-bold text-slate-950 text-base mt-2">{tender.title}</h3>
+                            <p className="text-xs text-slate-500 mt-1 font-medium">🏛️ {tender.authority}</p>
+                          </div>
+                          <span className="text-xs px-2.5 py-1 rounded-full bg-blue-50 text-blue-700 font-bold border border-blue-200 capitalize shrink-0">
+                            {tender.status.replace("_", " ")}
+                          </span>
+                        </div>
+
+                        <div className="mt-6 pt-4 border-t border-slate-100 grid grid-cols-2 gap-4 text-xs">
+                          <div>
+                            <span className="text-slate-500">Estimated Project Value:</span>
+                            <p className="font-extrabold text-slate-950 text-base mt-0.5">
+                              ₹{tender.estimatedValue.toLocaleString("en-IN")}
+                            </p>
+                          </div>
+                          <div>
+                            <span className="text-slate-500">EMD Required:</span>
+                            <p className="font-extrabold text-slate-950 text-base mt-0.5">
+                              ₹{tender.emdAmount.toLocaleString("en-IN")}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
+                          <span>Submission Deadline: <b>{tender.deadline}</b></span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* 10. DAILY PROGRESS REPORTS (DPR) */}
+            {activeView === "dpr" && (
+              <div className="space-y-6 max-w-7xl mx-auto">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h1 className="text-2xl font-extrabold text-slate-950">Daily Progress Reports (DPR)</h1>
+                    <p className="text-xs text-slate-500 mt-1">Verified daily logs submitted by Site Engineers and confirmed by the Owner.</p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={() => setModalOpen("dpr")}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold shadow-sm hover:bg-slate-800 transition"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Log DPR Directly</span>
+                    </button>
+                    <button
+                      onClick={() => setActiveView("ai_chat")}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold shadow-sm hover:bg-indigo-700 transition"
+                    >
+                      <Bot className="w-3.5 h-3.5" />
+                      <span>Submit via AI Chatbot</span>
+                    </button>
+                  </div>
+                </div>
+
+                {data.dailyReports.length === 0 ? (
+                  <div className="bg-white rounded-2xl border border-dashed border-slate-200 p-12 text-center">
+                    <ClipboardList className="w-10 h-10 text-slate-400 mx-auto mb-3" />
+                    <h3 className="font-bold text-slate-900 text-base">No DPR Reports Logged</h3>
+                    <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
+                      Record daily weather, active labor, concrete casting, and site blockers.
+                    </p>
+                    <button
+                      onClick={() => setModalOpen("dpr")}
+                      className="mt-4 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
+                    >
+                      + Log Daily Progress
+                    </button>
+                  </div>
+                ) : (
+                  <div className="space-y-4">
+                    {data.dailyReports.map((report) => (
+                      <div key={report.id} className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
+                        <div className="flex items-center justify-between pb-4 border-b border-slate-100">
+                          <div>
+                            <h3 className="font-bold text-slate-950 text-base">{report.siteName}</h3>
+                            <p className="text-xs text-slate-500">Report Date: {report.date} • Weather: {report.weather}</p>
+                          </div>
+                          <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                            Owner Approved
+                          </span>
+                        </div>
+
+                        <div className="mt-4 grid md:grid-cols-2 gap-6 text-xs">
+                          <div>
+                            <p className="font-bold text-slate-900 mb-1">Work Completed:</p>
+                            <p className="text-slate-700 leading-relaxed bg-slate-50 p-3 rounded-lg border border-slate-100">
+                              {report.workCompleted}
+                            </p>
+                          </div>
+                          <div>
+                            <p className="font-bold text-slate-900 mb-1">Active Machinery & Labor:</p>
+                            <p className="text-slate-700 bg-slate-50 p-3 rounded-lg border border-slate-100">
+                              {report.machineryActive} • <b>{report.laborCount} Workers</b> active on site.
+                            </p>
+                            {report.blockers && (
+                              <div className="mt-3">
+                                <p className="font-bold text-amber-900 mb-1">Blockers / Delays:</p>
+                                <p className="text-amber-800 bg-amber-50/50 p-2.5 rounded-lg border border-amber-200/60">
+                                  {report.blockers}
+                                </p>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="mt-4 pt-3 border-t border-slate-100 text-xs text-slate-500 flex justify-between">
+                          <span>Logged By: <b>{report.engineerName}</b></span>
+                          <span>Verified & Committed to Records</span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* 11. OWNER APPROVAL QUEUE */}
+            {activeView === "approvals" && (
+              <div className="space-y-6 max-w-7xl mx-auto">
+                <div>
+                  <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-50 text-amber-800 text-xs font-bold border border-amber-200 mb-2">
+                    <ShieldAlert className="w-3.5 h-3.5 text-amber-600" />
+                    Owner Quality Control Engine
+                  </div>
+                  <h1 className="text-2xl font-extrabold text-slate-950">Pending Owner Confirmations</h1>
+                  <p className="text-xs text-slate-500 mt-1">
+                    Site supervisors and engineers input logs via conversational AI chatbot or WhatsApp.
+                    All entries are structured here. Only confirmed requests write to production database tables.
+                  </p>
+                </div>
+
+                {data.approvalQueue.length === 0 ? (
+                  <div className="bg-white rounded-2xl border border-dashed border-slate-200 p-12 text-center">
+                    <ShieldAlert className="w-10 h-10 text-slate-400 mx-auto mb-3" />
+                    <h3 className="font-bold text-slate-900 text-base">Approval Queue is Clear</h3>
+                    <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
+                      When site engineers type or speak into the AI Chatbot, their structured logs appear here for your confirmation.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-4">
+                    {data.approvalQueue.map((item) => (
+                      <div
+                        key={item.id}
+                        className={`bg-white rounded-2xl border p-6 shadow-sm transition ${item.status === "pending"
+                          ? "border-amber-300 ring-1 ring-amber-300/30"
+                          : "border-slate-200 opacity-75"
+                          }`}
+                      >
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 border-b border-slate-100">
+                          <div className="flex items-center gap-3">
+                            <span className="text-xs font-mono font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-700">
+                              REQ #{item.id}
+                            </span>
+                            <span className="text-xs font-bold text-slate-900 px-2 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 capitalize">
+                              {item.entityType.replace("_", " ")}
+                            </span>
+                            <span className="text-xs text-slate-500">Site: <b>{item.siteName}</b></span>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <span className="text-xs text-slate-400">{item.timestamp}</span>
+                            <span
+                              className={`text-xs px-2.5 py-0.5 rounded-full font-bold capitalize ${item.status === "approved"
+                                ? "bg-emerald-100 text-emerald-800"
+                                : item.status === "rejected"
+                                  ? "bg-red-100 text-red-800"
+                                  : "bg-amber-100 text-amber-800"
+                                }`}
+                            >
+                              {item.status}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="mt-4 grid md:grid-cols-12 gap-6">
+                          <div className="md:col-span-8 space-y-3">
+                            <div>
+                              <p className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
+                                Raw Note from {item.submitterName} ({item.submitterRole}):
+                              </p>
+                              <p className="text-sm text-slate-800 bg-slate-50 p-3 rounded-xl border border-slate-200 italic">
+                                &quot;{item.rawAiInput}&quot;
+                              </p>
+                            </div>
+
+                            <div>
+                              <p className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
+                                Structured AI Entity:
+                              </p>
+                              <div className="p-3 rounded-xl bg-slate-900 text-emerald-400 font-mono text-xs">
+                                {JSON.stringify(item.details, null, 2)}
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="md:col-span-4 flex flex-col justify-between bg-slate-50 p-4 rounded-xl border border-slate-200">
+                            <div>
+                              <div className="flex items-center justify-between text-xs mb-2">
+                                <span className="font-semibold text-slate-700">AI Confidence:</span>
+                                <span className="font-bold text-emerald-700">{(item.aiConfidence * 100).toFixed(0)}%</span>
+                              </div>
+                              <p className="text-xs text-slate-600 leading-relaxed">
+                                {item.summary}
+                              </p>
+                            </div>
+
+                            {item.status === "pending" ? (
+                              userRole === "owner" ? (
+                                <div className="mt-6 flex flex-col gap-2">
+                                  <button
+                                    onClick={() => handleApprovalAction(item.id, "approve")}
+                                    className="w-full py-2.5 rounded-xl bg-emerald-600 text-white font-bold text-xs hover:bg-emerald-700 transition shadow-sm flex items-center justify-center gap-1.5"
+                                  >
+                                    <CheckCircle2 className="w-4 h-4" />
+                                    Confirm &amp; Write to Database
+                                  </button>
+                                  <button
+                                    onClick={() => openEditApprovalModal(item)}
+                                    className="w-full py-2 rounded-xl bg-white border border-slate-300 text-slate-800 font-semibold text-xs hover:bg-slate-100 transition flex items-center justify-center gap-1.5"
+                                  >
+                                    <Pencil className="w-3.5 h-3.5" />
+                                    Edit Details Before Approving
+                                  </button>
+                                  <button
+                                    onClick={() => handleApprovalAction(item.id, "reject")}
+                                    className="w-full py-2 rounded-xl bg-white border border-red-300 text-red-700 font-semibold text-xs hover:bg-red-50 transition"
+                                  >
+                                    Reject Update
+                                  </button>
+                                </div>
+                              ) : (
+                                <div className="mt-6 p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold flex items-center gap-2">
+                                  <Lock className="w-4 h-4 shrink-0 text-amber-600" />
+                                  <span>Restricted: Only the Owner can approve or reject requests.</span>
+                                </div>
+                              )
+                            ) : (
+                              <div className="mt-4 p-2.5 rounded-lg bg-white border text-center text-xs font-semibold text-slate-600">
+                                {item.status === "approved" ? "✅ Live in Database" : "❌ Rejected by Owner"}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* 11B. TEAM LOGINS & ROLE ACCESS (OWNER ONLY) */}
+            {activeView === "team_logins" && (
+              <div className="space-y-6 max-w-7xl mx-auto">
+                {userRole !== "owner" ? (
+                  <div className="bg-white rounded-2xl border border-red-200 p-12 text-center shadow-sm">
+                    <Lock className="w-10 h-10 text-red-500 mx-auto mb-3" />
+                    <h3 className="font-bold text-slate-950 text-lg">Access Denied — Owner Only</h3>
+                    <p className="text-xs text-slate-500 mt-1 max-w-md mx-auto">
+                      Only the Owner login can create or manage logins for Supervisors, Site Engineers, Project Managers, and Managers.
+                    </p>
+                  </div>
+                ) : (
+                  <>
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                      <div>
+                        <h1 className="text-2xl font-extrabold text-slate-950">Team Logins & Access Control</h1>
+                        <p className="text-xs text-slate-500 mt-1">
+                          Create and manage restricted logins for Supervisors, Site Engineers, Project Managers, and Managers.
+                        </p>
+                      </div>
+                      <button
+                        onClick={() => setModalOpen("user_login")}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold shadow-sm hover:bg-slate-800 transition"
+                      >
+                        <UserPlus className="w-3.5 h-3.5" />
+                        <span>+ Create Team Login</span>
+                      </button>
+                    </div>
+
+                    <div className="p-4 rounded-2xl bg-blue-50/70 border border-blue-200 flex items-start gap-3 text-xs text-blue-950">
+                      <ShieldCheck className="w-5 h-5 text-blue-600 shrink-0 mt-0.5" />
+                      <div>
+                        <span className="font-bold">Active Security Rules:</span> Logins created for <b>Supervisor</b>, <b>Site Engineer</b>, <b>Project Manager</b>, and <b>Manager</b> can submit DPRs, POS bills, and site updates, but <b>cannot approve pending requests</b> and <b>cannot create or manage user logins</b>.
+                      </div>
+                    </div>
+
+                    <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto shadow-sm">
+                      <table className="w-full text-left text-xs">
+                        <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase tracking-wider font-semibold">
+                          <tr>
+                            <th className="px-5 py-3.5">Staff Member</th>
+                            <th className="px-5 py-3.5">Username / Email</th>
+                            <th className="px-5 py-3.5">Password</th>
+                            <th className="px-5 py-3.5">Role & Permissions</th>
+                            <th className="px-5 py-3.5">Assigned Site</th>
+                            <th className="px-5 py-3.5">Status</th>
+                            <th className="px-5 py-3.5 text-right">Actions</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 text-slate-700">
+                          {(data.users || [defaultOwnerAccount]).map((u) => (
+                            <tr key={u.id} className="hover:bg-slate-50/70 transition">
+                              <td className="px-5 py-4">
+                                <div className="font-bold text-slate-950">{u.name}</div>
+                                <div className="text-[11px] text-slate-400">{u.phone}</div>
+                              </td>
+                              <td className="px-5 py-4 font-mono font-semibold text-slate-800">{u.username}</td>
+                              <td className="px-5 py-4 font-mono text-slate-600">{u.password}</td>
+                              <td className="px-5 py-4">
+                                <span
+                                  className={`px-2.5 py-0.5 rounded-full font-bold uppercase text-[10px] ${u.role === "owner"
+                                    ? "bg-slate-900 text-white"
+                                    : "bg-blue-50 text-blue-700 border border-blue-200"
+                                    }`}
+                                >
+                                  {u.role.replace("_", " ")}
+                                </span>
+                                {u.role !== "owner" && (
+                                  <div className="text-[10px] text-amber-700 mt-1 flex items-center gap-1 font-medium">
+                                    <Lock className="w-2.5 h-2.5" /> No Approvals / No Login Creation
+                                  </div>
                                 )}
-                                {item.status === "low_stock" && (
-                                  <span className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 font-semibold border border-amber-200 flex items-center gap-1 w-fit">
-                                    <AlertTriangle className="w-3 h-3" />
-                                    Low Stock
-                                  </span>
+                              </td>
+                              <td className="px-5 py-4 text-slate-700">{u.assignedSite}</td>
+                              <td className="px-5 py-4">
+                                <span
+                                  className={`px-2 py-0.5 rounded-full font-bold uppercase text-[10px] ${u.status === "active"
+                                    ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                                    : "bg-red-50 text-red-700 border border-red-200"
+                                    }`}
+                                >
+                                  {u.status}
+                                </span>
+                              </td>
+                              <td className="px-5 py-4 text-right">
+                                {u.id === currentUser?.id ? (
+                                  <span className="text-[11px] text-slate-400 font-semibold">Current Owner</span>
+                                ) : (
+                                  <div className="inline-flex items-center gap-2">
+                                    <button
+                                      onClick={() => handleToggleUserStatus(u.id)}
+                                      className="px-2.5 py-1 rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-100 font-semibold text-[11px]"
+                                    >
+                                      {u.status === "active" ? "Disable" : "Enable"}
+                                    </button>
+                                    <button
+                                      onClick={() => handleDeleteUser(u.id)}
+                                      className="px-2.5 py-1 rounded-lg border border-red-200 text-red-600 hover:bg-red-50 font-semibold text-[11px]"
+                                    >
+                                      Delete
+                                    </button>
+                                  </div>
                                 )}
                               </td>
                             </tr>
@@ -3904,2210 +5569,1011 @@ function DashboardContent() {
                         </tbody>
                       </table>
                     </div>
-                  )}
-                </div>
-              )}
-
-              {/* TAB 2: MATERIAL STOCK TRANSFERS (MTN) */}
-              {inventoryTab === "transfers" && (
-                <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto shadow-sm">
-                  <div className="p-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
-                    <h3 className="font-bold text-slate-900 text-sm">Material Transfer Notes (Inter-Site & Central Yard Logistics)</h3>
-                    <button
-                      onClick={() => setModalOpen("transfer")}
-                      className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
-                    >
-                      + New Transfer
-                    </button>
-                  </div>
-                  {(!data.stockTransfers || data.stockTransfers.length === 0) ? (
-                    <div className="p-8 text-center text-xs text-slate-400">
-                      No material transfer notes logged. Click &quot;+ Create Material Transfer&quot; to transfer items between warehouses and sites.
-                    </div>
-                  ) : (
-                    <table className="w-full text-left text-xs">
-                      <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase font-semibold">
-                        <tr>
-                          <th className="px-5 py-3.5">MTN #</th>
-                          <th className="px-5 py-3.5">Date</th>
-                          <th className="px-5 py-3.5">From Location</th>
-                          <th className="px-5 py-3.5">To Destination</th>
-                          <th className="px-5 py-3.5">Item & Qty</th>
-                          <th className="px-5 py-3.5">Vehicle & Challan</th>
-                          <th className="px-5 py-3.5">Status</th>
-                          <th className="px-5 py-3.5 text-right">Action</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100 text-slate-700">
-                        {data.stockTransfers.map((t) => (
-                          <tr key={t.id} className="hover:bg-slate-50/70 transition">
-                            <td className="px-5 py-4 font-mono font-bold text-slate-900">{t.transferNo}</td>
-                            <td className="px-5 py-4">{t.transferDate}</td>
-                            <td className="px-5 py-4 font-semibold text-slate-800">{t.fromLocation}</td>
-                            <td className="px-5 py-4 font-semibold text-blue-700">{t.toLocation}</td>
-                            <td className="px-5 py-4 font-bold text-slate-950">
-                              {t.quantity} {t.unit} - {t.itemName}
-                            </td>
-                            <td className="px-5 py-4 text-slate-600 font-mono text-[11px]">
-                              {t.vehicleNo} • {t.challanNo}
-                            </td>
-                            <td className="px-5 py-4">
-                              <span
-                                className={`px-2 py-0.5 rounded-full font-semibold capitalize ${t.status === "received"
-                                  ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                                  : "bg-amber-50 text-amber-700 border border-amber-200 animate-pulse"
-                                  }`}
-                              >
-                                {t.status.replace("_", " ")}
-                              </span>
-                            </td>
-                            <td className="px-5 py-4 text-right">
-                              {t.status === "in_transit" ? (
-                                <button
-                                  onClick={() => handleReceiveTransfer(t.id)}
-                                  className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs transition"
-                                >
-                                  Confirm Arrival
-                                </button>
-                              ) : (
-                                <span className="text-xs text-emerald-700 font-medium">✓ Received</span>
-                              )}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  )}
-                </div>
-              )}
-
-              {/* TAB 3: GOODS RECEIPT NOTES (GRN) */}
-              {inventoryTab === "grn" && (
-                <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto shadow-sm">
-                  <div className="p-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
-                    <h3 className="font-bold text-slate-900 text-sm">Inward Goods Receipt Notes (Vendor PO Inward & QC)</h3>
-                    <button
-                      onClick={() => setModalOpen("grn")}
-                      className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
-                    >
-                      + New GRN
-                    </button>
-                  </div>
-                  {(!data.goodsReceiptNotes || data.goodsReceiptNotes.length === 0) ? (
-                    <div className="p-8 text-center text-xs text-slate-400">
-                      No Goods Receipt Notes generated yet. Click &quot;+ Log Inward GRN Receipt&quot; to inspect inward materials.
-                    </div>
-                  ) : (
-                    <table className="w-full text-left text-xs">
-                      <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase font-semibold">
-                        <tr>
-                          <th className="px-5 py-3.5">GRN #</th>
-                          <th className="px-5 py-3.5">PO Ref</th>
-                          <th className="px-5 py-3.5">Vendor Name</th>
-                          <th className="px-5 py-3.5">Delivery Destination</th>
-                          <th className="px-5 py-3.5">Material & Qty</th>
-                          <th className="px-5 py-3.5">QC Verification</th>
-                          <th className="px-5 py-3.5">Inspected By</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100 text-slate-700">
-                        {data.goodsReceiptNotes.map((g) => (
-                          <tr key={g.id} className="hover:bg-slate-50/70 transition">
-                            <td className="px-5 py-4 font-mono font-bold text-slate-900">{g.grnNo}</td>
-                            <td className="px-5 py-4 font-mono text-slate-600">{g.poNumber}</td>
-                            <td className="px-5 py-4 font-bold text-slate-900">{g.vendorName}</td>
-                            <td className="px-5 py-4">{g.destination}</td>
-                            <td className="px-5 py-4 font-extrabold text-slate-950">
-                              {g.quantity} {g.unit} - {g.itemName}
-                            </td>
-                            <td className="px-5 py-4">
-                              <span
-                                className={`px-2 py-0.5 rounded-full font-bold uppercase text-[10px] ${g.qcStatus === "passed"
-                                  ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                                  : "bg-red-50 text-red-700 border border-red-200"
-                                  }`}
-                              >
-                                QC {g.qcStatus}
-                              </span>
-                            </td>
-                            <td className="px-5 py-4 text-slate-600">{g.receivedBy}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  )}
-                </div>
-              )}
-
-              {/* TAB 4: MATERIAL ISSUE SLIPS (MIS) */}
-              {inventoryTab === "issues" && (
-                <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto shadow-sm">
-                  <div className="p-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
-                    <h3 className="font-bold text-slate-900 text-sm">Material Issue Slips (Subcontractor & Gang Consumption)</h3>
-                    <button
-                      onClick={() => setModalOpen("issue")}
-                      className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
-                    >
-                      + New Issue Slip
-                    </button>
-                  </div>
-                  {(!data.materialIssues || data.materialIssues.length === 0) ? (
-                    <div className="p-8 text-center text-xs text-slate-400">
-                      No material issue slips logged. Click &quot;+ Issue Material (MIS)&quot; to dispatch stock to site contractors.
-                    </div>
-                  ) : (
-                    <table className="w-full text-left text-xs">
-                      <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase font-semibold">
-                        <tr>
-                          <th className="px-5 py-3.5">MIS #</th>
-                          <th className="px-5 py-3.5">Date</th>
-                          <th className="px-5 py-3.5">Store Location</th>
-                          <th className="px-5 py-3.5">Issued To (Contractor/Gang)</th>
-                          <th className="px-5 py-3.5">Work Package / Floor</th>
-                          <th className="px-5 py-3.5">Material & Qty Issued</th>
-                          <th className="px-5 py-3.5">Authorized By</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100 text-slate-700">
-                        {data.materialIssues.map((m) => (
-                          <tr key={m.id} className="hover:bg-slate-50/70 transition">
-                            <td className="px-5 py-4 font-mono font-bold text-slate-900">{m.misNo}</td>
-                            <td className="px-5 py-4">{m.date}</td>
-                            <td className="px-5 py-4 text-slate-700">{m.location}</td>
-                            <td className="px-5 py-4 font-bold text-slate-900">{m.contractorOrGang}</td>
-                            <td className="px-5 py-4 font-semibold text-blue-700">{m.workPackage}</td>
-                            <td className="px-5 py-4 font-extrabold text-slate-950">
-                              {m.quantity} {m.unit} - {m.itemName}
-                            </td>
-                            <td className="px-5 py-4 text-slate-600">{m.issuedBy}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* 4. STAFF, LABOR & ATTENDANCE */}
-          {activeView === "staff" && (
-            <div className="space-y-6 max-w-7xl mx-auto">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h1 className="text-2xl font-extrabold text-slate-950">Staff, Labor & Attendance</h1>
-                  <p className="text-xs text-slate-500 mt-1">
-                    Manage monthly engineers, daily wage workers, masons, bar-benders and contractor teams.
-                  </p>
-                </div>
-                <button
-                  onClick={() => setModalOpen("staff")}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold shadow-sm hover:bg-slate-800 transition"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>Add Staff / Labor</span>
-                </button>
+                  </>
+                )}
               </div>
+            )}
 
-              {data.staff.length === 0 ? (
-                <div className="bg-white rounded-2xl border border-dashed border-slate-200 p-12 text-center">
-                  <Users className="w-10 h-10 text-slate-400 mx-auto mb-3" />
-                  <h3 className="font-bold text-slate-900 text-base">No Workers or Staff Registered</h3>
-                  <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
-                    Add site engineers, daily wage masons, or contractor gangs to manage attendance and wages.
+            {/* 12. SITE STAFF AI CHATBOT */}
+            {activeView === "ai_chat" && (
+              <div className="space-y-6 max-w-4xl mx-auto">
+                <div>
+                  <h1 className="text-2xl font-extrabold text-slate-950">Site Engineer &amp; Supervisor AI Chatbot</h1>
+                  <p className="text-xs text-slate-500 mt-1">
+                    Site team inputs daily updates here via conversational prompts. AI parses data and stages it for Owner approval.
                   </p>
-                  <button
-                    onClick={() => setModalOpen("staff")}
-                    className="mt-4 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
-                  >
-                    + Register Staff Member
-                  </button>
                 </div>
-              ) : (
-                <>
-                  <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto shadow-sm">
-                    <table className="w-full text-left text-xs">
-                      <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase tracking-wider font-semibold">
-                        <tr>
-                          <th className="px-5 py-3.5">Name / Gang Name</th>
-                          <th className="px-5 py-3.5">Location &amp; Trade</th>
-                          <th className="px-5 py-3.5">Base Pay Rate</th>
-                          <th className="px-5 py-3.5">Today Present Toggle</th>
-                          <th className="px-5 py-3.5">Present Days (Month)</th>
-                          <th className="px-5 py-3.5">Salary (Present Basis)</th>
-                          <th className="px-5 py-3.5 text-right">Actions</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100 text-slate-700">
-                        {data.staff.map((st) => {
-                          const summary = getStaffAttendanceSummary(st);
-                          const todayStatus = getStaffDayStatus(st, currentDayOfMonth);
-                          return (
-                            <tr key={st.id} className="hover:bg-slate-50/70 transition">
-                              <td className="px-5 py-4">
-                                <div className="font-bold text-slate-950">{st.name}</div>
-                                <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-medium capitalize">
-                                  {st.roleType.replace("_", " ")}
-                                </span>
-                              </td>
-                              <td className="px-5 py-4">
-                                <div className="font-medium text-slate-800">{st.trade}</div>
-                                <div className="text-[11px] text-slate-500">{st.siteName}</div>
-                              </td>
-                              <td className="px-5 py-4 font-semibold text-slate-900">
-                                {st.dailyWage ? `₹${st.dailyWage}/day` : `₹${st.monthlySalary?.toLocaleString("en-IN")}/mo`}
-                              </td>
-                              <td className="px-5 py-4">
-                                <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-[11px] font-bold">
-                                  <button
-                                    type="button"
-                                    onClick={() => handleSetStaffAttendance(st.id, todayIsoDate, "present")}
-                                    className={`px-2 py-1 rounded-md transition ${
-                                      todayStatus === "present"
-                                        ? "bg-emerald-600 text-white shadow-2xs"
-                                        : "text-slate-600 hover:text-slate-900"
-                                    }`}
-                                  >
-                                    Present
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleSetStaffAttendance(st.id, todayIsoDate, "half_day")}
-                                    className={`px-2 py-1 rounded-md transition ${
-                                      todayStatus === "half_day"
-                                        ? "bg-amber-500 text-white shadow-2xs"
-                                        : "text-slate-600 hover:text-slate-900"
-                                    }`}
-                                  >
-                                    Half
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleSetStaffAttendance(st.id, todayIsoDate, "absent")}
-                                    className={`px-2 py-1 rounded-md transition ${
-                                      todayStatus === "absent"
-                                        ? "bg-red-600 text-white shadow-2xs"
-                                        : "text-slate-600 hover:text-slate-900"
-                                    }`}
-                                  >
-                                    Absent
-                                  </button>
-                                </div>
-                              </td>
-                              <td className="px-5 py-4">
-                                <button
-                                  type="button"
-                                  onClick={() => setSelectedCalendarStaffId(st.id)}
-                                  className="font-mono font-bold text-blue-700 hover:text-blue-900 bg-blue-50 px-2.5 py-1 rounded-lg border border-blue-200"
-                                >
-                                  {summary.effectiveDays} / {daysInCurrentMonth} Days
-                                </button>
-                              </td>
-                              <td className="px-5 py-4 font-extrabold text-emerald-700 text-sm">
-                                ₹{summary.earnedSalary.toLocaleString("en-IN")}
-                              </td>
-                              <td className="px-5 py-4 text-right">
-                                <button
-                                  onClick={() => setSelectedStaffForPayslip(st)}
-                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-50 text-emerald-700 font-semibold border border-emerald-200 hover:bg-emerald-100 transition shadow-2xs"
-                                >
-                                  <Printer className="w-3 h-3" />
-                                  <span>Payslip</span>
-                                </button>
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
 
-                  {/* Monthly Attendance Calendar & Present-Basis Salary Breakdown */}
-                  {(() => {
-                    const activeStaff =
-                      data.staff.find((s) => s.id === selectedCalendarStaffId) || data.staff[0];
-                    if (!activeStaff) return null;
-                    const calSummary = getStaffAttendanceSummary(activeStaff);
-                    return (
-                      <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-4">
-                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100">
-                          <div>
-                            <h2 className="text-sm font-bold text-slate-950">
-                              Monthly Attendance Calendar ({currentYearMonth}) — {activeStaff.name}
-                            </h2>
-                            <p className="text-xs text-slate-500 mt-0.5">
-                              Click any date cell below to toggle Present (P) → Half Day (H) → Absent (A). Salary updates automatically on present basis.
-                            </p>
-                          </div>
-                          <ModernSelect
-                            value={activeStaff.id}
-                            onChange={(e) => setSelectedCalendarStaffId(Number(e.target.value))}
-                            className="px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold text-slate-900"
-                          >
-                            {data.staff.map((s) => (
-                              <option key={s.id} value={s.id}>
-                                {s.name} ({s.trade})
-                              </option>
-                            ))}
-                          </ModernSelect>
+                <div className="bg-white rounded-2xl border border-slate-200 shadow-sm flex flex-col h-[calc(100dvh-230px)] min-h-[420px] max-h-[600px]">
+                  <div className="p-4 border-b border-slate-200 flex items-center justify-between bg-slate-50/50">
+                    <div className="flex items-center gap-3">
+                      <div className="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center">
+                          <Bot className="w-5 h-5" />
                         </div>
-
-                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-                          <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200">
-                            <span className="text-emerald-700 font-semibold">Present Days</span>
-                            <p className="text-lg font-extrabold text-emerald-900 mt-0.5">{calSummary.present} Days</p>
-                          </div>
-                          <div className="p-3 rounded-xl bg-amber-50 border border-amber-200">
-                            <span className="text-amber-700 font-semibold">Half Days (0.5x)</span>
-                            <p className="text-lg font-extrabold text-amber-900 mt-0.5">{calSummary.half} Days</p>
-                          </div>
-                          <div className="p-3 rounded-xl bg-red-50 border border-red-200">
-                            <span className="text-red-700 font-semibold">Absent Days</span>
-                            <p className="text-lg font-extrabold text-red-900 mt-0.5">{calSummary.absent} Days</p>
-                          </div>
-                          <div className="p-3 rounded-xl bg-slate-900 text-white">
-                            <span className="text-slate-300 font-semibold">Earned Salary (Present Basis)</span>
-                            <p className="text-lg font-extrabold text-emerald-400 mt-0.5">
-                              ₹{calSummary.earnedSalary.toLocaleString("en-IN")}
-                            </p>
-                          </div>
-                        </div>
-
-                        <div className="grid grid-cols-7 gap-2 pt-2">
-                          {Array.from({ length: daysInCurrentMonth }, (_, idx) => idx + 1).map((dayNum) => {
-                            const status = getStaffDayStatus(activeStaff, dayNum);
-                            const dateKey = `${currentYearMonth}-${String(dayNum).padStart(2, "0")}`;
-                            const nextStatus =
-                              status === "present" ? "half_day" : status === "half_day" ? "absent" : "present";
-                            return (
-                              <button
-                                key={dayNum}
-                                type="button"
-                                onClick={() => handleSetStaffAttendance(activeStaff.id, dateKey, nextStatus)}
-                                className={`p-2.5 rounded-xl border text-center transition flex flex-col items-center justify-center gap-1 ${
-                                  status === "present"
-                                    ? "bg-emerald-50 border-emerald-200 text-emerald-800 hover:bg-emerald-100"
-                                    : status === "half_day"
-                                    ? "bg-amber-50 border-amber-200 text-amber-800 hover:bg-amber-100"
-                                    : status === "absent"
-                                    ? "bg-red-50 border-red-200 text-red-700 hover:bg-red-100"
-                                    : "bg-slate-50 border-slate-200 text-slate-400 hover:bg-slate-100"
-                                }`}
-                              >
-                                <span className="text-[11px] font-bold">{dayNum}</span>
-                                <span className="text-[10px] font-extrabold uppercase">
-                                  {status === "present" ? "P" : status === "half_day" ? "H" : status === "absent" ? "A" : "—"}
-                                </span>
-                              </button>
-                            );
-                          })}
+                        <div>
+                          <p className="text-sm font-bold text-slate-900">DAMMERZ AI Site &amp; Staff Agent</p>
+                          <p className="text-[11px] text-slate-500">
+                            Live Gemini Parser • Logged in: {currentUser?.name} ({userRole.replace("_", " ").toUpperCase()})
+                          </p>
                         </div>
                       </div>
-                    );
-                  })()}
-                </>
-              )}
-            </div>
-          )}
+                      <div className="flex items-center gap-2">
+                        <ModernSelect
+                          value={chatSiteId}
+                          onChange={(e) => setChatSiteId(e.target.value)}
+                          className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-800"
+                        >
+                          {(data.businessProfile?.accountType === "product_based"
+                            ? (data.shops || []).map((s) => ({ id: s.id, name: s.name }))
+                            : data.sites.map((s) => ({ id: s.id, name: s.name }))
+                          ).map((loc) => (
+                            <option key={loc.id} value={String(loc.id)}>
+                              {loc.name}
+                            </option>
+                          ))}
+                        </ModernSelect>
+                        <span className="text-xs px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 font-semibold border border-emerald-200">
+                          Online &amp; Ready
+                        </span>
+                      </div>
+                    </div>
 
-          {/* 5. SALES & INVOICES */}
-          {activeView === "sales" && (
-            <div className="space-y-6 max-w-7xl mx-auto">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h1 className="text-2xl font-extrabold text-slate-950">Sales & Client GST Invoices</h1>
-                  <p className="text-xs text-slate-500 mt-1">Manage project billing, running account (RA) bills, and 18% GST reconciliation.</p>
-                </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    onClick={exportSalesCSV}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-slate-200 text-slate-800 text-xs font-semibold shadow-xs hover:bg-slate-50 transition"
-                  >
-                    <Download className="w-3.5 h-3.5 text-blue-600" />
-                    <span>Export CSV</span>
-                  </button>
-                  <button
-                    onClick={() => setModalOpen("sale")}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold shadow-sm hover:bg-slate-800 transition"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>Generate Invoice</span>
-                  </button>
-                </div>
-              </div>
-
-              {data.sales.length === 0 ? (
-                <div className="bg-white rounded-2xl border border-dashed border-slate-200 p-12 text-center">
-                  <Receipt className="w-10 h-10 text-slate-400 mx-auto mb-3" />
-                  <h3 className="font-bold text-slate-900 text-base">No Client Invoices Logged</h3>
-                  <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
-                    Create GST invoices for clients, track running bill milestones and payment receipts.
-                  </p>
-                  <button
-                    onClick={() => setModalOpen("sale")}
-                    className="mt-4 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
-                  >
-                    + Create First Invoice
-                  </button>
-                </div>
-              ) : (
-                <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto shadow-sm">
-                  <table className="w-full text-left text-xs">
-                    <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase tracking-wider font-semibold">
-                      <tr>
-                        <th className="px-5 py-3.5">Invoice #</th>
-                        <th className="px-5 py-3.5">Client Name</th>
-                        <th className="px-5 py-3.5">Site</th>
-                        <th className="px-5 py-3.5">Base Amount</th>
-                        <th className="px-5 py-3.5">GST (18%)</th>
-                        <th className="px-5 py-3.5">Total Amount</th>
-                        <th className="px-5 py-3.5">Payment Status</th>
-                        <th className="px-5 py-3.5 text-right">Actions</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 text-slate-700">
-                      {data.sales.map((sale) => (
-                        <tr key={sale.id} className="hover:bg-slate-50/70 transition">
-                          <td className="px-5 py-4 font-mono font-bold text-slate-900">{sale.invoiceNumber}</td>
-                          <td className="px-5 py-4 font-bold text-slate-950">{sale.clientName}</td>
-                          <td className="px-5 py-4">{sale.siteName}</td>
-                          <td className="px-5 py-4">₹{sale.amount.toLocaleString("en-IN")}</td>
-                          <td className="px-5 py-4 text-slate-500">₹{sale.taxGst.toLocaleString("en-IN")}</td>
-                          <td className="px-5 py-4 font-extrabold text-slate-950">
-                            ₹{sale.totalAmount.toLocaleString("en-IN")}
-                          </td>
-                          <td className="px-5 py-4">
-                            <span
-                              className={`px-2 py-0.5 rounded-full font-semibold capitalize ${sale.paymentStatus === "paid"
-                                ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                                : "bg-amber-50 text-amber-700 border border-amber-200"
-                                }`}
-                            >
-                              {sale.paymentStatus}
-                            </span>
-                          </td>
-                          <td className="px-5 py-4 text-right">
-                            <button
-                              onClick={() => setSelectedInvoiceForBill(sale)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-blue-50 text-blue-700 font-semibold border border-blue-200 hover:bg-blue-100 transition shadow-2xs"
-                            >
-                              <Printer className="w-3 h-3" />
-                              <span>View Tax Bill</span>
-                            </button>
-                          </td>
-                        </tr>
+                    <div className="flex-1 overflow-y-auto p-4 space-y-4 text-xs">
+                      {chatMessages.map((msg, i) => (
+                        <div
+                          key={i}
+                          className={`flex flex-col ${msg.sender === "user" ? "items-end" : "items-start"}`}
+                        >
+                          <div
+                            className={`max-w-[85%] p-3.5 rounded-2xl ${msg.sender === "user"
+                              ? "bg-slate-900 text-white rounded-tr-none shadow-sm"
+                              : "bg-slate-100 text-slate-900 rounded-tl-none border border-slate-200/70"
+                              }`}
+                          >
+                            <p className="whitespace-pre-line leading-relaxed">{msg.text}</p>
+                            {msg.queuedItem && (
+                              <div className="mt-2.5 p-2.5 rounded-xl bg-white border border-slate-200 text-[11px] space-y-1.5">
+                                <div className="flex items-center justify-between">
+                                  <span className="font-bold uppercase text-indigo-700">
+                                    {msg.queuedItem.entityType.replace("_", " ")}
+                                  </span>
+                                  <span className="text-emerald-700 font-semibold">
+                                    {(msg.queuedItem.aiConfidence * 100).toFixed(0)}% AI Confidence
+                                  </span>
+                                </div>
+                                <p className="font-semibold text-slate-800">{msg.queuedItem.summary}</p>
+                                {userRole === "owner" && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleApprovalAction(msg.queuedItem!.id, "approve")}
+                                    className="mt-1 px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-semibold hover:bg-emerald-700 transition"
+                                  >
+                                    ✓ Approve &amp; Save to Database
+                                  </button>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                          <span className="text-[10px] text-slate-400 mt-1 px-1">{msg.time}</span>
+                        </div>
                       ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </div>
-          )}
 
-          {/* 6. PURCHASES & POs */}
-          {activeView === "purchases" && (
-            <div className="space-y-6 max-w-7xl mx-auto">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h1 className="text-2xl font-extrabold text-slate-950">Purchases & Vendor Purchase Orders</h1>
-                  <p className="text-xs text-slate-500 mt-1">Manage material procurement, vendor GSTIN, and on-site delivery tracking.</p>
-                </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    onClick={exportPurchasesCSV}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-slate-200 text-slate-800 text-xs font-semibold shadow-xs hover:bg-slate-50 transition"
-                  >
-                    <Download className="w-3.5 h-3.5 text-blue-600" />
-                    <span>Export CSV</span>
-                  </button>
-                  <button
-                    onClick={() => setModalOpen("purchase")}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold shadow-sm hover:bg-slate-800 transition"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>Create Purchase Order</span>
-                  </button>
-                </div>
-              </div>
+                      {isAiChatLoading && (
+                        <div className="flex items-center gap-2 text-xs text-slate-500 bg-slate-50 p-3 rounded-xl border border-slate-200 w-fit">
+                          <Sparkles className="w-4 h-4 text-indigo-600 animate-spin" />
+                          <span>Gemini AI is parsing entities, checking units, and staging for Owner approval...</span>
+                        </div>
+                      )}
+                    </div>
 
-              {data.purchases.length === 0 ? (
-                <div className="bg-white rounded-2xl border border-dashed border-slate-200 p-12 text-center">
-                  <ShoppingCart className="w-10 h-10 text-slate-400 mx-auto mb-3" />
-                  <h3 className="font-bold text-slate-900 text-base">No Purchase Orders Created</h3>
-                  <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
-                    Create purchase orders for steel rebars, cement, concrete, and construction equipment.
-                  </p>
-                  <button
-                    onClick={() => setModalOpen("purchase")}
-                    className="mt-4 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
-                  >
-                    + Create New PO
-                  </button>
-                </div>
-              ) : (
-                <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto shadow-sm">
-                  <table className="w-full text-left text-xs">
-                    <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase tracking-wider font-semibold">
-                      <tr>
-                        <th className="px-5 py-3.5">PO Number</th>
-                        <th className="px-5 py-3.5">Vendor Name</th>
-                        <th className="px-5 py-3.5">Items Summary</th>
-                        <th className="px-5 py-3.5">Site</th>
-                        <th className="px-5 py-3.5">Total Amount</th>
-                        <th className="px-5 py-3.5">Delivery Status</th>
-                        <th className="px-5 py-3.5 text-right">Actions</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 text-slate-700">
-                      {data.purchases.map((po) => (
-                        <tr key={po.id} className="hover:bg-slate-50/70 transition">
-                          <td className="px-5 py-4 font-mono font-bold text-slate-900">{po.poNumber}</td>
-                          <td className="px-5 py-4 font-bold text-slate-950">{po.vendorName}</td>
-                          <td className="px-5 py-4 text-slate-600">{po.itemsSummary}</td>
-                          <td className="px-5 py-4">{po.siteName}</td>
-                          <td className="px-5 py-4 font-extrabold text-slate-950">
-                            ₹{po.totalAmount.toLocaleString("en-IN")}
-                          </td>
-                          <td className="px-5 py-4">
-                            <span
-                              className={`px-2 py-0.5 rounded-full font-semibold capitalize ${po.deliveryStatus === "delivered"
-                                ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                                : "bg-blue-50 text-blue-700 border border-blue-200"
-                                }`}
-                            >
-                              {po.deliveryStatus.replace("_", " ")}
-                            </span>
-                          </td>
-                          <td className="px-5 py-4 text-right">
-                            <button
-                              onClick={() => setSelectedPoForBill(po)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-100 text-slate-800 font-semibold border border-slate-200 hover:bg-slate-200 transition shadow-2xs"
-                            >
-                              <FileText className="w-3 h-3" />
-                              <span>View PO Slip</span>
-                            </button>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </div>
-          )}
+                    {/* Quick Indian Construction Prompt Chips */}
+                    <div className="px-4 py-2 border-t border-slate-100 bg-slate-50 flex items-center gap-1.5 overflow-x-auto text-[11px] shrink-0">
+                      <span className="text-slate-400 font-semibold shrink-0">Quick Log:</span>
+                      <button
+                        type="button"
+                        onClick={() => setChatInput("Aaj 200 bags UltraTech cement receive hua Shree Ji se challan 4410")}
+                        className="px-2.5 py-1 rounded-full bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 whitespace-nowrap"
+                      >
+                        📦 200 Bags Cement Inward
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setChatInput("Today 18 masons and 24 helpers present, 2 hours overtime on 4th floor slab")}
+                        className="px-2.5 py-1 rounded-full bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 whitespace-nowrap"
+                      >
+                        👷 18 Masons & 24 Helpers Attendance
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setChatInput("15 tons Fe-550 TMT Steel delivered by Jindal Steel for raft")}
+                        className="px-2.5 py-1 rounded-full bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 whitespace-nowrap"
+                      >
+                        🏗️ 15 Tons TMT Steel Delivery
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setChatInput("Sold 50 bags UltraTech cement to Sharma Builders for 22500")}
+                        className="px-2.5 py-1 rounded-full bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 whitespace-nowrap"
+                      >
+                        💰 Log Sale (₹22,500)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setChatInput("Purchased 10 tons TMT steel from Jindal Steel for 620000")}
+                        className="px-2.5 py-1 rounded-full bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 whitespace-nowrap"
+                      >
+                        🛒 Log Purchase (₹6,20,000)
+                      </button>
+                    </div>
 
-          {/* 7. REPORTS & P&L FINANCIAL STATEMENT */}
-          {activeView === "reports" && (
-            <div className="space-y-6 max-w-7xl mx-auto">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <div>
-                  <h1 className="text-2xl font-extrabold text-slate-950">Financial Reports & P&L Statement</h1>
-                  <p className="text-xs text-slate-500 mt-1">
-                    GST 18% reconciliation, site-wise margins, sales revenue vs procurement expenses.
-                  </p>
-                </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    onClick={exportSalesCSV}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-slate-200 text-slate-800 text-xs font-semibold shadow-xs hover:bg-slate-50 transition"
-                  >
-                    <Download className="w-3.5 h-3.5 text-blue-600" />
-                    <span>Download Sales CSV</span>
-                  </button>
-                  <button
-                    onClick={exportPurchasesCSV}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-slate-200 text-slate-800 text-xs font-semibold shadow-xs hover:bg-slate-50 transition"
-                  >
-                    <Download className="w-3.5 h-3.5 text-emerald-600" />
-                    <span>Download Purchases CSV</span>
-                  </button>
-                </div>
-              </div>
-
-              {/* Financial Summary Cards */}
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
-                  <span className="text-xs font-semibold text-slate-500">Gross Sales Billed</span>
-                  <p className="text-2xl font-bold text-slate-950 mt-1">₹{totalSalesInr.toLocaleString("en-IN")}</p>
-                  <p className="text-[11px] text-slate-500 mt-1">Base: ₹{totalSalesBaseInr.toLocaleString("en-IN")}</p>
-                </div>
-
-                <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
-                  <span className="text-xs font-semibold text-slate-500">Procurements & POs</span>
-                  <p className="text-2xl font-bold text-slate-950 mt-1">₹{totalPurchasesInr.toLocaleString("en-IN")}</p>
-                  <p className="text-[11px] text-slate-500 mt-1">Materials & Subcontracts</p>
-                </div>
-
-                <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
-                  <span className="text-xs font-semibold text-slate-500">Net Gross Margin</span>
-                  <p className={`text-2xl font-bold mt-1 ${grossProfitInr >= 0 ? "text-emerald-700" : "text-red-700"}`}>
-                    ₹{grossProfitInr.toLocaleString("en-IN")}
-                  </p>
-                  <p className="text-[11px] text-slate-500 mt-1">
-                    {totalSalesInr > 0 ? `${((grossProfitInr / totalSalesInr) * 100).toFixed(1)}% Margin` : "0% Margin"}
-                  </p>
-                </div>
-
-                <div className="bg-white p-5 rounded-2xl border border-blue-200 bg-blue-50/20 shadow-sm">
-                  <span className="text-xs font-semibold text-blue-900">Net GST Output Liability</span>
-                  <p className="text-2xl font-bold text-blue-950 mt-1">₹{netGstPayableInr.toLocaleString("en-IN")}</p>
-                  <p className="text-[11px] text-blue-700 mt-1">After 18% Input Tax Credit</p>
-                </div>
-              </div>
-
-              {/* Site-wise P&L Table */}
-              <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
-                <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider mb-4">
-                  Site-Wise Revenue & Expense Ledger
-                </h3>
-
-                {data.sites.length === 0 ? (
-                  <div className="py-8 text-center text-xs text-slate-500 bg-slate-50 rounded-xl">
-                    No sites available yet. Add projects to see site-wise profitability and revenue allocation.
+                    <form onSubmit={handleSendChatMessage} className="p-4 border-t border-slate-200 bg-slate-50/50 flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const SpeechRec = (window as unknown as { SpeechRecognition?: new () => { lang: string; onresult: (e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void; onend: () => void; start: () => void }; webkitSpeechRecognition?: new () => { lang: string; onresult: (e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void; onend: () => void; start: () => void } }).SpeechRecognition || (window as unknown as { webkitSpeechRecognition?: new () => { lang: string; onresult: (e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void; onend: () => void; start: () => void } }).webkitSpeechRecognition;
+                          if (SpeechRec) {
+                            const rec = new SpeechRec();
+                            rec.lang = "en-IN";
+                            setIsListeningSpeech(true);
+                            rec.onresult = (ev) => {
+                              const transcript = ev.results?.[0]?.[0]?.transcript || "";
+                              if (transcript) setChatInput(transcript);
+                            };
+                            rec.onend = () => setIsListeningSpeech(false);
+                            rec.start();
+                          } else {
+                            setIsVoiceModalOpen(true);
+                          }
+                        }}
+                        title="Dictate Site Voice Note (Hinglish/English Speech)"
+                        className={`px-3.5 py-2.5 rounded-xl text-white text-xs font-semibold transition shadow-sm flex items-center gap-1.5 shrink-0 ${isListeningSpeech ? "bg-red-600 hover:bg-red-700" : "bg-amber-500 hover:bg-amber-600"
+                          }`}
+                      >
+                        <Mic className="w-3.5 h-3.5 animate-pulse" />
+                        <span className="hidden sm:inline">{isListeningSpeech ? "Listening..." : "Voice Note"}</span>
+                      </button>
+                      <input
+                        type="text"
+                        value={chatInput}
+                        onChange={(e) => setChatInput(e.target.value)}
+                        placeholder="Type or dictate site update (e.g., 'Aaj 200 bags UltraTech cement receive hua Shree Ji se challan 4410')..."
+                        className="flex-1 px-4 py-2.5 rounded-xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-slate-900 bg-white"
+                      />
+                      <button
+                        type="submit"
+                        disabled={isAiChatLoading || !chatInput.trim()}
+                        className="px-4 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 transition shadow-sm disabled:opacity-50 flex items-center gap-1.5"
+                      >
+                        <Send className="w-3.5 h-3.5" />
+                        <span>Send</span>
+                      </button>
+                    </form>
                   </div>
-                ) : (
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left text-xs">
-                      <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase font-semibold">
-                        <tr>
-                          <th className="px-4 py-3">Site Code</th>
-                          <th className="px-4 py-3">Project Name</th>
-                          <th className="px-4 py-3">Budget</th>
-                          <th className="px-4 py-3">Sales Invoiced</th>
-                          <th className="px-4 py-3">Purchases Spent</th>
-                          <th className="px-4 py-3">Net Site Margin</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100 text-slate-700">
-                        {data.sites.map((site) => {
-                          const siteSales = data.sales
-                            .filter((s) => s.siteId === site.id)
-                            .reduce((acc, s) => acc + s.totalAmount, 0);
-                          const sitePurchases = data.purchases
-                            .filter((p) => p.siteId === site.id)
-                            .reduce((acc, p) => acc + p.totalAmount, 0);
-                          const siteMargin = siteSales - sitePurchases;
+                </div>
+            )}
 
-                          return (
-                            <tr key={site.id} className="hover:bg-slate-50/60 transition">
-                              <td className="px-4 py-3.5 font-bold font-mono text-blue-700">{site.code}</td>
-                              <td className="px-4 py-3.5 font-bold text-slate-900">{site.name}</td>
-                              <td className="px-4 py-3.5">₹{site.budget.toLocaleString("en-IN")}</td>
-                              <td className="px-4 py-3.5 font-semibold text-emerald-700">
-                                ₹{siteSales.toLocaleString("en-IN")}
-                              </td>
-                              <td className="px-4 py-3.5 font-semibold text-slate-800">
-                                ₹{sitePurchases.toLocaleString("en-IN")}
-                              </td>
-                              <td className={`px-4 py-3.5 font-bold ${siteMargin >= 0 ? "text-emerald-700" : "text-red-700"}`}>
-                                ₹{siteMargin.toLocaleString("en-IN")}
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
+                {/* 13. WHATSAPP AI AGENT & OWNER SETUP */}
+                {activeView === "whatsapp" && (
+                  <div className="space-y-6 max-w-5xl mx-auto">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div>
+                        <h1 className="text-xl sm:text-2xl font-extrabold text-slate-950">WhatsApp AI Agent &amp; Setup</h1>
+                        <p className="text-xs text-slate-500 mt-1">
+                          Connect your WhatsApp number below, then chat with your Dammerz WhatsApp AI Agent from the app or directly from your phone.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setWhatsappSyncToPhone(!whatsappSyncToPhone)}
+                        className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border text-xs font-bold transition shadow-xs w-fit ${
+                          whatsappSyncToPhone
+                            ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+                            : "bg-white border-slate-200 text-slate-600"
+                        }`}
+                      >
+                        <Smartphone className="w-3.5 h-3.5" />
+                        <span>{whatsappSyncToPhone ? "Deliver Replies to My WhatsApp: ON" : "Deliver Replies to My WhatsApp: OFF"}</span>
+                      </button>
+                    </div>
+
+                    {/* Owner WhatsApp Setup & Verification Card */}
+                    {userRole === "owner" && (
+                      <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-sm space-y-4 text-xs">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-slate-100">
+                          <div className="flex items-center gap-2.5">
+                            <div className="w-9 h-9 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center shrink-0">
+                              <Smartphone className="w-4 h-4 text-emerald-600" />
+                            </div>
+                            <div>
+                              <h3 className="font-bold text-slate-950 text-sm">Connect Your WhatsApp</h3>
+                              <p className="text-[11px] text-slate-500">
+                                Enter your WhatsApp number once and start chatting with your business AI Agent directly from WhatsApp.
+                              </p>
+                            </div>
+                          </div>
+                          <span
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border shrink-0 w-fit ${
+                              (whatsappOwnerPhone || data.businessProfile?.phone)
+                                ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                : "bg-amber-50 text-amber-700 border-amber-200"
+                            }`}
+                          >
+                            <span className="w-2 h-2 rounded-full bg-current" />
+                            {(whatsappOwnerPhone || data.businessProfile?.phone)
+                              ? "WhatsApp Linked"
+                              : "Not Connected Yet"}
+                          </span>
+                        </div>
+
+                        <div className="grid sm:grid-cols-12 gap-3 items-end">
+                          <div className="sm:col-span-5">
+                            <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                              Your WhatsApp Number (with country code)
+                            </label>
+                            <input
+                              type="tel"
+                              placeholder="e.g. +91 98112 34567"
+                              value={whatsappOwnerPhone || data.businessProfile?.phone || ""}
+                              onChange={(e) => setWhatsappOwnerPhone(e.target.value)}
+                              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                            />
+                          </div>
+                          <div className="sm:col-span-7 flex flex-wrap gap-2">
+                            <button
+                              type="button"
+                              disabled={whatsappSaving}
+                              onClick={async () => {
+                                const targetPhone = (whatsappOwnerPhone || data.businessProfile?.phone || "").trim();
+                                setWhatsappSaving(true);
+                                setWhatsappSetupFeedback(null);
+                                try {
+                                  const res = await fetch("/api/whatsapp/setup", {
+                                    method: "POST",
+                                    headers: { "Content-Type": "application/json" },
+                                    body: JSON.stringify({
+                                      phone: targetPhone,
+                                      sendTest: true,
+                                      workspaceId,
+                                      companyName: data.businessProfile?.companyName,
+                                      crmStats: {
+                                        salesTotal: totalSalesInr,
+                                        inventoryCount: data.inventory.length,
+                                        pendingCount: pendingApprovalsCount,
+                                        staffCount: data.staff.length,
+                                      },
+                                    }),
+                                  });
+                                  const json = await res.json();
+                                  if (!res.ok && !json.savedPhone) {
+                                    setWhatsappSetupFeedback({ type: "error", text: json.error || "Please enter a valid 10+ digit WhatsApp number." });
+                                    return;
+                                  }
+                                  if (json.savedPhone) {
+                                    setWhatsappOwnerPhone(json.savedPhone);
+                                    const nextProfile = { ...(data.businessProfile || defaultBusinessProfile), phone: json.savedPhone };
+                                    updateStateAndPersist((prev) => ({ ...prev, businessProfile: nextProfile }));
+                                    try {
+                                      localStorage.setItem("dammerz_business_profile", JSON.stringify(nextProfile));
+                                    } catch { }
+                                  }
+                                  if (json.welcomeMessage) {
+                                    setWhatsappLogs((prev) => [
+                                      ...prev,
+                                      {
+                                        from: "DAMMERZ WHATSAPP AGENT",
+                                        text: json.welcomeMessage,
+                                        time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+                                        isOwner: false,
+                                      },
+                                    ]);
+                                  }
+                                  if (json.sent && json.mode === "live") {
+                                    setWhatsappSetupFeedback({
+                                      type: "success",
+                                      text: `Connected! Welcome message sent to ${json.savedPhone} on WhatsApp. Start chatting below or reply directly on WhatsApp!`,
+                                    });
+                                    triggerMotionConfirm("saved", "WHATSAPP CONNECTED", `Agent messaged ${json.savedPhone}`);
+                                  } else if (json.mode === "sandbox") {
+                                    setWhatsappSetupFeedback({
+                                      type: "success",
+                                      text: `Number connected (${json.savedPhone})! Your WhatsApp AI Agent just sent your live CRM snapshot below — start chatting & managing CRM data right now.`,
+                                    });
+                                    triggerMotionConfirm("saved", "AGENT READY", `Connected ${json.savedPhone}`);
+                                  } else {
+                                    setWhatsappSetupFeedback({
+                                      type: "warning",
+                                      text: `Number saved (${json.savedPhone || targetPhone}), but WhatsApp Cloud delivery returned: ${json.error || "Check WHATSAPP_TOKEN & WHATSAPP_PHONE_NUMBER_ID in server env."}`,
+                                    });
+                                  }
+                                } catch {
+                                  setWhatsappSetupFeedback({ type: "error", text: "Unable to connect WhatsApp right now. Please try again." });
+                                } finally {
+                                  setWhatsappSaving(false);
+                                }
+                              }}
+                              className="px-5 py-2.5 rounded-xl bg-[#075E54] text-white text-xs font-bold hover:bg-[#064e46] active:scale-95 transition disabled:opacity-50 flex items-center gap-1.5 shadow-sm"
+                            >
+                              <Smartphone className="w-3.5 h-3.5" />
+                              <span>{whatsappSaving ? "Connecting..." : "Connect My WhatsApp"}</span>
+                            </button>
+                          </div>
+                        </div>
+
+                        {whatsappSetupFeedback && (
+                          <div
+                            className={`p-3 rounded-xl border text-xs font-semibold ${
+                              whatsappSetupFeedback.type === "success"
+                                ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+                                : whatsappSetupFeedback.type === "warning"
+                                ? "bg-amber-50 border-amber-200 text-amber-800"
+                                : "bg-red-50 border-red-200 text-red-800"
+                            }`}
+                          >
+                            {whatsappSetupFeedback.text}
+                          </div>
+                        )}
+
+                        <details className="pt-1 text-[11px] text-slate-500">
+                          <summary className="cursor-pointer font-semibold hover:text-slate-800 select-none">
+                            Tech Team Only: Meta WhatsApp Cloud Webhook ({whatsappGateway.provider === "meta" ? "Meta Live" : "Console Agent Ready"})
+                          </summary>
+                          <div className="mt-2 p-3 rounded-xl bg-slate-50 border border-slate-200/90 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <span className="text-[10px] font-bold uppercase text-slate-400 block">Webhook Endpoint (HTTP POST)</span>
+                              <span className="font-mono text-[11px] text-slate-800 break-all">
+                                {typeof window !== "undefined" ? `${window.location.origin}/api/whatsapp/webhook` : "/api/whatsapp/webhook"}
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const fullUrl = typeof window !== "undefined" ? `${window.location.origin}/api/whatsapp/webhook` : "/api/whatsapp/webhook";
+                                navigator.clipboard?.writeText(fullUrl);
+                                showToast("Webhook URL copied!");
+                              }}
+                              className="px-3 py-1.5 rounded-lg bg-white border border-slate-200 text-[11px] font-bold text-slate-700 hover:bg-slate-100 shrink-0"
+                            >
+                              Copy Webhook URL
+                            </button>
+                          </div>
+                        </details>
+                      </div>
+                    )}
+
+                    <div className="grid md:grid-cols-12 gap-6 items-start">
+                      <div className="md:col-span-8 bg-[#EFEAE2] rounded-2xl border border-slate-300 shadow-md flex flex-col h-[calc(100dvh-260px)] min-h-[400px] max-h-[560px]">
+                        <div className="bg-[#075E54] text-white p-3.5 rounded-t-2xl flex items-center justify-between">
+                          <div className="flex items-center gap-3 min-w-0">
+                            <div className="w-9 h-9 rounded-full bg-white/20 flex items-center justify-center font-bold text-xs shrink-0">
+                              <Bot className="w-5 h-5" />
+                            </div>
+                            <div className="min-w-0">
+                              <p className="text-xs sm:text-sm font-bold truncate">DAMMERZ WhatsApp AI Agent</p>
+                              <p className="text-[10px] text-emerald-200 truncate">
+                                Connected Number: {whatsappOwnerPhone || data.businessProfile?.phone || "Not configured yet"}
+                              </p>
+                            </div>
+                          </div>
+                          <span className="text-[10px] px-2.5 py-1 rounded-full bg-emerald-400/20 text-emerald-100 border border-emerald-300/30 font-bold shrink-0">
+                            AI Online
+                          </span>
+                        </div>
+
+                        <div className="flex-1 overflow-y-auto p-4 space-y-3 text-xs">
+                          {whatsappLogs.map((log, idx) => (
+                            <div
+                              key={idx}
+                              className={`flex flex-col ${log.isOwner ? "items-end" : "items-start"}`}
+                            >
+                              <div
+                                className={`max-w-[85%] p-3 rounded-xl shadow-sm ${log.isOwner
+                                  ? "bg-[#DCF8C6] text-slate-900 rounded-tr-none"
+                                  : "bg-white text-slate-900 rounded-tl-none"
+                                  }`}
+                              >
+                                <p className="whitespace-pre-line leading-relaxed">{log.text}</p>
+                                <div className="text-[9px] text-slate-500 text-right mt-1">
+                                  {log.time} {log.isOwner && "✓✓"}
+                                </div>
+                              </div>
+                            </div>
+                          ))}
+                          {isWhatsappAgentLoading && (
+                            <div className="flex items-start">
+                              <div className="bg-white text-slate-600 px-3.5 py-2.5 rounded-xl rounded-tl-none shadow-sm text-xs flex items-center gap-2">
+                                <Sparkles className="w-3.5 h-3.5 text-emerald-600 animate-spin" />
+                                <span>WhatsApp AI Agent is checking live CRM data...</span>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+
+                        <form onSubmit={handleSendWhatsApp} className="p-3 bg-[#F0F0F0] rounded-b-2xl flex gap-2">
+                          <input
+                            type="text"
+                            value={whatsappInput}
+                            onChange={(e) => setWhatsappInput(e.target.value)}
+                            placeholder="Chat with your WhatsApp AI Agent (e.g. 'Today sales?', 'APPROVE ALL', 'Low stock items?')..."
+                            className="flex-1 px-3.5 py-2.5 rounded-xl border border-slate-300 text-xs focus:outline-none bg-white"
+                          />
+                          <button
+                            type="submit"
+                            disabled={isWhatsappAgentLoading || !whatsappInput.trim()}
+                            className="px-4 py-2.5 rounded-xl bg-[#075E54] hover:bg-[#064e46] text-white text-xs font-bold transition shadow-sm disabled:opacity-50"
+                          >
+                            Send
+                          </button>
+                        </form>
+                      </div>
+
+                      <div className="md:col-span-4 bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
+                        <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider">Quick WhatsApp Agent Prompts</h3>
+                        <div className="space-y-2">
+                          <button
+                            type="button"
+                            onClick={() => setWhatsappInput("Give me today's sales, purchases & profit summary")}
+                            className="w-full text-left p-2.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-medium text-slate-800 transition"
+                          >
+                            📊 <b>Sales &amp; Profit Summary</b>
+                            <span className="block text-[11px] text-slate-500">Live revenue, purchases, and gross margin</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => setWhatsappInput("Which stock items are running low right now?")}
+                            className="w-full text-left p-2.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-medium text-slate-800 transition"
+                          >
+                            📦 <b>Low Stock &amp; Inventory Check</b>
+                            <span className="block text-[11px] text-slate-500">Check critical materials &amp; godown levels</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => setWhatsappInput("What requests are waiting for my approval?")}
+                            className="w-full text-left p-2.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-medium text-slate-800 transition"
+                          >
+                            🔔 <b>Pending Approvals List</b>
+                            <span className="block text-[11px] text-slate-500">Review queued updates with their #ID</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => setWhatsappInput("APPROVE ALL")}
+                            className="w-full text-left p-2.5 rounded-xl border border-emerald-200 bg-emerald-50/70 hover:bg-emerald-100 text-xs font-medium text-emerald-900 transition"
+                          >
+                            ⚡ <b>APPROVE ALL</b>
+                            <span className="block text-[11px] text-emerald-700">Confirm all pending supervisor requests at once</span>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* 14. AI MULTI-AGENT WORKSPACE */}
+                {activeView === "ai_agents" && (
+                  <div className="space-y-6 max-w-7xl mx-auto">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                      <div>
+                        <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-indigo-50 text-indigo-700 text-xs font-bold border border-indigo-200 mb-2">
+                          <Sparkles className="w-3.5 h-3.5" />
+                          Autonomous Multi-Agent Workspace
+                        </div>
+                        <h1 className="text-2xl font-extrabold text-slate-950">AI Growth & Outreach Agents</h1>
+                        <p className="text-xs text-slate-500 mt-1">
+                          Market Research (Google + IndiaMART) $\rightarrow$ AI Voice Calling Outreach $\rightarrow$ Meta Video Ads Generation.
+                        </p>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 p-1 bg-slate-200/70 rounded-xl">
+                        <button
+                          onClick={() => setAgentTab("research")}
+                          className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition ${agentTab === "research" ? "bg-white text-slate-900 shadow-sm" : "text-slate-600 hover:text-slate-900"
+                            }`}
+                        >
+                          1. Market Research (₹2,999+)
+                        </button>
+                        <button
+                          onClick={() => setAgentTab("calling")}
+                          className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition ${agentTab === "calling" ? "bg-white text-slate-900 shadow-sm" : "text-slate-600 hover:text-slate-900"
+                            }`}
+                        >
+                          2. AI Caller (₹6,999+)
+                        </button>
+                        <button
+                          onClick={() => setAgentTab("meta_ads")}
+                          className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition ${agentTab === "meta_ads" ? "bg-white text-slate-900 shadow-sm" : "text-slate-600 hover:text-slate-900"
+                            }`}
+                        >
+                          3. Meta Ads Agent (₹9,999)
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* TAB 1: MARKET RESEARCH AGENT */}
+                    {agentTab === "research" && (
+                      <div className="space-y-6">
+                        <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
+                          <h2 className="text-base font-bold text-slate-950 mb-1">
+                            Agent 1: Google Search & IndiaMART Lead Dossier Generator
+                          </h2>
+                          <p className="text-xs text-slate-500 mb-6">
+                            Extracts verified high-intent contractors, commercial builders, and material demand in your region.
+                          </p>
+
+                          <div className="grid sm:grid-cols-3 gap-4 mb-4">
+                            <div>
+                              <label className="block text-xs font-semibold text-slate-700 mb-1">Industry / Keyword</label>
+                              <input
+                                type="text"
+                                value={researchKeyword}
+                                onChange={(e) => setResearchKeyword(e.target.value)}
+                                className="w-full px-3.5 py-2.5 rounded-lg border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-slate-900"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-xs font-semibold text-slate-700 mb-1">Target City / State</label>
+                              <input
+                                type="text"
+                                value={researchCity}
+                                onChange={(e) => setResearchCity(e.target.value)}
+                                className="w-full px-3.5 py-2.5 rounded-lg border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-slate-900"
+                              />
+                            </div>
+                            <div className="flex flex-col justify-end">
+                              <label className="flex items-center gap-2 text-xs font-semibold text-slate-800 cursor-pointer mb-2">
+                                <input
+                                  type="checkbox"
+                                  checked={includeIndiaMart}
+                                  onChange={(e) => setIncludeIndiaMart(e.target.checked)}
+                                  className="rounded border-slate-300 text-blue-600 focus:ring-0"
+                                />
+                                <span>Include IndiaMART B2B Integration</span>
+                              </label>
+                              <button
+                                onClick={handleRunMarketResearch}
+                                disabled={isResearchLoading}
+                                className="w-full py-2.5 rounded-xl bg-slate-900 text-white font-semibold text-xs hover:bg-slate-800 transition shadow-sm flex items-center justify-center gap-2 disabled:opacity-50"
+                              >
+                                {isResearchLoading ? (
+                                  <>
+                                    <Sparkles className="w-3.5 h-3.5 animate-spin text-amber-300" />
+                                    <span>Scanning Google & IndiaMART...</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Search className="w-3.5 h-3.5" />
+                                    <span>Execute Market Research Agent</span>
+                                  </>
+                                )}
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
+                          <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider mb-4">
+                            {researchDossier ? "Generated Market Research Dossier" : "Market Research Leads"}
+                          </h3>
+
+                          {researchDossier ? (
+                            <div className="space-y-4">
+                              <div className="p-4 rounded-xl bg-blue-50/60 border border-blue-200 text-xs text-blue-900">
+                                <p className="font-bold mb-1">Executive Market Summary:</p>
+                                <p className="leading-relaxed">{researchDossier.marketSummary}</p>
+                                <p className="font-bold mt-2">Recommended Sales Action: {researchDossier.recommendedAction}</p>
+                              </div>
+                              <div className="grid md:grid-cols-2 gap-4">
+                                {researchDossier.highIntentLeads.map((lead, idx) => (
+                                  <div key={idx} className="p-4 rounded-xl border border-slate-200 bg-slate-50/50 flex flex-col justify-between">
+                                    <div>
+                                      <div className="flex items-center justify-between">
+                                        <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-blue-100 text-blue-800 uppercase">
+                                          {lead.source.replace("_", " ")}
+                                        </span>
+                                        <span className="text-xs font-bold text-emerald-700">
+                                          Lead Score: {lead.leadScore}/100
+                                        </span>
+                                      </div>
+                                      <h4 className="font-bold text-slate-950 text-sm mt-2">{lead.companyName}</h4>
+                                      <p className="text-xs text-slate-500">Contact: {lead.contactPerson} • {lead.city}</p>
+                                      <p className="text-xs text-slate-700 mt-2 bg-white p-2.5 rounded-lg border border-slate-200">
+                                        Requirement: {lead.estimatedRequirement}
+                                      </p>
+                                    </div>
+                                    <div className="mt-4 pt-3 border-t border-slate-200 flex items-center justify-between">
+                                      <span className="text-xs font-bold text-slate-900 inline-flex items-center gap-1"><Phone className="w-3 h-3 text-slate-500" /> {lead.phone}</span>
+                                      <button
+                                        onClick={() => {
+                                          setCallLeadName(`${lead.companyName} (${lead.contactPerson})`);
+                                          setCallLeadPhone(lead.phone);
+                                          setAgentTab("calling");
+                                        }}
+                                        className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition flex items-center gap-1"
+                                      >
+                                        <PhoneCall className="w-3 h-3" />
+                                        <span>Queue in AI Caller</span>
+                                      </button>
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="py-8 text-center text-xs text-slate-500 bg-slate-50 rounded-xl border border-slate-100">
+                              Click &quot;Execute Market Research Agent&quot; above to discover active builders and high-intent material requirements.
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* TAB 2: AI CALLING AGENT */}
+                    {agentTab === "calling" && (
+                      <div className="space-y-6">
+                        <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
+                          <h2 className="text-base font-bold text-slate-950 mb-1">
+                            Agent 2: Autonomous AI Voice Outreach Agent (India Telephony)
+                          </h2>
+                          <p className="text-xs text-slate-500 mb-6">
+                            Calls prospects discovered from research, pitches your offering in Hindi/English, answers pricing/GST questions, and scores sentiment.
+                          </p>
+
+                          <div className="grid sm:grid-cols-3 gap-4 mb-4">
+                            <div>
+                              <label className="block text-xs font-semibold text-slate-700 mb-1">Target Lead Name</label>
+                              <input
+                                type="text"
+                                value={callLeadName}
+                                onChange={(e) => setCallLeadName(e.target.value)}
+                                className="w-full px-3.5 py-2.5 rounded-lg border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-slate-900"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-xs font-semibold text-slate-700 mb-1">Phone Number</label>
+                              <input
+                                type="text"
+                                value={callLeadPhone}
+                                onChange={(e) => setCallLeadPhone(e.target.value)}
+                                className="w-full px-3.5 py-2.5 rounded-lg border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-slate-900"
+                              />
+                            </div>
+                            <div className="flex flex-col justify-end">
+                              <button
+                                onClick={handleRunCallingAgent}
+                                disabled={isCallLoading}
+                                className="w-full py-2.5 rounded-xl bg-emerald-600 text-white font-semibold text-xs hover:bg-emerald-700 transition shadow-sm flex items-center justify-center gap-2 disabled:opacity-50"
+                              >
+                                {isCallLoading ? (
+                                  <>
+                                    <Sparkles className="w-3.5 h-3.5 animate-spin" />
+                                    <span>AI Calling in Progress...</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <PhoneCall className="w-3.5 h-3.5" />
+                                    <span>Launch Autonomous Call</span>
+                                  </>
+                                )}
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+
+                        {callResult ? (
+                          <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-5">
+                            <div className="flex items-center justify-between pb-4 border-b border-slate-100">
+                              <div>
+                                <h3 className="font-bold text-slate-950 text-base">
+                                  Call Record: {callResult.leadName}
+                                </h3>
+                                <p className="text-xs text-slate-500">
+                                  Duration: {callResult.callDurationSeconds}s • Status: Completed • India PSTN Gateway
+                                </p>
+                              </div>
+                              <span className="text-xs px-3 py-1 rounded-full bg-emerald-50 text-emerald-800 font-bold border border-emerald-200">
+                                Sentiment: {callResult.leadSentiment}
+                              </span>
+                            </div>
+
+                            {/* Live Telephony Audio Wave Player */}
+                            <div className="p-4 rounded-xl bg-slate-900 text-white flex items-center justify-between gap-4">
+                              <div className="flex items-center gap-3">
+                                <button
+                                  type="button"
+                                  onClick={() => setIsCallAudioActive(!isCallAudioActive)}
+                                  className="w-10 h-10 rounded-full bg-emerald-500 hover:bg-emerald-600 text-slate-950 flex items-center justify-center font-bold shadow-md transition"
+                                >
+                                  {isCallAudioActive ? <Square className="w-4 h-4 fill-current" /> : <Play className="w-4 h-4 fill-current ml-0.5" />}
+                                </button>
+                                <div>
+                                  <p className="text-xs font-bold text-slate-100 flex items-center gap-2">
+                                    <span>Telephony Audio Stream (Hindi/English AI Pitch)</span>
+                                    {isCallAudioActive && (
+                                      <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 text-[10px] animate-pulse">
+                                        PLAYING
+                                      </span>
+                                    )}
+                                  </p>
+                                  <p className="text-[10px] text-slate-400 font-mono mt-0.5">
+                                    Prospect: {callResult.leadName} • +91 Phone Line
+                                  </p>
+                                </div>
+                              </div>
+
+                              {/* Animated Equalizer Waveform */}
+                              <div className="flex items-center gap-1 h-6">
+                                {[40, 75, 100, 60, 90, 45, 80, 95, 55, 85, 30, 70].map((h, idx) => (
+                                  <span
+                                    key={idx}
+                                    className={`w-1 rounded-full bg-emerald-400 transition-all duration-300 ${isCallAudioActive ? "animate-pulse" : "opacity-30"
+                                      }`}
+                                    style={{ height: isCallAudioActive ? `${h}%` : "30%" }}
+                                  />
+                                ))}
+                              </div>
+
+                              <span className="font-mono text-xs text-slate-300 font-semibold shrink-0">
+                                {isCallAudioActive ? "00:28" : "00:00"} / 01:15
+                              </span>
+                            </div>
+
+                            <div className="space-y-4 text-xs">
+                              <div>
+                                <p className="font-bold text-slate-800 mb-1">Sales Pitch Used:</p>
+                                <p className="bg-slate-50 p-3 rounded-lg border border-slate-200 text-slate-700">
+                                  {callResult.pitchScript}
+                                </p>
+                              </div>
+
+                              <div>
+                                <p className="font-bold text-slate-800 mb-1">Verbatim Call Dialogue Transcript:</p>
+                                <div className="bg-slate-900 text-slate-100 p-4 rounded-xl font-mono leading-relaxed whitespace-pre-line">
+                                  {callResult.transcript}
+                                </div>
+                              </div>
+
+                              <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-between">
+                                <div>
+                                  <p className="font-bold text-emerald-900">Next Action Item:</p>
+                                  <p className="text-emerald-800 mt-0.5">
+                                    {callResult.nextSteps}
+                                  </p>
+                                </div>
+                                <button
+                                  onClick={() => {
+                                    setWhatsappLogs((prev) => [
+                                      ...prev,
+                                      {
+                                        from: "+91 98112 34567 (Owner)",
+                                        text: `Sending Official Rate Card & GST Quotation to ${callResult.leadName} (${callResult.phoneNumber || callLeadPhone}): 400 Tons Fe550D TMT Steel @ ₹54,500/Ton + 18% GST. Delivery: 24 Hours.`,
+                                        time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+                                        isOwner: true,
+                                      },
+                                      {
+                                        from: "DAMMERZ AI BOT",
+                                        text: `✅ WhatsApp PDF Quotation & Test Certificate delivered to ${callResult.phoneNumber || callLeadPhone}. Lead status updated to: Quotation Sent.`,
+                                        time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+                                        isOwner: false,
+                                      },
+                                    ]);
+                                    setActiveView("whatsapp");
+                                  }}
+                                  className="px-3 py-1.5 rounded-lg bg-emerald-700 text-white text-xs font-semibold shadow-sm hover:bg-emerald-800 transition flex items-center gap-1.5"
+                                >
+                                  <Send className="w-3.5 h-3.5" />
+                                  <span>Send WhatsApp Quotation</span>
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="py-8 text-center text-xs text-slate-500 bg-slate-50 rounded-xl border border-slate-100">
+                            Enter a prospect name and phone number above to simulate the autonomous AI outreach caller.
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* TAB 3: AI META ADS AGENT */}
+                    {agentTab === "meta_ads" && (
+                      <div className="space-y-6">
+                        <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
+                          <h2 className="text-base font-bold text-slate-950 mb-1">
+                            Agent 3: Autonomous Meta Ads Engine (Instagram Reels & Facebook)
+                          </h2>
+                          <p className="text-xs text-slate-500 mb-6">
+                            Give a video/drone asset and prompt $\rightarrow$ Generates scroll-stopping hooks, high-converting copy, and audience targeting ready for Meta Graph API.
+                          </p>
+
+                          <div className="space-y-4">
+                            <div className="grid sm:grid-cols-2 gap-4">
+                              <div>
+                                <label className="block text-xs font-semibold text-slate-700 mb-1">Video Asset / Drone Tour Title</label>
+                                <input
+                                  type="text"
+                                  value={videoTitle}
+                                  onChange={(e) => setVideoTitle(e.target.value)}
+                                  className="w-full px-3.5 py-2.5 rounded-lg border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-slate-900"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-xs font-semibold text-slate-700 mb-1">Daily Ad Budget (INR)</label>
+                                <input
+                                  type="number"
+                                  value={adBudget}
+                                  onChange={(e) => setAdBudget(Number(e.target.value))}
+                                  className="w-full px-3.5 py-2.5 rounded-lg border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-slate-900"
+                                />
+                              </div>
+                            </div>
+
+                            <div>
+                              <label className="block text-xs font-semibold text-slate-700 mb-1">Creative Prompt & Target Audience Goal</label>
+                              <textarea
+                                rows={3}
+                                value={adPrompt}
+                                onChange={(e) => setAdPrompt(e.target.value)}
+                                className="w-full px-3.5 py-2.5 rounded-lg border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-slate-900"
+                              />
+                            </div>
+
+                            <button
+                              onClick={handleRunMetaAds}
+                              disabled={isMetaLoading}
+                              className="py-3 px-6 rounded-xl bg-purple-600 hover:bg-purple-700 text-white font-semibold text-xs transition shadow-sm flex items-center justify-center gap-2 disabled:opacity-50"
+                            >
+                              {isMetaLoading ? (
+                                <>
+                                  <Sparkles className="w-3.5 h-3.5 animate-spin" />
+                                  <span>Synthesizing Meta Ad Campaign...</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Video className="w-3.5 h-3.5" />
+                                  <span>Generate & Launch Instagram Ads Campaign</span>
+                                </>
+                              )}
+                            </button>
+                          </div>
+                        </div>
+
+                        {metaAdResult ? (
+                          <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-6">
+                            <div className="flex items-center justify-between pb-4 border-b border-slate-100">
+                              <div>
+                                <span className="text-[10px] font-bold text-purple-700 px-2 py-0.5 rounded bg-purple-50 border border-purple-200">
+                                  Instagram Reels & Stories Campaign
+                                </span>
+                                <h3 className="font-bold text-slate-950 text-base mt-2">
+                                  {metaAdResult.campaignName}
+                                </h3>
+                              </div>
+                              <span className="text-xs px-3 py-1 rounded-full bg-emerald-50 text-emerald-800 font-bold border border-emerald-200">
+                                Active & Optimized
+                              </span>
+                            </div>
+
+                            <div className="grid md:grid-cols-2 gap-6 text-xs">
+                              <div className="space-y-3">
+                                <p className="font-bold text-slate-900">3-Second Video Reel Hooks (Scroll Stoppers):</p>
+                                <div className="space-y-2">
+                                  {metaAdResult.hookOptions.map((hook, i) => (
+                                    <div key={i} className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 font-medium text-slate-800">
+                                      {hook}
+                                    </div>
+                                  ))}
+                                </div>
+
+                                <div className="pt-2">
+                                  <p className="font-bold text-slate-900 mb-1">Target Audience Parameters:</p>
+                                  <p className="bg-slate-50 p-3 rounded-lg border border-slate-200 text-slate-600">
+                                    {JSON.stringify(metaAdResult.targetAudience, null, 2)}
+                                  </p>
+                                </div>
+                              </div>
+
+                              <div className="space-y-3">
+                                <p className="font-bold text-slate-900">Primary Ad Copy (Caption):</p>
+                                <p className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-700 leading-relaxed whitespace-pre-line">
+                                  {metaAdResult.primaryAdCopy}
+                                </p>
+
+                                <div className="pt-2">
+                                  <p className="font-bold text-slate-900 mb-1">Meta Graph API Payload Preview:</p>
+                                  <div className="p-3.5 rounded-xl bg-slate-900 text-purple-300 font-mono text-[11px] overflow-x-auto">
+                                    {JSON.stringify(metaAdResult.metaApiPayloadPreview, null, 2)}
+                                  </div>
+                                </div>
+                              </div>
+                            </div>
+
+                            {/* Live Instagram Reels & Stories Mobile Mockup */}
+                            <div className="p-5 rounded-2xl bg-gradient-to-br from-purple-950 via-slate-950 to-indigo-950 text-white border border-purple-900/50 shadow-inner">
+                              <div className="flex items-center justify-between mb-4 pb-3 border-b border-white/10">
+                                <div className="flex items-center gap-2">
+                                  <span className="w-2.5 h-2.5 rounded-full bg-purple-400 animate-ping" />
+                                  <h4 className="text-xs font-bold uppercase tracking-wider text-purple-200">
+                                    Live Instagram Reels & Stories Ad Mockup
+                                  </h4>
+                                </div>
+                                <span className="text-[10px] px-2 py-0.5 rounded bg-white/10 text-slate-300 font-mono">
+                                  Aspect Ratio 9:16
+                                </span>
+                              </div>
+
+                              <div className="grid md:grid-cols-12 gap-6 items-center">
+                                {/* Phone Mockup Frame */}
+                                <div className="md:col-span-5 mx-auto w-64 bg-slate-950 rounded-3xl p-3 shadow-2xl border-2 border-slate-700">
+                                  <div className="relative rounded-2xl bg-gradient-to-b from-slate-800 to-slate-900 h-96 flex flex-col justify-between p-3.5 overflow-hidden">
+                                    {/* Top Profile Bar */}
+                                    <div className="flex items-center justify-between z-10">
+                                      <div className="flex items-center gap-2">
+                                        <div className="w-7 h-7 rounded-full bg-purple-600 flex items-center justify-center font-bold text-[10px]">
+                                          DM
+                                        </div>
+                                        <div>
+                                          <p className="text-[11px] font-bold text-white leading-none">dammerz_infra</p>
+                                          <p className="text-[9px] text-slate-400 leading-none mt-0.5">Sponsored</p>
+                                        </div>
+                                      </div>
+                                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-white/20 text-white font-semibold">
+                                        Follow
+                                      </span>
+                                    </div>
+
+                                    {/* Center 3-Second Hook Sticker */}
+                                    <div className="my-auto text-center z-10">
+                                      <div className="inline-block p-2.5 rounded-xl bg-purple-600/90 text-white font-black text-xs shadow-lg backdrop-blur-sm transform -rotate-1 border border-purple-400">
+                                        ⚡ {metaAdResult.hookOptions[0] || "Build Faster. Save 18%."}
+                                      </div>
+                                    </div>
+
+                                    {/* Bottom Caption & CTA */}
+                                    <div className="z-10 space-y-2">
+                                      <p className="text-[10px] text-slate-200 line-clamp-2 leading-relaxed">
+                                        {metaAdResult.primaryAdCopy}
+                                      </p>
+                                      <div className="w-full py-2 rounded-xl bg-purple-600 hover:bg-purple-700 text-white text-center text-[11px] font-bold shadow-md cursor-pointer flex items-center justify-center gap-1.5">
+                                        <span>Send WhatsApp Message</span>
+                                        <ArrowRight className="w-3 h-3" />
+                                      </div>
+                                    </div>
+                                  </div>
+                                </div>
+
+                                {/* Campaign Target Spec Card */}
+                                <div className="md:col-span-7 space-y-3 text-xs">
+                                  <div className="p-3.5 rounded-xl bg-white/5 border border-white/10">
+                                    <p className="text-purple-300 font-bold mb-1">Target Geographies & Audiences:</p>
+                                    <p className="text-slate-300 leading-relaxed">
+                                      Delhi NCR, Gurugram, Noida, Bengaluru • Civil Structural Contractors, Commercial Developers, Project Directors (Age 28-60)
+                                    </p>
+                                  </div>
+                                  <div className="p-3.5 rounded-xl bg-white/5 border border-white/10 flex items-center justify-between">
+                                    <div>
+                                      <p className="text-purple-300 font-bold">Daily Ad Spend:</p>
+                                      <p className="text-xl font-extrabold text-white">₹{adBudget.toLocaleString("en-IN")}/day</p>
+                                    </div>
+                                    <div className="text-right">
+                                      <p className="text-purple-300 font-bold">Est. Reach:</p>
+                                      <p className="text-emerald-400 font-mono font-bold">18,500 - 32,000 views</p>
+                                    </div>
+                                  </div>
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="py-8 text-center text-xs text-slate-500 bg-slate-50 rounded-xl border border-slate-100">
+                            Provide a video asset name and prompt above to generate complete Instagram Reels hooks and targeting copy.
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
-
-              {/* ============================================================== */}
-              {/* EXECUTIVE VISUAL ANALYTICS & MATERIAL RADAR */}
-              {/* ============================================================== */}
-              <div className="grid lg:grid-cols-3 gap-6">
-                {/* 1. Cashflow Ledger Visual Chart */}
-                <div className="lg:col-span-2 bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
-                  <div className="flex items-center justify-between mb-4">
-                    <div>
-                      <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                        <BarChart3 className="w-4 h-4 text-emerald-600" />
-                        Cashflow & Financial Realization
-                      </h3>
-                      <p className="text-xs text-slate-500">Sales Invoiced vs Material Purchases Outflow</p>
-                    </div>
-                    <div className="flex items-center gap-3 text-xs">
-                      <div className="flex items-center gap-1.5">
-                        <span className="w-3 h-3 rounded-sm bg-emerald-600" />
-                        <span className="text-slate-600 font-medium">Billed Sales</span>
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        <span className="w-3 h-3 rounded-sm bg-slate-800" />
-                        <span className="text-slate-600 font-medium">Vendor Outflow</span>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="space-y-4 pt-2">
-                    {data.businessProfile?.accountType === "product_based" ? (
-                      (data.shopSales || []).length === 0 && data.sales.length === 0 ? (
-                        <div className="py-8 text-center text-xs text-slate-400 bg-slate-50 rounded-xl">
-                          Record POS counter bills or GST sales to see retail cashflow &amp; turnover breakdown.
-                        </div>
-                      ) : (
-                        (data.shops || []).slice(0, 4).map((shop) => {
-                          const posSales = (data.shopSales || [])
-                            .filter((b) => b.shopId === shop.id)
-                            .reduce((acc, b) => acc + b.totalAmount, 0);
-                          const maxVal = Math.max(posSales, shop.monthlyTurnoverInr || 100000, 1);
-                          return (
-                            <div key={shop.id} className="space-y-1.5">
-                              <div className="flex justify-between text-xs font-semibold text-slate-800">
-                                <span>{shop.name} ({shop.code})</span>
-                                <span className="font-mono text-emerald-700">₹{posSales.toLocaleString("en-IN")} POS</span>
-                              </div>
-                              <div className="h-2.5 rounded-full bg-slate-100 overflow-hidden">
-                                <div
-                                  className="h-full bg-emerald-600 rounded-full"
-                                  style={{ width: `${Math.min(100, Math.max(8, (posSales / maxVal) * 100))}%` }}
-                                />
-                              </div>
-                            </div>
-                          );
-                        })
-                      )
-                    ) : data.sites.length === 0 ? (
-                      <div className="py-8 text-center text-xs text-slate-400 bg-slate-50 rounded-xl">
-                        Add project sites to generate comparative cashflow charts.
-                      </div>
-                    ) : (
-                      data.sites.slice(0, 4).map((site) => {
-                        const siteSales = data.sales.filter((s) => s.siteId === site.id).reduce((acc, cur) => acc + cur.totalAmount, 0);
-                        const sitePurchases = data.purchases.filter((p) => p.siteId === site.id).reduce((acc, cur) => acc + cur.totalAmount, 0);
-                        const maxVal = Math.max(siteSales, sitePurchases, site.budget * 0.4, 100000);
-                        const salesPct = Math.min(100, Math.round((siteSales / maxVal) * 100));
-                        const purchasePct = Math.min(100, Math.round((sitePurchases / maxVal) * 100));
-
-                        return (
-                          <div key={site.id} className="space-y-1.5">
-                            <div className="flex items-center justify-between text-xs font-semibold text-slate-800">
-                              <span>{site.name} ({site.code})</span>
-                              <span className="text-[11px] text-slate-500 font-mono">
-                                Invoiced: ₹{(siteSales / 100000).toFixed(1)}L | Spent: ₹{(sitePurchases / 100000).toFixed(1)}L
-                              </span>
-                            </div>
-                            <div className="grid grid-cols-2 gap-2">
-                              <div className="w-full bg-slate-100 rounded-full h-3 overflow-hidden">
-                                <div
-                                  className="bg-emerald-600 h-full rounded-full transition-all duration-500"
-                                  style={{ width: `${Math.max(5, salesPct)}%` }}
-                                  title={`Sales: ₹${siteSales.toLocaleString("en-IN")}`}
-                                />
-                              </div>
-                              <div className="w-full bg-slate-100 rounded-full h-3 overflow-hidden">
-                                <div
-                                  className="bg-slate-800 h-full rounded-full transition-all duration-500"
-                                  style={{ width: `${Math.max(5, purchasePct)}%` }}
-                                  title={`Purchases: ₹${sitePurchases.toLocaleString("en-IN")}`}
-                                />
-                              </div>
-                            </div>
-                          </div>
-                        );
-                      })
-                    )}
-                  </div>
-                </div>
-
-                {/* 2. Critical Material Health Radar */}
-                <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm flex flex-col justify-between">
-                  <div>
-                    <div className="flex items-center justify-between mb-4">
-                      <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                        <Package className="w-4 h-4 text-amber-500" />
-                        Critical Material Stock
-                      </h3>
-                      <button
-                        onClick={() => setActiveView("inventory")}
-                        className="text-xs text-slate-700 hover:text-slate-950 font-semibold inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 transition"
-                      >
-                        <span>View All</span>
-                        <ArrowRight className="w-3 h-3" />
-                      </button>
-                    </div>
-
-                    {data.inventory.length === 0 ? (
-                      <div className="py-8 text-center text-xs text-slate-400 bg-slate-50 rounded-xl">
-                        No materials in stock ledger yet.
-                      </div>
-                    ) : (
-                      <div className="space-y-2.5">
-                        {data.inventory.slice(0, 4).map((item) => {
-                          const isLow = item.currentStock <= item.minThreshold;
-                          const pct = Math.min(100, Math.round((item.currentStock / (item.minThreshold * 2.5)) * 100));
-                          return (
-                            <div
-                              key={item.id}
-                              onClick={() => setActiveView("inventory")}
-                              className="p-3 rounded-xl border border-slate-100 bg-slate-50/70 hover:bg-white hover:border-slate-300 hover:shadow-xs cursor-pointer transition text-xs"
-                            >
-                              <div className="flex items-center justify-between font-semibold text-slate-900">
-                                <span>{item.name}</span>
-                                <span className={`font-mono text-[11px] ${isLow ? "text-amber-700 font-bold" : "text-emerald-700"}`}>
-                                  {item.currentStock} {item.unit}
-                                </span>
-                              </div>
-                              <div className="mt-1.5 w-full bg-slate-200 rounded-full h-1.5 overflow-hidden">
-                                <div
-                                  className={`h-full rounded-full ${isLow ? "bg-amber-500" : "bg-emerald-500"}`}
-                                  style={{ width: `${pct}%` }}
-                                />
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Labor Run Rate Quick Badge */}
-                  <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs">
-                    <span className="text-slate-500">Active Labor Today:</span>
-                    <span className="font-bold text-slate-900 flex items-center gap-1">
-                      <Users className="w-3.5 h-3.5 text-blue-600" />
-                      {totalLaborActive} Workers On-Site
-                    </span>
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* 8. VENDORS DIRECTORY */}
-          {activeView === "vendors" && (
-            <div className="space-y-6 max-w-7xl mx-auto">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h1 className="text-2xl font-extrabold text-slate-950">Vendors & Subcontractors</h1>
-                  <p className="text-xs text-slate-500 mt-1">Verified suppliers for steel, RMC, cement, aggregates, and machinery.</p>
-                </div>
-                <button
-                  onClick={() => setModalOpen("vendor")}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold shadow-sm hover:bg-slate-800 transition"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>Add New Vendor</span>
-                </button>
-              </div>
-
-              {data.vendors.length === 0 ? (
-                <div className="bg-white rounded-2xl border border-dashed border-slate-200 p-12 text-center">
-                  <Store className="w-10 h-10 text-slate-400 mx-auto mb-3" />
-                  <h3 className="font-bold text-slate-900 text-base">No Vendors Registered</h3>
-                  <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
-                    Add your cement mills, steel traders, and RMC plant suppliers to manage procurement.
-                  </p>
-                  <button
-                    onClick={() => setModalOpen("vendor")}
-                    className="mt-4 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
-                  >
-                    + Register Vendor
-                  </button>
-                </div>
-              ) : (
-                <div className="grid md:grid-cols-3 gap-6">
-                  {data.vendors.map((v) => (
-                    <div key={v.id} className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
-                      <div className="flex items-start justify-between">
-                        <h3 className="font-bold text-slate-950 text-base">{v.name}</h3>
-                        <span className="text-xs font-bold text-amber-700 px-2 py-0.5 rounded bg-amber-50 border border-amber-200">
-                          ★ {v.rating}
-                        </span>
-                      </div>
-                      <p className="text-xs text-blue-700 font-semibold mt-1">{v.category}</p>
-                      <div className="mt-4 space-y-1.5 text-xs text-slate-600">
-                        <p className="flex items-center gap-2"><User className="w-3.5 h-3.5 text-slate-400 shrink-0" /> Contact: <b>{v.contactPerson}</b></p>
-                        <p className="flex items-center gap-2"><Phone className="w-3.5 h-3.5 text-slate-400 shrink-0" /> Phone: <b>{v.phone}</b></p>
-                        <p className="flex items-center gap-2"><MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" /> Location: <b>{v.city}</b></p>
-                        <p className="font-mono text-[11px] text-slate-500">GSTIN: {v.gstin}</p>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* 9. TENDERS & EMD BIDS */}
-          {activeView === "tenders" && (
-            <div className="space-y-6 max-w-7xl mx-auto">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h1 className="text-2xl font-extrabold text-slate-950">Tenders & Infrastructure Bidding</h1>
-                  <p className="text-xs text-slate-500 mt-1">Track government tenders (NHAI, CPWD, PWD) and private bidding with EMD amounts.</p>
-                </div>
-                <button
-                  onClick={() => setModalOpen("tender")}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold shadow-sm hover:bg-slate-800 transition"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>Track New Tender</span>
-                </button>
-              </div>
-
-              {data.tenders.length === 0 ? (
-                <div className="bg-white rounded-2xl border border-dashed border-slate-200 p-12 text-center">
-                  <FileText className="w-10 h-10 text-slate-400 mx-auto mb-3" />
-                  <h3 className="font-bold text-slate-900 text-base">No Tenders Tracked Yet</h3>
-                  <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
-                    Add upcoming CPWD, NHAI, or private civil infrastructure tenders with EMD and submission dates.
-                  </p>
-                  <button
-                    onClick={() => setModalOpen("tender")}
-                    className="mt-4 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
-                  >
-                    + Track Tender
-                  </button>
-                </div>
-              ) : (
-                <div className="grid md:grid-cols-2 gap-6">
-                  {data.tenders.map((tender) => (
-                    <div key={tender.id} className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
-                      <div className="flex items-start justify-between gap-3">
-                        <div>
-                          <span className="text-[10px] font-mono font-bold text-slate-500 px-2 py-0.5 rounded bg-slate-100">
-                            {tender.tenderNumber}
-                          </span>
-                          <h3 className="font-bold text-slate-950 text-base mt-2">{tender.title}</h3>
-                          <p className="text-xs text-slate-500 mt-1 font-medium">🏛️ {tender.authority}</p>
-                        </div>
-                        <span className="text-xs px-2.5 py-1 rounded-full bg-blue-50 text-blue-700 font-bold border border-blue-200 capitalize shrink-0">
-                          {tender.status.replace("_", " ")}
-                        </span>
-                      </div>
-
-                      <div className="mt-6 pt-4 border-t border-slate-100 grid grid-cols-2 gap-4 text-xs">
-                        <div>
-                          <span className="text-slate-500">Estimated Project Value:</span>
-                          <p className="font-extrabold text-slate-950 text-base mt-0.5">
-                            ₹{tender.estimatedValue.toLocaleString("en-IN")}
-                          </p>
-                        </div>
-                        <div>
-                          <span className="text-slate-500">EMD Required:</span>
-                          <p className="font-extrabold text-slate-950 text-base mt-0.5">
-                            ₹{tender.emdAmount.toLocaleString("en-IN")}
-                          </p>
-                        </div>
-                      </div>
-
-                      <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
-                        <span>Submission Deadline: <b>{tender.deadline}</b></span>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* 10. DAILY PROGRESS REPORTS (DPR) */}
-          {activeView === "dpr" && (
-            <div className="space-y-6 max-w-7xl mx-auto">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h1 className="text-2xl font-extrabold text-slate-950">Daily Progress Reports (DPR)</h1>
-                  <p className="text-xs text-slate-500 mt-1">Verified daily logs submitted by Site Engineers and confirmed by the Owner.</p>
-                </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    onClick={() => setModalOpen("dpr")}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold shadow-sm hover:bg-slate-800 transition"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>Log DPR Directly</span>
-                  </button>
-                  <button
-                    onClick={() => setActiveView("ai_chat")}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold shadow-sm hover:bg-indigo-700 transition"
-                  >
-                    <Bot className="w-3.5 h-3.5" />
-                    <span>Submit via AI Chatbot</span>
-                  </button>
-                </div>
-              </div>
-
-              {data.dailyReports.length === 0 ? (
-                <div className="bg-white rounded-2xl border border-dashed border-slate-200 p-12 text-center">
-                  <ClipboardList className="w-10 h-10 text-slate-400 mx-auto mb-3" />
-                  <h3 className="font-bold text-slate-900 text-base">No DPR Reports Logged</h3>
-                  <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
-                    Record daily weather, active labor, concrete casting, and site blockers.
-                  </p>
-                  <button
-                    onClick={() => setModalOpen("dpr")}
-                    className="mt-4 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
-                  >
-                    + Log Daily Progress
-                  </button>
-                </div>
-              ) : (
-                <div className="space-y-4">
-                  {data.dailyReports.map((report) => (
-                    <div key={report.id} className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
-                      <div className="flex items-center justify-between pb-4 border-b border-slate-100">
-                        <div>
-                          <h3 className="font-bold text-slate-950 text-base">{report.siteName}</h3>
-                          <p className="text-xs text-slate-500">Report Date: {report.date} • Weather: {report.weather}</p>
-                        </div>
-                        <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
-                          Owner Approved
-                        </span>
-                      </div>
-
-                      <div className="mt-4 grid md:grid-cols-2 gap-6 text-xs">
-                        <div>
-                          <p className="font-bold text-slate-900 mb-1">Work Completed:</p>
-                          <p className="text-slate-700 leading-relaxed bg-slate-50 p-3 rounded-lg border border-slate-100">
-                            {report.workCompleted}
-                          </p>
-                        </div>
-                        <div>
-                          <p className="font-bold text-slate-900 mb-1">Active Machinery & Labor:</p>
-                          <p className="text-slate-700 bg-slate-50 p-3 rounded-lg border border-slate-100">
-                            {report.machineryActive} • <b>{report.laborCount} Workers</b> active on site.
-                          </p>
-                          {report.blockers && (
-                            <div className="mt-3">
-                              <p className="font-bold text-amber-900 mb-1">Blockers / Delays:</p>
-                              <p className="text-amber-800 bg-amber-50/50 p-2.5 rounded-lg border border-amber-200/60">
-                                {report.blockers}
-                              </p>
-                            </div>
-                          )}
-                        </div>
-                      </div>
-
-                      <div className="mt-4 pt-3 border-t border-slate-100 text-xs text-slate-500 flex justify-between">
-                        <span>Logged By: <b>{report.engineerName}</b></span>
-                        <span>Verified & Committed to Records</span>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* 11. OWNER APPROVAL QUEUE */}
-          {activeView === "approvals" && (
-            <div className="space-y-6 max-w-7xl mx-auto">
-              <div>
-                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-50 text-amber-800 text-xs font-bold border border-amber-200 mb-2">
-                  <ShieldAlert className="w-3.5 h-3.5 text-amber-600" />
-                  Owner Quality Control Engine
-                </div>
-                <h1 className="text-2xl font-extrabold text-slate-950">Pending Owner Confirmations</h1>
-                <p className="text-xs text-slate-500 mt-1">
-                  Site supervisors and engineers input logs via conversational AI chatbot or WhatsApp.
-                  All entries are structured here. Only confirmed requests write to production database tables.
-                </p>
-              </div>
-
-              {data.approvalQueue.length === 0 ? (
-                <div className="bg-white rounded-2xl border border-dashed border-slate-200 p-12 text-center">
-                  <ShieldAlert className="w-10 h-10 text-slate-400 mx-auto mb-3" />
-                  <h3 className="font-bold text-slate-900 text-base">Approval Queue is Clear</h3>
-                  <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
-                    When site engineers type or speak into the AI Chatbot, their structured logs appear here for your confirmation.
-                  </p>
-                </div>
-              ) : (
-                <div className="space-y-4">
-                  {data.approvalQueue.map((item) => (
-                    <div
-                      key={item.id}
-                      className={`bg-white rounded-2xl border p-6 shadow-sm transition ${item.status === "pending"
-                        ? "border-amber-300 ring-1 ring-amber-300/30"
-                        : "border-slate-200 opacity-75"
-                        }`}
-                    >
-                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 border-b border-slate-100">
-                        <div className="flex items-center gap-3">
-                          <span className="text-xs font-mono font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-700">
-                            REQ #{item.id}
-                          </span>
-                          <span className="text-xs font-bold text-slate-900 px-2 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 capitalize">
-                            {item.entityType.replace("_", " ")}
-                          </span>
-                          <span className="text-xs text-slate-500">Site: <b>{item.siteName}</b></span>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          <span className="text-xs text-slate-400">{item.timestamp}</span>
-                          <span
-                            className={`text-xs px-2.5 py-0.5 rounded-full font-bold capitalize ${item.status === "approved"
-                              ? "bg-emerald-100 text-emerald-800"
-                              : item.status === "rejected"
-                                ? "bg-red-100 text-red-800"
-                                : "bg-amber-100 text-amber-800"
-                              }`}
-                          >
-                            {item.status}
-                          </span>
-                        </div>
-                      </div>
-
-                      <div className="mt-4 grid md:grid-cols-12 gap-6">
-                        <div className="md:col-span-8 space-y-3">
-                          <div>
-                            <p className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
-                              Raw Note from {item.submitterName} ({item.submitterRole}):
-                            </p>
-                            <p className="text-sm text-slate-800 bg-slate-50 p-3 rounded-xl border border-slate-200 italic">
-                              &quot;{item.rawAiInput}&quot;
-                            </p>
-                          </div>
-
-                          <div>
-                            <p className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
-                              Structured AI Entity:
-                            </p>
-                            <div className="p-3 rounded-xl bg-slate-900 text-emerald-400 font-mono text-xs">
-                              {JSON.stringify(item.details, null, 2)}
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className="md:col-span-4 flex flex-col justify-between bg-slate-50 p-4 rounded-xl border border-slate-200">
-                          <div>
-                            <div className="flex items-center justify-between text-xs mb-2">
-                              <span className="font-semibold text-slate-700">AI Confidence:</span>
-                              <span className="font-bold text-emerald-700">{(item.aiConfidence * 100).toFixed(0)}%</span>
-                            </div>
-                            <p className="text-xs text-slate-600 leading-relaxed">
-                              {item.summary}
-                            </p>
-                          </div>
-
-                          {item.status === "pending" ? (
-                            userRole === "owner" ? (
-                              <div className="mt-6 flex flex-col gap-2">
-                                <button
-                                  onClick={() => handleApprovalAction(item.id, "approve")}
-                                  className="w-full py-2.5 rounded-xl bg-emerald-600 text-white font-bold text-xs hover:bg-emerald-700 transition shadow-sm flex items-center justify-center gap-1.5"
-                                >
-                                  <CheckCircle2 className="w-4 h-4" />
-                                  Confirm &amp; Write to Database
-                                </button>
-                                <button
-                                  onClick={() => openEditApprovalModal(item)}
-                                  className="w-full py-2 rounded-xl bg-white border border-slate-300 text-slate-800 font-semibold text-xs hover:bg-slate-100 transition flex items-center justify-center gap-1.5"
-                                >
-                                  <Pencil className="w-3.5 h-3.5" />
-                                  Edit Details Before Approving
-                                </button>
-                                <button
-                                  onClick={() => handleApprovalAction(item.id, "reject")}
-                                  className="w-full py-2 rounded-xl bg-white border border-red-300 text-red-700 font-semibold text-xs hover:bg-red-50 transition"
-                                >
-                                  Reject Update
-                                </button>
-                              </div>
-                            ) : (
-                              <div className="mt-6 p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold flex items-center gap-2">
-                                <Lock className="w-4 h-4 shrink-0 text-amber-600" />
-                                <span>Restricted: Only the Owner can approve or reject requests.</span>
-                              </div>
-                            )
-                          ) : (
-                            <div className="mt-4 p-2.5 rounded-lg bg-white border text-center text-xs font-semibold text-slate-600">
-                              {item.status === "approved" ? "✅ Live in Database" : "❌ Rejected by Owner"}
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* 11B. TEAM LOGINS & ROLE ACCESS (OWNER ONLY) */}
-          {activeView === "team_logins" && (
-            <div className="space-y-6 max-w-7xl mx-auto">
-              {userRole !== "owner" ? (
-                <div className="bg-white rounded-2xl border border-red-200 p-12 text-center shadow-sm">
-                  <Lock className="w-10 h-10 text-red-500 mx-auto mb-3" />
-                  <h3 className="font-bold text-slate-950 text-lg">Access Denied — Owner Only</h3>
-                  <p className="text-xs text-slate-500 mt-1 max-w-md mx-auto">
-                    Only the Owner login can create or manage logins for Supervisors, Site Engineers, Project Managers, and Managers.
-                  </p>
-                </div>
-              ) : (
-                <>
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                    <div>
-                      <h1 className="text-2xl font-extrabold text-slate-950">Team Logins & Access Control</h1>
-                      <p className="text-xs text-slate-500 mt-1">
-                        Create and manage restricted logins for Supervisors, Site Engineers, Project Managers, and Managers.
-                      </p>
-                    </div>
-                    <button
-                      onClick={() => setModalOpen("user_login")}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold shadow-sm hover:bg-slate-800 transition"
-                    >
-                      <UserPlus className="w-3.5 h-3.5" />
-                      <span>+ Create Team Login</span>
-                    </button>
-                  </div>
-
-                  <div className="p-4 rounded-2xl bg-blue-50/70 border border-blue-200 flex items-start gap-3 text-xs text-blue-950">
-                    <ShieldCheck className="w-5 h-5 text-blue-600 shrink-0 mt-0.5" />
-                    <div>
-                      <span className="font-bold">Active Security Rules:</span> Logins created for <b>Supervisor</b>, <b>Site Engineer</b>, <b>Project Manager</b>, and <b>Manager</b> can submit DPRs, POS bills, and site updates, but <b>cannot approve pending requests</b> and <b>cannot create or manage user logins</b>.
-                    </div>
-                  </div>
-
-                  <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto shadow-sm">
-                    <table className="w-full text-left text-xs">
-                      <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase tracking-wider font-semibold">
-                        <tr>
-                          <th className="px-5 py-3.5">Staff Member</th>
-                          <th className="px-5 py-3.5">Username / Email</th>
-                          <th className="px-5 py-3.5">Password</th>
-                          <th className="px-5 py-3.5">Role & Permissions</th>
-                          <th className="px-5 py-3.5">Assigned Site</th>
-                          <th className="px-5 py-3.5">Status</th>
-                          <th className="px-5 py-3.5 text-right">Actions</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100 text-slate-700">
-                        {(data.users || [defaultOwnerAccount]).map((u) => (
-                          <tr key={u.id} className="hover:bg-slate-50/70 transition">
-                            <td className="px-5 py-4">
-                              <div className="font-bold text-slate-950">{u.name}</div>
-                              <div className="text-[11px] text-slate-400">{u.phone}</div>
-                            </td>
-                            <td className="px-5 py-4 font-mono font-semibold text-slate-800">{u.username}</td>
-                            <td className="px-5 py-4 font-mono text-slate-600">{u.password}</td>
-                            <td className="px-5 py-4">
-                              <span
-                                className={`px-2.5 py-0.5 rounded-full font-bold uppercase text-[10px] ${u.role === "owner"
-                                  ? "bg-slate-900 text-white"
-                                  : "bg-blue-50 text-blue-700 border border-blue-200"
-                                  }`}
-                              >
-                                {u.role.replace("_", " ")}
-                              </span>
-                              {u.role !== "owner" && (
-                                <div className="text-[10px] text-amber-700 mt-1 flex items-center gap-1 font-medium">
-                                  <Lock className="w-2.5 h-2.5" /> No Approvals / No Login Creation
-                                </div>
-                              )}
-                            </td>
-                            <td className="px-5 py-4 text-slate-700">{u.assignedSite}</td>
-                            <td className="px-5 py-4">
-                              <span
-                                className={`px-2 py-0.5 rounded-full font-bold uppercase text-[10px] ${u.status === "active"
-                                  ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                                  : "bg-red-50 text-red-700 border border-red-200"
-                                  }`}
-                              >
-                                {u.status}
-                              </span>
-                            </td>
-                            <td className="px-5 py-4 text-right">
-                              {u.id === currentUser?.id ? (
-                                <span className="text-[11px] text-slate-400 font-semibold">Current Owner</span>
-                              ) : (
-                                <div className="inline-flex items-center gap-2">
-                                  <button
-                                    onClick={() => handleToggleUserStatus(u.id)}
-                                    className="px-2.5 py-1 rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-100 font-semibold text-[11px]"
-                                  >
-                                    {u.status === "active" ? "Disable" : "Enable"}
-                                  </button>
-                                  <button
-                                    onClick={() => handleDeleteUser(u.id)}
-                                    className="px-2.5 py-1 rounded-lg border border-red-200 text-red-600 hover:bg-red-50 font-semibold text-[11px]"
-                                  >
-                                    Delete
-                                  </button>
-                                </div>
-                              )}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </>
-              )}
-            </div>
-          )}
-
-          {/* 12. SITE STAFF AI CHATBOT */}
-          {activeView === "ai_chat" && (
-            <div className="space-y-6 max-w-4xl mx-auto">
-              <div>
-                <h1 className="text-2xl font-extrabold text-slate-950">Site Engineer & Supervisor AI Chatbot</h1>
-                <p className="text-xs text-slate-500 mt-1">
-                  Site team inputs daily updates here via conversational prompts. AI parses data and stages it for Owner approval.
-                </p>
-              </div>
-
-              <div className="bg-white rounded-2xl border border-slate-200 shadow-sm flex flex-col h-[calc(100dvh-230px)] min-h-[420px] max-h-[600px]">
-                <div className="p-4 border-b border-slate-200 flex items-center justify-between bg-slate-50/50">
-                  <div className="flex items-center gap-3">
-                    <div className="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center">
-                      <Bot className="w-5 h-5" />
-                    </div>
-                    <div>
-                      <p className="text-sm font-bold text-slate-900">DAMMERZ AI Site &amp; Staff Agent</p>
-                      <p className="text-[11px] text-slate-500">
-                        Live Gemini Parser • Logged in: {currentUser?.name} ({userRole.replace("_", " ").toUpperCase()})
-                      </p>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <ModernSelect
-                      value={chatSiteId}
-                      onChange={(e) => setChatSiteId(e.target.value)}
-                      className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-800"
-                    >
-                      {(data.businessProfile?.accountType === "product_based"
-                        ? (data.shops || []).map((s) => ({ id: s.id, name: s.name }))
-                        : data.sites.map((s) => ({ id: s.id, name: s.name }))
-                      ).map((loc) => (
-                        <option key={loc.id} value={String(loc.id)}>
-                          {loc.name}
-                        </option>
-                      ))}
-                    </ModernSelect>
-                    <span className="text-xs px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 font-semibold border border-emerald-200">
-                      Online &amp; Ready
-                    </span>
-                  </div>
-                </div>
-
-                <div className="flex-1 overflow-y-auto p-4 space-y-4 text-xs">
-                  {chatMessages.map((msg, i) => (
-                    <div
-                      key={i}
-                      className={`flex flex-col ${msg.sender === "user" ? "items-end" : "items-start"}`}
-                    >
-                      <div
-                        className={`max-w-[85%] p-3.5 rounded-2xl ${msg.sender === "user"
-                          ? "bg-slate-900 text-white rounded-tr-none shadow-sm"
-                          : "bg-slate-100 text-slate-900 rounded-tl-none border border-slate-200/70"
-                          }`}
-                      >
-                        <p className="whitespace-pre-line leading-relaxed">{msg.text}</p>
-                        {msg.queuedItem && (
-                          <div className="mt-2.5 p-2.5 rounded-xl bg-white border border-slate-200 text-[11px] space-y-1.5">
-                            <div className="flex items-center justify-between">
-                              <span className="font-bold uppercase text-indigo-700">
-                                {msg.queuedItem.entityType.replace("_", " ")}
-                              </span>
-                              <span className="text-emerald-700 font-semibold">
-                                {(msg.queuedItem.aiConfidence * 100).toFixed(0)}% AI Confidence
-                              </span>
-                            </div>
-                            <p className="font-semibold text-slate-800">{msg.queuedItem.summary}</p>
-                            {userRole === "owner" && (
-                              <button
-                                type="button"
-                                onClick={() => handleApprovalAction(msg.queuedItem!.id, "approve")}
-                                className="mt-1 px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-semibold hover:bg-emerald-700 transition"
-                              >
-                                ✓ Approve &amp; Save to Database
-                              </button>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                      <span className="text-[10px] text-slate-400 mt-1 px-1">{msg.time}</span>
-                    </div>
-                  ))}
-
-                  {isAiChatLoading && (
-                    <div className="flex items-center gap-2 text-xs text-slate-500 bg-slate-50 p-3 rounded-xl border border-slate-200 w-fit">
-                      <Sparkles className="w-4 h-4 text-indigo-600 animate-spin" />
-                      <span>Gemini AI is parsing entities, checking units, and staging for Owner approval...</span>
-                    </div>
-                  )}
-                </div>
-
-                {/* Quick Indian Construction Prompt Chips */}
-                <div className="px-4 py-2 border-t border-slate-100 bg-slate-50 flex items-center gap-1.5 overflow-x-auto text-[11px] shrink-0">
-                  <span className="text-slate-400 font-semibold shrink-0">Quick Log:</span>
-                  <button
-                    type="button"
-                    onClick={() => setChatInput("Aaj 200 bags UltraTech cement receive hua Shree Ji se challan 4410")}
-                    className="px-2.5 py-1 rounded-full bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 whitespace-nowrap"
-                  >
-                    📦 200 Bags Cement Inward
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setChatInput("Today 18 masons and 24 helpers present, 2 hours overtime on 4th floor slab")}
-                    className="px-2.5 py-1 rounded-full bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 whitespace-nowrap"
-                  >
-                    👷 18 Masons & 24 Helpers Attendance
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setChatInput("15 tons Fe-550 TMT Steel delivered by Jindal Steel for raft")}
-                    className="px-2.5 py-1 rounded-full bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 whitespace-nowrap"
-                  >
-                    🏗️ 15 Tons TMT Steel Delivery
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setChatInput("Sold 50 bags UltraTech cement to Sharma Builders for 22500")}
-                    className="px-2.5 py-1 rounded-full bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 whitespace-nowrap"
-                  >
-                    💰 Log Sale (₹22,500)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setChatInput("Purchased 10 tons TMT steel from Jindal Steel for 620000")}
-                    className="px-2.5 py-1 rounded-full bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 whitespace-nowrap"
-                  >
-                    🛒 Log Purchase (₹6,20,000)
-                  </button>
-                </div>
-
-                <form onSubmit={handleSendChatMessage} className="p-4 border-t border-slate-200 bg-slate-50/50 flex gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const SpeechRec = (window as unknown as { SpeechRecognition?: new () => { lang: string; onresult: (e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void; onend: () => void; start: () => void }; webkitSpeechRecognition?: new () => { lang: string; onresult: (e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void; onend: () => void; start: () => void } }).SpeechRecognition || (window as unknown as { webkitSpeechRecognition?: new () => { lang: string; onresult: (e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void; onend: () => void; start: () => void } }).webkitSpeechRecognition;
-                      if (SpeechRec) {
-                        const rec = new SpeechRec();
-                        rec.lang = "en-IN";
-                        setIsListeningSpeech(true);
-                        rec.onresult = (ev) => {
-                          const transcript = ev.results?.[0]?.[0]?.transcript || "";
-                          if (transcript) setChatInput(transcript);
-                        };
-                        rec.onend = () => setIsListeningSpeech(false);
-                        rec.start();
-                      } else {
-                        setIsVoiceModalOpen(true);
-                      }
-                    }}
-                    title="Dictate Site Voice Note (Hinglish/English Speech)"
-                    className={`px-3.5 py-2.5 rounded-xl text-white text-xs font-semibold transition shadow-sm flex items-center gap-1.5 shrink-0 ${
-                      isListeningSpeech ? "bg-red-600 hover:bg-red-700" : "bg-amber-500 hover:bg-amber-600"
-                    }`}
-                  >
-                    <Mic className="w-3.5 h-3.5 animate-pulse" />
-                    <span className="hidden sm:inline">{isListeningSpeech ? "Listening..." : "Voice Note"}</span>
-                  </button>
-                  <input
-                    type="text"
-                    value={chatInput}
-                    onChange={(e) => setChatInput(e.target.value)}
-                    placeholder="Type or dictate site update (e.g., 'Aaj 200 bags UltraTech cement receive hua Shree Ji se challan 4410')..."
-                    className="flex-1 px-4 py-2.5 rounded-xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-slate-900 bg-white"
-                  />
-                  <button
-                    type="submit"
-                    disabled={isAiChatLoading || !chatInput.trim()}
-                    className="px-4 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 transition shadow-sm disabled:opacity-50 flex items-center gap-1.5"
-                  >
-                    <Send className="w-3.5 h-3.5" />
-                    <span>Send</span>
-                  </button>
-                </form>
-              </div>
-            </div>
-          )}
-
-          {/* 13. WHATSAPP EXECUTIVE CONSOLE & OWNER SETUP */}
-          {activeView === "whatsapp" && (
-            <div className="space-y-6 max-w-5xl mx-auto">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <div>
-                  <h1 className="text-2xl font-extrabold text-slate-950">Owner WhatsApp Control &amp; Setup</h1>
-                  <p className="text-xs text-slate-500 mt-1">
-                    Configure your Owner WhatsApp number &amp; Meta Webhook, and test Owner commands or Employee chat analysis via Gemini AI.
-                  </p>
-                </div>
-                <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1 shadow-xs text-xs font-semibold">
-                  <button
-                    type="button"
-                    onClick={() => setWhatsappRoleMode("owner")}
-                    className={`px-3 py-1.5 rounded-lg transition ${
-                      whatsappRoleMode === "owner" ? "bg-[#075E54] text-white" : "text-slate-600 hover:bg-slate-50"
-                    }`}
-                  >
-                    👔 Owner Mode
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setWhatsappRoleMode("employee")}
-                    className={`px-3 py-1.5 rounded-lg transition ${
-                      whatsappRoleMode === "employee" ? "bg-indigo-600 text-white" : "text-slate-600 hover:bg-slate-50"
-                    }`}
-                  >
-                    👷 Employee Chat Mode
-                  </button>
-                </div>
-              </div>
-
-              {/* Owner WhatsApp Setup Card */}
-              {userRole === "owner" && (
-                <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm grid sm:grid-cols-3 gap-4 text-xs">
-                  <div>
-                    <span className="text-[10px] font-bold uppercase text-slate-400">Registered Owner WhatsApp</span>
-                    <div className="font-bold text-slate-900 mt-0.5">{data.businessProfile?.phone || "+91 98112 34567"}</div>
-                    <button
-                      type="button"
-                      onClick={() => setModalOpen("business_profile")}
-                      className="text-[11px] text-blue-600 hover:underline font-semibold mt-0.5"
-                    >
-                      Change in Business Profile →
-                    </button>
-                  </div>
-                  <div>
-                    <span className="text-[10px] font-bold uppercase text-slate-400">Meta Webhook Callback URL</span>
-                    <div className="font-mono text-[11px] text-slate-800 bg-slate-50 px-2 py-1 rounded border border-slate-200 mt-0.5 truncate">
-                      /api/whatsapp/webhook
-                    </div>
-                  </div>
-                  <div>
-                    <span className="text-[10px] font-bold uppercase text-slate-400">Webhook Verify Token</span>
-                    <div className="font-mono text-[11px] text-emerald-700 bg-emerald-50 px-2 py-1 rounded border border-emerald-200 mt-0.5 truncate">
-                      dammerz_secure_webhook_verify_token
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              <div className="grid md:grid-cols-12 gap-6 items-start">
-                <div className="md:col-span-8 bg-[#EFEAE2] rounded-2xl border border-slate-300 shadow-md flex flex-col h-[calc(100dvh-250px)] min-h-[420px] max-h-[580px]">
-                  <div className={`text-white p-3.5 rounded-t-2xl flex items-center justify-between ${whatsappRoleMode === "employee" ? "bg-indigo-700" : "bg-[#075E54]"}`}>
-                    <div className="flex items-center gap-3">
-                      <div className="w-8 h-8 rounded-full bg-white/20 flex items-center justify-center font-bold text-xs">
-                        {whatsappRoleMode === "employee" ? "ST" : "DM"}
-                      </div>
-                      <div>
-                        <p className="text-xs font-bold">
-                          {whatsappRoleMode === "employee"
-                            ? "Employee WhatsApp → Gemini AI Analyzer"
-                            : "DAMMERZ Owner WhatsApp Gateway"}
-                        </p>
-                        <p className="text-[10px] text-emerald-200">
-                          {whatsappRoleMode === "employee"
-                            ? "Simulating Staff Update (Stages into Owner Approval Queue)"
-                            : `Owner Registered: ${data.businessProfile?.phone || "+91 98112 34567"}`}
-                        </p>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="flex-1 overflow-y-auto p-4 space-y-3 text-xs">
-                    {whatsappLogs.map((log, idx) => (
-                      <div
-                        key={idx}
-                        className={`flex flex-col ${log.isOwner ? "items-end" : "items-start"}`}
-                      >
-                        <div
-                          className={`max-w-[85%] p-3 rounded-lg shadow-sm ${log.isOwner
-                            ? "bg-[#DCF8C6] text-slate-900 rounded-tr-none"
-                            : "bg-white text-slate-900 rounded-tl-none"
-                            }`}
-                        >
-                          <p className="whitespace-pre-line leading-relaxed">{log.text}</p>
-                          <div className="text-[9px] text-slate-500 text-right mt-1">
-                            {log.time} {log.isOwner && "✓✓"}
-                          </div>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-
-                  <form onSubmit={handleSendWhatsApp} className="p-3 bg-[#F0F0F0] rounded-b-2xl flex gap-2">
-                    <input
-                      type="text"
-                      value={whatsappInput}
-                      onChange={(e) => setWhatsappInput(e.target.value)}
-                      placeholder="Type a message (e.g. 'APPROVE 1001' or 'Show cement stock at CyberCity')..."
-                      className="flex-1 px-3.5 py-2.5 rounded-xl border border-slate-300 text-xs focus:outline-none bg-white"
-                    />
-                    <button
-                      type="submit"
-                      className="px-4 py-2.5 rounded-xl bg-[#075E54] hover:bg-[#064e46] text-white text-xs font-bold transition shadow-sm"
-                    >
-                      Send
-                    </button>
-                  </form>
-                </div>
-
-                <div className="md:col-span-4 bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
-                  <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider">Executive WhatsApp Commands</h3>
-                  <div className="space-y-2">
-                    <button
-                      onClick={() => setWhatsappInput("APPROVE ALL")}
-                      className="w-full text-left p-2.5 rounded-lg border border-emerald-200 bg-emerald-50/70 hover:bg-emerald-100 text-xs font-medium text-emerald-900 transition"
-                    >
-                      ⚡ <b>APPROVE ALL</b>
-                      <span className="block text-[11px] text-emerald-700">Confirms all pending supervisor requests at once</span>
-                    </button>
-
-                    <button
-                      onClick={() => setWhatsappInput("REPORT")}
-                      className="w-full text-left p-2.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-medium text-slate-800 transition"
-                    >
-                      📊 <b>REPORT</b>
-                      <span className="block text-[11px] text-slate-500">Real-time P&L, sales, purchases and active labor</span>
-                    </button>
-
-                    <button
-                      onClick={() => setWhatsappInput("STATUS")}
-                      className="w-full text-left p-2.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-medium text-slate-800 transition"
-                    >
-                      🏗️ <b>STATUS</b>
-                      <span className="block text-[11px] text-slate-500">Sites health, low-stock alerts, and pending count</span>
-                    </button>
-
-                    <button
-                      onClick={() => setWhatsappInput("EXPENSES")}
-                      className="w-full text-left p-2.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-medium text-slate-800 transition"
-                    >
-                      💰 <b>EXPENSES</b>
-                      <span className="block text-[11px] text-slate-500">Vendor procurement outlays and recent PO status</span>
-                    </button>
-
-                    <button
-                      onClick={() => setWhatsappInput("Add 10 tons steel sariya received at Sector 150 site")}
-                      className="w-full text-left p-2.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-medium text-slate-800 transition"
-                    >
-                      👉 <b>Direct Owner Stock Log</b>
-                      <span className="block text-[11px] text-slate-500">Auto-approved because from Owner phone</span>
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* 14. AI MULTI-AGENT WORKSPACE */}
-          {activeView === "ai_agents" && (
-            <div className="space-y-6 max-w-7xl mx-auto">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <div>
-                  <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-indigo-50 text-indigo-700 text-xs font-bold border border-indigo-200 mb-2">
-                    <Sparkles className="w-3.5 h-3.5" />
-                    Autonomous Multi-Agent Workspace
-                  </div>
-                  <h1 className="text-2xl font-extrabold text-slate-950">AI Growth & Outreach Agents</h1>
-                  <p className="text-xs text-slate-500 mt-1">
-                    Market Research (Google + IndiaMART) $\rightarrow$ AI Voice Calling Outreach $\rightarrow$ Meta Video Ads Generation.
-                  </p>
-                </div>
-
-                <div className="flex items-center gap-1.5 p-1 bg-slate-200/70 rounded-xl">
-                  <button
-                    onClick={() => setAgentTab("research")}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition ${agentTab === "research" ? "bg-white text-slate-900 shadow-sm" : "text-slate-600 hover:text-slate-900"
-                      }`}
-                  >
-                    1. Market Research (₹2,999+)
-                  </button>
-                  <button
-                    onClick={() => setAgentTab("calling")}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition ${agentTab === "calling" ? "bg-white text-slate-900 shadow-sm" : "text-slate-600 hover:text-slate-900"
-                      }`}
-                  >
-                    2. AI Caller (₹6,999+)
-                  </button>
-                  <button
-                    onClick={() => setAgentTab("meta_ads")}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition ${agentTab === "meta_ads" ? "bg-white text-slate-900 shadow-sm" : "text-slate-600 hover:text-slate-900"
-                      }`}
-                  >
-                    3. Meta Ads Agent (₹9,999)
-                  </button>
-                </div>
-              </div>
-
-              {/* TAB 1: MARKET RESEARCH AGENT */}
-              {agentTab === "research" && (
-                <div className="space-y-6">
-                  <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
-                    <h2 className="text-base font-bold text-slate-950 mb-1">
-                      Agent 1: Google Search & IndiaMART Lead Dossier Generator
-                    </h2>
-                    <p className="text-xs text-slate-500 mb-6">
-                      Extracts verified high-intent contractors, commercial builders, and material demand in your region.
-                    </p>
-
-                    <div className="grid sm:grid-cols-3 gap-4 mb-4">
-                      <div>
-                        <label className="block text-xs font-semibold text-slate-700 mb-1">Industry / Keyword</label>
-                        <input
-                          type="text"
-                          value={researchKeyword}
-                          onChange={(e) => setResearchKeyword(e.target.value)}
-                          className="w-full px-3.5 py-2.5 rounded-lg border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-slate-900"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-xs font-semibold text-slate-700 mb-1">Target City / State</label>
-                        <input
-                          type="text"
-                          value={researchCity}
-                          onChange={(e) => setResearchCity(e.target.value)}
-                          className="w-full px-3.5 py-2.5 rounded-lg border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-slate-900"
-                        />
-                      </div>
-                      <div className="flex flex-col justify-end">
-                        <label className="flex items-center gap-2 text-xs font-semibold text-slate-800 cursor-pointer mb-2">
-                          <input
-                            type="checkbox"
-                            checked={includeIndiaMart}
-                            onChange={(e) => setIncludeIndiaMart(e.target.checked)}
-                            className="rounded border-slate-300 text-blue-600 focus:ring-0"
-                          />
-                          <span>Include IndiaMART B2B Integration</span>
-                        </label>
-                        <button
-                          onClick={handleRunMarketResearch}
-                          disabled={isResearchLoading}
-                          className="w-full py-2.5 rounded-xl bg-slate-900 text-white font-semibold text-xs hover:bg-slate-800 transition shadow-sm flex items-center justify-center gap-2 disabled:opacity-50"
-                        >
-                          {isResearchLoading ? (
-                            <>
-                              <Sparkles className="w-3.5 h-3.5 animate-spin text-amber-300" />
-                              <span>Scanning Google & IndiaMART...</span>
-                            </>
-                          ) : (
-                            <>
-                              <Search className="w-3.5 h-3.5" />
-                              <span>Execute Market Research Agent</span>
-                            </>
-                          )}
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
-                    <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider mb-4">
-                      {researchDossier ? "Generated Market Research Dossier" : "Market Research Leads"}
-                    </h3>
-
-                    {researchDossier ? (
-                      <div className="space-y-4">
-                        <div className="p-4 rounded-xl bg-blue-50/60 border border-blue-200 text-xs text-blue-900">
-                          <p className="font-bold mb-1">Executive Market Summary:</p>
-                          <p className="leading-relaxed">{researchDossier.marketSummary}</p>
-                          <p className="font-bold mt-2">Recommended Sales Action: {researchDossier.recommendedAction}</p>
-                        </div>
-                        <div className="grid md:grid-cols-2 gap-4">
-                          {researchDossier.highIntentLeads.map((lead, idx) => (
-                            <div key={idx} className="p-4 rounded-xl border border-slate-200 bg-slate-50/50 flex flex-col justify-between">
-                              <div>
-                                <div className="flex items-center justify-between">
-                                  <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-blue-100 text-blue-800 uppercase">
-                                    {lead.source.replace("_", " ")}
-                                  </span>
-                                  <span className="text-xs font-bold text-emerald-700">
-                                    Lead Score: {lead.leadScore}/100
-                                  </span>
-                                </div>
-                                <h4 className="font-bold text-slate-950 text-sm mt-2">{lead.companyName}</h4>
-                                <p className="text-xs text-slate-500">Contact: {lead.contactPerson} • {lead.city}</p>
-                                <p className="text-xs text-slate-700 mt-2 bg-white p-2.5 rounded-lg border border-slate-200">
-                                  Requirement: {lead.estimatedRequirement}
-                                </p>
-                              </div>
-                              <div className="mt-4 pt-3 border-t border-slate-200 flex items-center justify-between">
-                                <span className="text-xs font-bold text-slate-900 inline-flex items-center gap-1"><Phone className="w-3 h-3 text-slate-500" /> {lead.phone}</span>
-                                <button
-                                  onClick={() => {
-                                    setCallLeadName(`${lead.companyName} (${lead.contactPerson})`);
-                                    setCallLeadPhone(lead.phone);
-                                    setAgentTab("calling");
-                                  }}
-                                  className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition flex items-center gap-1"
-                                >
-                                  <PhoneCall className="w-3 h-3" />
-                                  <span>Queue in AI Caller</span>
-                                </button>
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="py-8 text-center text-xs text-slate-500 bg-slate-50 rounded-xl border border-slate-100">
-                        Click &quot;Execute Market Research Agent&quot; above to discover active builders and high-intent material requirements.
-                      </div>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              {/* TAB 2: AI CALLING AGENT */}
-              {agentTab === "calling" && (
-                <div className="space-y-6">
-                  <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
-                    <h2 className="text-base font-bold text-slate-950 mb-1">
-                      Agent 2: Autonomous AI Voice Outreach Agent (India Telephony)
-                    </h2>
-                    <p className="text-xs text-slate-500 mb-6">
-                      Calls prospects discovered from research, pitches your offering in Hindi/English, answers pricing/GST questions, and scores sentiment.
-                    </p>
-
-                    <div className="grid sm:grid-cols-3 gap-4 mb-4">
-                      <div>
-                        <label className="block text-xs font-semibold text-slate-700 mb-1">Target Lead Name</label>
-                        <input
-                          type="text"
-                          value={callLeadName}
-                          onChange={(e) => setCallLeadName(e.target.value)}
-                          className="w-full px-3.5 py-2.5 rounded-lg border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-slate-900"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-xs font-semibold text-slate-700 mb-1">Phone Number</label>
-                        <input
-                          type="text"
-                          value={callLeadPhone}
-                          onChange={(e) => setCallLeadPhone(e.target.value)}
-                          className="w-full px-3.5 py-2.5 rounded-lg border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-slate-900"
-                        />
-                      </div>
-                      <div className="flex flex-col justify-end">
-                        <button
-                          onClick={handleRunCallingAgent}
-                          disabled={isCallLoading}
-                          className="w-full py-2.5 rounded-xl bg-emerald-600 text-white font-semibold text-xs hover:bg-emerald-700 transition shadow-sm flex items-center justify-center gap-2 disabled:opacity-50"
-                        >
-                          {isCallLoading ? (
-                            <>
-                              <Sparkles className="w-3.5 h-3.5 animate-spin" />
-                              <span>AI Calling in Progress...</span>
-                            </>
-                          ) : (
-                            <>
-                              <PhoneCall className="w-3.5 h-3.5" />
-                              <span>Launch Autonomous Call</span>
-                            </>
-                          )}
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-
-                  {callResult ? (
-                    <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-5">
-                      <div className="flex items-center justify-between pb-4 border-b border-slate-100">
-                        <div>
-                          <h3 className="font-bold text-slate-950 text-base">
-                            Call Record: {callResult.leadName}
-                          </h3>
-                          <p className="text-xs text-slate-500">
-                            Duration: {callResult.callDurationSeconds}s • Status: Completed • India PSTN Gateway
-                          </p>
-                        </div>
-                        <span className="text-xs px-3 py-1 rounded-full bg-emerald-50 text-emerald-800 font-bold border border-emerald-200">
-                          Sentiment: {callResult.leadSentiment}
-                        </span>
-                      </div>
-
-                      {/* Live Telephony Audio Wave Player */}
-                      <div className="p-4 rounded-xl bg-slate-900 text-white flex items-center justify-between gap-4">
-                        <div className="flex items-center gap-3">
-                          <button
-                            type="button"
-                            onClick={() => setIsCallAudioActive(!isCallAudioActive)}
-                            className="w-10 h-10 rounded-full bg-emerald-500 hover:bg-emerald-600 text-slate-950 flex items-center justify-center font-bold shadow-md transition"
-                          >
-                            {isCallAudioActive ? <Square className="w-4 h-4 fill-current" /> : <Play className="w-4 h-4 fill-current ml-0.5" />}
-                          </button>
-                          <div>
-                            <p className="text-xs font-bold text-slate-100 flex items-center gap-2">
-                              <span>Telephony Audio Stream (Hindi/English AI Pitch)</span>
-                              {isCallAudioActive && (
-                                <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 text-[10px] animate-pulse">
-                                  PLAYING
-                                </span>
-                              )}
-                            </p>
-                            <p className="text-[10px] text-slate-400 font-mono mt-0.5">
-                              Prospect: {callResult.leadName} • +91 Phone Line
-                            </p>
-                          </div>
-                        </div>
-
-                        {/* Animated Equalizer Waveform */}
-                        <div className="flex items-center gap-1 h-6">
-                          {[40, 75, 100, 60, 90, 45, 80, 95, 55, 85, 30, 70].map((h, idx) => (
-                            <span
-                              key={idx}
-                              className={`w-1 rounded-full bg-emerald-400 transition-all duration-300 ${isCallAudioActive ? "animate-pulse" : "opacity-30"
-                                }`}
-                              style={{ height: isCallAudioActive ? `${h}%` : "30%" }}
-                            />
-                          ))}
-                        </div>
-
-                        <span className="font-mono text-xs text-slate-300 font-semibold shrink-0">
-                          {isCallAudioActive ? "00:28" : "00:00"} / 01:15
-                        </span>
-                      </div>
-
-                      <div className="space-y-4 text-xs">
-                        <div>
-                          <p className="font-bold text-slate-800 mb-1">Sales Pitch Used:</p>
-                          <p className="bg-slate-50 p-3 rounded-lg border border-slate-200 text-slate-700">
-                            {callResult.pitchScript}
-                          </p>
-                        </div>
-
-                        <div>
-                          <p className="font-bold text-slate-800 mb-1">Verbatim Call Dialogue Transcript:</p>
-                          <div className="bg-slate-900 text-slate-100 p-4 rounded-xl font-mono leading-relaxed whitespace-pre-line">
-                            {callResult.transcript}
-                          </div>
-                        </div>
-
-                        <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-between">
-                          <div>
-                            <p className="font-bold text-emerald-900">Next Action Item:</p>
-                            <p className="text-emerald-800 mt-0.5">
-                              {callResult.nextSteps}
-                            </p>
-                          </div>
-                          <button
-                            onClick={() => {
-                              setWhatsappLogs((prev) => [
-                                ...prev,
-                                {
-                                  from: "+91 98112 34567 (Owner)",
-                                  text: `Sending Official Rate Card & GST Quotation to ${callResult.leadName} (${callResult.phoneNumber || callLeadPhone}): 400 Tons Fe550D TMT Steel @ ₹54,500/Ton + 18% GST. Delivery: 24 Hours.`,
-                                  time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-                                  isOwner: true,
-                                },
-                                {
-                                  from: "DAMMERZ AI BOT",
-                                  text: `✅ WhatsApp PDF Quotation & Test Certificate delivered to ${callResult.phoneNumber || callLeadPhone}. Lead status updated to: Quotation Sent.`,
-                                  time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-                                  isOwner: false,
-                                },
-                              ]);
-                              setActiveView("whatsapp");
-                            }}
-                            className="px-3 py-1.5 rounded-lg bg-emerald-700 text-white text-xs font-semibold shadow-sm hover:bg-emerald-800 transition flex items-center gap-1.5"
-                          >
-                            <Send className="w-3.5 h-3.5" />
-                            <span>Send WhatsApp Quotation</span>
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="py-8 text-center text-xs text-slate-500 bg-slate-50 rounded-xl border border-slate-100">
-                      Enter a prospect name and phone number above to simulate the autonomous AI outreach caller.
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* TAB 3: AI META ADS AGENT */}
-              {agentTab === "meta_ads" && (
-                <div className="space-y-6">
-                  <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
-                    <h2 className="text-base font-bold text-slate-950 mb-1">
-                      Agent 3: Autonomous Meta Ads Engine (Instagram Reels & Facebook)
-                    </h2>
-                    <p className="text-xs text-slate-500 mb-6">
-                      Give a video/drone asset and prompt $\rightarrow$ Generates scroll-stopping hooks, high-converting copy, and audience targeting ready for Meta Graph API.
-                    </p>
-
-                    <div className="space-y-4">
-                      <div className="grid sm:grid-cols-2 gap-4">
-                        <div>
-                          <label className="block text-xs font-semibold text-slate-700 mb-1">Video Asset / Drone Tour Title</label>
-                          <input
-                            type="text"
-                            value={videoTitle}
-                            onChange={(e) => setVideoTitle(e.target.value)}
-                            className="w-full px-3.5 py-2.5 rounded-lg border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-slate-900"
-                          />
-                        </div>
-                        <div>
-                          <label className="block text-xs font-semibold text-slate-700 mb-1">Daily Ad Budget (INR)</label>
-                          <input
-                            type="number"
-                            value={adBudget}
-                            onChange={(e) => setAdBudget(Number(e.target.value))}
-                            className="w-full px-3.5 py-2.5 rounded-lg border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-slate-900"
-                          />
-                        </div>
-                      </div>
-
-                      <div>
-                        <label className="block text-xs font-semibold text-slate-700 mb-1">Creative Prompt & Target Audience Goal</label>
-                        <textarea
-                          rows={3}
-                          value={adPrompt}
-                          onChange={(e) => setAdPrompt(e.target.value)}
-                          className="w-full px-3.5 py-2.5 rounded-lg border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-slate-900"
-                        />
-                      </div>
-
-                      <button
-                        onClick={handleRunMetaAds}
-                        disabled={isMetaLoading}
-                        className="py-3 px-6 rounded-xl bg-purple-600 hover:bg-purple-700 text-white font-semibold text-xs transition shadow-sm flex items-center justify-center gap-2 disabled:opacity-50"
-                      >
-                        {isMetaLoading ? (
-                          <>
-                            <Sparkles className="w-3.5 h-3.5 animate-spin" />
-                            <span>Synthesizing Meta Ad Campaign...</span>
-                          </>
-                        ) : (
-                          <>
-                            <Video className="w-3.5 h-3.5" />
-                            <span>Generate & Launch Instagram Ads Campaign</span>
-                          </>
-                        )}
-                      </button>
-                    </div>
-                  </div>
-
-                  {metaAdResult ? (
-                    <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-6">
-                      <div className="flex items-center justify-between pb-4 border-b border-slate-100">
-                        <div>
-                          <span className="text-[10px] font-bold text-purple-700 px-2 py-0.5 rounded bg-purple-50 border border-purple-200">
-                            Instagram Reels & Stories Campaign
-                          </span>
-                          <h3 className="font-bold text-slate-950 text-base mt-2">
-                            {metaAdResult.campaignName}
-                          </h3>
-                        </div>
-                        <span className="text-xs px-3 py-1 rounded-full bg-emerald-50 text-emerald-800 font-bold border border-emerald-200">
-                          Active & Optimized
-                        </span>
-                      </div>
-
-                      <div className="grid md:grid-cols-2 gap-6 text-xs">
-                        <div className="space-y-3">
-                          <p className="font-bold text-slate-900">3-Second Video Reel Hooks (Scroll Stoppers):</p>
-                          <div className="space-y-2">
-                            {metaAdResult.hookOptions.map((hook, i) => (
-                              <div key={i} className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 font-medium text-slate-800">
-                                {hook}
-                              </div>
-                            ))}
-                          </div>
-
-                          <div className="pt-2">
-                            <p className="font-bold text-slate-900 mb-1">Target Audience Parameters:</p>
-                            <p className="bg-slate-50 p-3 rounded-lg border border-slate-200 text-slate-600">
-                              {JSON.stringify(metaAdResult.targetAudience, null, 2)}
-                            </p>
-                          </div>
-                        </div>
-
-                        <div className="space-y-3">
-                          <p className="font-bold text-slate-900">Primary Ad Copy (Caption):</p>
-                          <p className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-700 leading-relaxed whitespace-pre-line">
-                            {metaAdResult.primaryAdCopy}
-                          </p>
-
-                          <div className="pt-2">
-                            <p className="font-bold text-slate-900 mb-1">Meta Graph API Payload Preview:</p>
-                            <div className="p-3.5 rounded-xl bg-slate-900 text-purple-300 font-mono text-[11px] overflow-x-auto">
-                              {JSON.stringify(metaAdResult.metaApiPayloadPreview, null, 2)}
-                            </div>
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Live Instagram Reels & Stories Mobile Mockup */}
-                      <div className="p-5 rounded-2xl bg-gradient-to-br from-purple-950 via-slate-950 to-indigo-950 text-white border border-purple-900/50 shadow-inner">
-                        <div className="flex items-center justify-between mb-4 pb-3 border-b border-white/10">
-                          <div className="flex items-center gap-2">
-                            <span className="w-2.5 h-2.5 rounded-full bg-purple-400 animate-ping" />
-                            <h4 className="text-xs font-bold uppercase tracking-wider text-purple-200">
-                              Live Instagram Reels & Stories Ad Mockup
-                            </h4>
-                          </div>
-                          <span className="text-[10px] px-2 py-0.5 rounded bg-white/10 text-slate-300 font-mono">
-                            Aspect Ratio 9:16
-                          </span>
-                        </div>
-
-                        <div className="grid md:grid-cols-12 gap-6 items-center">
-                          {/* Phone Mockup Frame */}
-                          <div className="md:col-span-5 mx-auto w-64 bg-slate-950 rounded-3xl p-3 shadow-2xl border-2 border-slate-700">
-                            <div className="relative rounded-2xl bg-gradient-to-b from-slate-800 to-slate-900 h-96 flex flex-col justify-between p-3.5 overflow-hidden">
-                              {/* Top Profile Bar */}
-                              <div className="flex items-center justify-between z-10">
-                                <div className="flex items-center gap-2">
-                                  <div className="w-7 h-7 rounded-full bg-purple-600 flex items-center justify-center font-bold text-[10px]">
-                                    DM
-                                  </div>
-                                  <div>
-                                    <p className="text-[11px] font-bold text-white leading-none">dammerz_infra</p>
-                                    <p className="text-[9px] text-slate-400 leading-none mt-0.5">Sponsored</p>
-                                  </div>
-                                </div>
-                                <span className="text-[10px] px-2 py-0.5 rounded-full bg-white/20 text-white font-semibold">
-                                  Follow
-                                </span>
-                              </div>
-
-                              {/* Center 3-Second Hook Sticker */}
-                              <div className="my-auto text-center z-10">
-                                <div className="inline-block p-2.5 rounded-xl bg-purple-600/90 text-white font-black text-xs shadow-lg backdrop-blur-sm transform -rotate-1 border border-purple-400">
-                                  ⚡ {metaAdResult.hookOptions[0] || "Build Faster. Save 18%."}
-                                </div>
-                              </div>
-
-                              {/* Bottom Caption & CTA */}
-                              <div className="z-10 space-y-2">
-                                <p className="text-[10px] text-slate-200 line-clamp-2 leading-relaxed">
-                                  {metaAdResult.primaryAdCopy}
-                                </p>
-                                <div className="w-full py-2 rounded-xl bg-purple-600 hover:bg-purple-700 text-white text-center text-[11px] font-bold shadow-md cursor-pointer flex items-center justify-center gap-1.5">
-                                  <span>Send WhatsApp Message</span>
-                                  <ArrowRight className="w-3 h-3" />
-                                </div>
-                              </div>
-                            </div>
-                          </div>
-
-                          {/* Campaign Target Spec Card */}
-                          <div className="md:col-span-7 space-y-3 text-xs">
-                            <div className="p-3.5 rounded-xl bg-white/5 border border-white/10">
-                              <p className="text-purple-300 font-bold mb-1">Target Geographies & Audiences:</p>
-                              <p className="text-slate-300 leading-relaxed">
-                                Delhi NCR, Gurugram, Noida, Bengaluru • Civil Structural Contractors, Commercial Developers, Project Directors (Age 28-60)
-                              </p>
-                            </div>
-                            <div className="p-3.5 rounded-xl bg-white/5 border border-white/10 flex items-center justify-between">
-                              <div>
-                                <p className="text-purple-300 font-bold">Daily Ad Spend:</p>
-                                <p className="text-xl font-extrabold text-white">₹{adBudget.toLocaleString("en-IN")}/day</p>
-                              </div>
-                              <div className="text-right">
-                                <p className="text-purple-300 font-bold">Est. Reach:</p>
-                                <p className="text-emerald-400 font-mono font-bold">18,500 - 32,000 views</p>
-                              </div>
-                            </div>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="py-8 text-center text-xs text-slate-500 bg-slate-50 rounded-xl border border-slate-100">
-                      Provide a video asset name and prompt above to generate complete Instagram Reels hooks and targeting copy.
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
-          </div>
         </main>
       </div>
 
@@ -6517,9 +6983,9 @@ function DashboardContent() {
                     ₹{selectedStaffForPayslip.dailyWage
                       ? getStaffAttendanceSummary(selectedStaffForPayslip).earnedSalary.toLocaleString("en-IN")
                       : Math.round(
-                          getStaffAttendanceSummary(selectedStaffForPayslip).earnedSalary -
-                            getStaffAttendanceSummary(selectedStaffForPayslip).earnedSalary * 0.5 * 0.12
-                        ).toLocaleString("en-IN")}
+                        getStaffAttendanceSummary(selectedStaffForPayslip).earnedSalary -
+                        getStaffAttendanceSummary(selectedStaffForPayslip).earnedSalary * 0.5 * 0.12
+                      ).toLocaleString("en-IN")}
                   </p>
                 </div>
               </div>
@@ -8246,7 +8712,7 @@ function DashboardContent() {
                     body: JSON.stringify({
                       username: currentUser?.username || defaultOwnerAccount.username,
                       password: profileConfirmPassword,
-                      workspaceId: "default",
+                      workspaceId,
                       fallbackUsers: data.users || [defaultOwnerAccount],
                     }),
                   });
@@ -8334,11 +8800,10 @@ function DashboardContent() {
                   <button
                     type="button"
                     onClick={() => setProfileDraft({ ...profileDraft, businessSize: "small_local" })}
-                    className={`p-3 rounded-xl border text-left transition ${
-                      profileDraft.businessSize === "small_local"
-                        ? "border-emerald-700 bg-emerald-700 text-white"
-                        : "border-slate-200 text-slate-700 hover:bg-slate-50"
-                    }`}
+                    className={`p-3 rounded-xl border text-left transition ${profileDraft.businessSize === "small_local"
+                      ? "border-emerald-700 bg-emerald-700 text-white"
+                      : "border-slate-200 text-slate-700 hover:bg-slate-50"
+                      }`}
                   >
                     <div className="font-bold">Small Local (Easy Mode)</div>
                     <div className="text-[10px] opacity-85 mt-0.5">Simple labels, POS, Stock &amp; Hajri</div>
@@ -8346,11 +8811,10 @@ function DashboardContent() {
                   <button
                     type="button"
                     onClick={() => setProfileDraft({ ...profileDraft, businessSize: "mid_enterprise" })}
-                    className={`p-3 rounded-xl border text-left transition ${
-                      profileDraft.businessSize !== "small_local"
-                        ? "border-slate-900 bg-slate-900 text-white"
-                        : "border-slate-200 text-slate-700 hover:bg-slate-50"
-                    }`}
+                    className={`p-3 rounded-xl border text-left transition ${profileDraft.businessSize !== "small_local"
+                      ? "border-slate-900 bg-slate-900 text-white"
+                      : "border-slate-200 text-slate-700 hover:bg-slate-50"
+                      }`}
                   >
                     <div className="font-bold">Mid-Size / Enterprise</div>
                     <div className="text-[10px] opacity-85 mt-0.5">Tenders, AI Agents &amp; Full Suite</div>
@@ -8633,7 +9097,7 @@ function DashboardContent() {
               <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200">
                 <p className="font-bold text-amber-950 text-sm">6. Owner WhatsApp Control &amp; Multi-Device Sync</p>
                 <p className="mt-1 text-amber-900">
-                  • <b>WhatsApp Console</b> mein Owner <b>REPORT</b>, <b>STATUS</b>, <b>APPROVE ALL</b>, ya <b>APPROVE [ID]</b> bhej kar WhatsApp se hi business control kar sakta hai. <b>Employee Chat Mode</b> mein staff ke WhatsApp messages Gemini AI se analyze hokar approval queue mein aate hain.<br />
+                  • <b>WhatsApp AI Agent &amp; Setup</b> mein Owner apna WhatsApp number save karke direct WhatsApp ya Console Agent se sales, stock, aur approvals (<b>APPROVE ALL</b>, <b>APPROVE [ID]</b>) pooch aur control kar sakta hai.<br />
                   • Saara data Neon PostgreSQL se sync hota hai taaki phone aur laptop dono par live updates dikhein.
                 </p>
               </div>
@@ -8667,9 +9131,8 @@ function DashboardContent() {
         <button
           type="button"
           onClick={() => setActiveView("overview")}
-          className={`flex flex-col items-center gap-0.5 px-3 py-1.5 rounded-2xl text-[10px] font-bold transition active:scale-95 ${
-            activeView === "overview" ? "text-white bg-slate-900 shadow-xs" : "text-slate-500 hover:text-slate-900"
-          }`}
+          className={`flex flex-col items-center gap-0.5 px-3 py-1.5 rounded-2xl text-[10px] font-bold transition active:scale-95 ${activeView === "overview" ? "text-white bg-slate-900 shadow-xs" : "text-slate-500 hover:text-slate-900"
+            }`}
         >
           <LayoutDashboard className="w-4 h-4" />
           <span>Home</span>
@@ -8677,9 +9140,8 @@ function DashboardContent() {
         <button
           type="button"
           onClick={() => setActiveView(data.businessProfile?.accountType === "product_based" ? "shops" : "sites")}
-          className={`flex flex-col items-center gap-0.5 px-3 py-1.5 rounded-2xl text-[10px] font-bold transition active:scale-95 ${
-            activeView === "shops" || activeView === "sites" ? "text-white bg-slate-900 shadow-xs" : "text-slate-500 hover:text-slate-900"
-          }`}
+          className={`flex flex-col items-center gap-0.5 px-3 py-1.5 rounded-2xl text-[10px] font-bold transition active:scale-95 ${activeView === "shops" || activeView === "sites" ? "text-white bg-slate-900 shadow-xs" : "text-slate-500 hover:text-slate-900"
+            }`}
         >
           {data.businessProfile?.accountType === "product_based" ? (
             <Store className="w-4 h-4" />
@@ -8691,9 +9153,8 @@ function DashboardContent() {
         <button
           type="button"
           onClick={() => setActiveView("inventory")}
-          className={`flex flex-col items-center gap-0.5 px-3 py-1.5 rounded-2xl text-[10px] font-bold transition active:scale-95 ${
-            activeView === "inventory" ? "text-white bg-slate-900 shadow-xs" : "text-slate-500 hover:text-slate-900"
-          }`}
+          className={`flex flex-col items-center gap-0.5 px-3 py-1.5 rounded-2xl text-[10px] font-bold transition active:scale-95 ${activeView === "inventory" ? "text-white bg-slate-900 shadow-xs" : "text-slate-500 hover:text-slate-900"
+            }`}
         >
           <Warehouse className="w-4 h-4" />
           <span>Stock</span>
@@ -8701,9 +9162,8 @@ function DashboardContent() {
         <button
           type="button"
           onClick={() => setActiveView("ai_chat")}
-          className={`flex flex-col items-center gap-0.5 px-3 py-1.5 rounded-2xl text-[10px] font-bold transition active:scale-95 ${
-            activeView === "ai_chat" ? "text-white bg-indigo-600 shadow-xs" : "text-slate-500 hover:text-slate-900"
-          }`}
+          className={`flex flex-col items-center gap-0.5 px-3 py-1.5 rounded-2xl text-[10px] font-bold transition active:scale-95 ${activeView === "ai_chat" ? "text-white bg-indigo-600 shadow-xs" : "text-slate-500 hover:text-slate-900"
+            }`}
         >
           <Bot className="w-4 h-4" />
           <span>AI Chat</span>
@@ -8711,16 +9171,14 @@ function DashboardContent() {
         <button
           type="button"
           onClick={() => setActiveView("approvals")}
-          className={`relative flex flex-col items-center gap-0.5 px-3 py-1.5 rounded-2xl text-[10px] font-bold transition active:scale-95 ${
-            activeView === "approvals" ? "text-white bg-amber-600 shadow-xs" : "text-slate-500 hover:text-slate-900"
-          }`}
+          className={`relative flex flex-col items-center gap-0.5 px-3 py-1.5 rounded-2xl text-[10px] font-bold transition active:scale-95 ${activeView === "approvals" ? "text-white bg-amber-600 shadow-xs" : "text-slate-500 hover:text-slate-900"
+            }`}
         >
           <ShieldAlert className="w-4 h-4" />
           <span>Approvals</span>
           {pendingApprovalsCount > 0 && (
-            <span className={`absolute top-0.5 right-1.5 min-w-[16px] h-4 px-1 rounded-full text-[9px] flex items-center justify-center font-extrabold ${
-              activeView === "approvals" ? "bg-white text-amber-700" : "bg-amber-600 text-white"
-            }`}>
+            <span className={`absolute top-0.5 right-1.5 min-w-[16px] h-4 px-1 rounded-full text-[9px] flex items-center justify-center font-extrabold ${activeView === "approvals" ? "bg-white text-amber-700" : "bg-amber-600 text-white"
+              }`}>
               {pendingApprovalsCount}
             </span>
           )}

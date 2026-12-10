@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { loadWorkspaceState } from "@/lib/db/workspace-store";
+import { loadWorkspaceState, findWorkspaceByEmail } from "@/lib/db/workspace-store";
 import { defaultOwnerAccount, sampleTemplateState, productTemplateState, UserAccount } from "@/lib/data/mock-db";
 import { SESSION_COOKIE_NAME, signSessionToken, verifyPassword } from "@/lib/auth";
 
@@ -17,7 +17,19 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: false, error: "Username and password are required." }, { status: 400 });
     }
 
-    const dbState = await loadWorkspaceState(workspaceId);
+    let resolvedWorkspaceId = workspaceId;
+    let dbState = await loadWorkspaceState(workspaceId);
+    const hasMatchInTarget = Boolean(
+      dbState?.users?.some((u) => u.username.toLowerCase() === username.trim().toLowerCase())
+    );
+    if (!hasMatchInTarget) {
+      const foundByEmail = await findWorkspaceByEmail(username);
+      if (foundByEmail) {
+        resolvedWorkspaceId = foundByEmail.workspaceId;
+        dbState = foundByEmail.state;
+      }
+    }
+
     const mergedUsersMap = new Map<string, UserAccount>();
     const addUsers = (list?: UserAccount[]) => {
       if (!list) return;
@@ -56,6 +68,7 @@ export async function POST(req: NextRequest) {
       username: matched.username,
       role: matched.role,
       assignedSite: matched.assignedSite,
+      workspaceId: resolvedWorkspaceId,
     });
 
     const safeUser = {
@@ -73,7 +86,7 @@ export async function POST(req: NextRequest) {
       req.nextUrl.protocol === "https:" ||
       req.headers.get("x-forwarded-proto") === "https";
 
-    const res = NextResponse.json({ success: true, user: safeUser });
+    const res = NextResponse.json({ success: true, user: safeUser, workspaceId: resolvedWorkspaceId });
     res.cookies.set(SESSION_COOKIE_NAME, token, {
       httpOnly: true,
       sameSite: "lax",

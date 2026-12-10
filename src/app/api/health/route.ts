@@ -14,8 +14,6 @@ export async function GET() {
 
   const geminiConfigured =
     Boolean(process.env.GEMINI_API_KEY) && !process.env.GEMINI_API_KEY?.includes("Dummy");
-  const twilioLive =
-    Boolean(process.env.TWILIO_ACCOUNT_SID) && Boolean(process.env.TWILIO_AUTH_TOKEN);
   const whatsappLive =
     Boolean(process.env.WHATSAPP_TOKEN) &&
     !process.env.WHATSAPP_TOKEN?.includes("TEST_") &&
@@ -32,7 +30,7 @@ export async function GET() {
     services: {
       postgresql: dbConnected ? "connected" : "offline_fallback",
       geminiAi: geminiConfigured ? "live" : "fallback",
-      whatsappCloud: twilioLive ? "twilio_live" : whatsappLive ? "meta_live" : "sandbox",
+      whatsappCloud: whatsappLive ? "meta_live" : "sandbox",
       payuGateway: payuLive ? "production" : "test_sandbox",
     },
   });

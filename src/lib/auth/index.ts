@@ -34,6 +34,7 @@ export interface SessionPayload {
   username: string;
   role: UserAccount["role"];
   assignedSite: string;
+  workspaceId?: string;
   exp: number;
 }
 

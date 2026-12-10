@@ -22,7 +22,7 @@ export const defaultBusinessProfile: BusinessProfile = {
   companyName: "Dammerz Infra & Enterprises",
   ownerName: "Vikram Malhotra",
   gstin: "07AABCM1234F1Z9",
-  phone: "+91 98112 34567",
+  phone: "",
   email: "owner@dammerz.in",
   city: "Gurugram",
   state: "Haryana",

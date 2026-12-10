@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { generateGeminiJson } from "@/lib/gemini";
 import { whatsappService } from "@/lib/whatsapp";
+import { loadWorkspaceState } from "@/lib/db/workspace-store";
 
 interface ChatRequestBody {
   message: string;
@@ -8,6 +9,7 @@ interface ChatRequestBody {
   submitterRole: string;
   siteId: number;
   siteName: string;
+  ownerPhone?: string;
 }
 
 interface ParsedAction {
@@ -56,12 +58,16 @@ Return JSON matching:
     // Create queued item id
     const queuedId = Math.floor(1000 + Math.random() * 9000);
 
+    const dbState = await loadWorkspaceState("default");
+    const ownerPhone = body.ownerPhone || dbState?.businessProfile?.phone;
+
     // Notify the Owner via WhatsApp in the background
     await whatsappService.sendPendingApprovalNotification(
       queuedId,
       siteName,
       submitterName,
-      parsed.summary
+      parsed.summary,
+      ownerPhone
     );
 
     const queuedItem = {

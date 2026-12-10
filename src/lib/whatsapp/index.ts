@@ -16,24 +16,31 @@ export interface WhatsAppResponse {
 export class WhatsAppService {
   private token: string;
   private phoneId: string;
-  private ownerNumber: string;
-  private twilioSid: string;
-  private twilioAuthToken: string;
-  private twilioFrom: string;
 
   constructor() {
     this.token = process.env.WHATSAPP_TOKEN || "TEST_WHATSAPP_TOKEN";
     this.phoneId = process.env.WHATSAPP_PHONE_NUMBER_ID || "TEST_PHONE_ID";
-    this.ownerNumber = process.env.WHATSAPP_OWNER_NUMBER || "919876543210";
-    this.twilioSid = process.env.TWILIO_ACCOUNT_SID || "";
-    this.twilioAuthToken = process.env.TWILIO_AUTH_TOKEN || "";
-    this.twilioFrom = process.env.TWILIO_WHATSAPP_FROM || "whatsapp:+14155238886";
   }
 
-  isOwner(senderNumber: string): boolean {
+  isOwner(senderNumber: string, accountOwnerPhone?: string): boolean {
     const cleanSender = senderNumber.replace(/\D/g, "");
-    const cleanOwner = this.ownerNumber.replace(/\D/g, "");
-    return cleanSender.endsWith(cleanOwner.slice(-10));
+    if (cleanSender.length < 10) return false;
+    const candidates = [accountOwnerPhone, process.env.WHATSAPP_OWNER_NUMBER].filter(Boolean) as string[];
+    return candidates.some((num) => {
+      const cleanOwner = num.replace(/\D/g, "");
+      return cleanOwner.length >= 10 && cleanSender.endsWith(cleanOwner.slice(-10));
+    });
+  }
+
+  getGatewayInfo(): { provider: "meta" | "sandbox" } {
+    const isMetaLive =
+      Boolean(this.token) &&
+      !this.token.includes("TEST_") &&
+      Boolean(this.phoneId) &&
+      !this.phoneId.includes("TEST_");
+    return {
+      provider: isMetaLive ? "meta" : "sandbox",
+    };
   }
 
   /**
@@ -43,7 +50,6 @@ export class WhatsAppService {
     const isOwner = this.isOwner(msg.from);
     const text = msg.text.trim();
 
-    // 1. Direct Quick Approval commands: e.g. "APPROVE 102" or "REJECT 102"
     const approvalMatch = text.match(/^(approve|reject)\s+(\d+)/i);
     if (approvalMatch && isOwner) {
       const action = approvalMatch[1].toUpperCase();
@@ -55,14 +61,11 @@ export class WhatsAppService {
       };
     }
 
-    // 2. Query or Update via Natural Language / Voice Transcript
-    const prompt = `You are the WhatsApp Executive Assistant for an Indian Construction & Project CRM.
+    const prompt = `You are the WhatsApp Executive Assistant for an Indian Construction & Business CRM.
 Sender: ${isOwner ? "Company Owner / Director (Authorized for live updates & financials)" : "Site Staff"}
 Message: "${text}"
 
 If the sender asks for data (e.g. inventory, sales, attendance, daily progress), provide a crisp, formatted WhatsApp response with emojis, INR figures, and bullet points.
-If the sender is the Owner and wants to directly update or log data (e.g., "Add 10 tons steel at Noida site"), parse the action and confirm execution.
-
 Return JSON:
 {
   "replyMessage": "...",
@@ -83,38 +86,17 @@ Return JSON:
     };
   }
 
-  async sendWhatsAppText(toNumber: string, textBody: string): Promise<{ sent: boolean; mode: "twilio" | "live" | "sandbox" }> {
+  async sendWhatsAppTemplate(
+    toNumber: string,
+    templateName: string,
+    languageCode = "en",
+    bodyParams: string[] = []
+  ): Promise<{ sent: boolean; mode: "live" | "sandbox"; error?: string; code?: number }> {
     const cleanDigits = toNumber.replace(/\D/g, "");
-    const formattedTo = cleanDigits.length === 10 ? `+91${cleanDigits}` : `+${cleanDigits}`;
-
-    // 1. Prefer Twilio WhatsApp if configured
-    if (this.twilioSid && this.twilioAuthToken) {
-      try {
-        const authHeader = Buffer.from(`${this.twilioSid}:${this.twilioAuthToken}`).toString("base64");
-        const fromVal = this.twilioFrom.startsWith("whatsapp:") ? this.twilioFrom : `whatsapp:${this.twilioFrom}`;
-        const res = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${this.twilioSid}/Messages.json`, {
-          method: "POST",
-          headers: {
-            Authorization: `Basic ${authHeader}`,
-            "Content-Type": "application/x-www-form-urlencoded",
-          },
-          body: new URLSearchParams({
-            From: fromVal,
-            To: `whatsapp:${formattedTo}`,
-            Body: textBody,
-          }),
-        });
-        if (!res.ok) {
-          console.error("Twilio WhatsApp send error:", await res.text());
-        }
-        return { sent: res.ok, mode: "twilio" };
-      } catch (err) {
-        console.error("Twilio WhatsApp fetch failed:", err);
-        return { sent: false, mode: "twilio" };
-      }
+    if (cleanDigits.length < 10) {
+      return { sent: false, mode: "sandbox", error: "Please enter a valid 10+ digit WhatsApp number." };
     }
-
-    // 2. Fallback to Meta WhatsApp Cloud API if configured
+    const targetDigits = cleanDigits.length === 10 ? `91${cleanDigits}` : cleanDigits;
     const isMetaLive =
       Boolean(this.token) &&
       !this.token.includes("TEST_") &&
@@ -122,7 +104,73 @@ Return JSON:
       !this.phoneId.includes("TEST_");
 
     if (!isMetaLive) {
-      console.log(`[WhatsApp Sandbox Outbound to ${toNumber}]:`, textBody);
+      console.log(`[WhatsApp Template Sandbox to +${targetDigits}] (${templateName}):`, bodyParams);
+      return { sent: true, mode: "sandbox" };
+    }
+
+    try {
+      const components =
+        bodyParams.length > 0
+          ? [
+              {
+                type: "body",
+                parameters: bodyParams.map((text) => ({ type: "text", text })),
+              },
+            ]
+          : undefined;
+
+      const res = await fetch(`https://graph.facebook.com/v20.0/${this.phoneId}/messages`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${this.token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          messaging_product: "whatsapp",
+          to: targetDigits,
+          type: "template",
+          template: {
+            name: templateName,
+            language: { code: languageCode },
+            ...(components ? { components } : {}),
+          },
+        }),
+      });
+      if (!res.ok) {
+        const errText = await res.text();
+        let parsedErr = "WhatsApp Template send rejected.";
+        let errCode: number | undefined;
+        try {
+          const errJson = JSON.parse(errText) as { error?: { message?: string; code?: number } };
+          if (errJson.error?.message) parsedErr = errJson.error.message;
+          if (errJson.error?.code) errCode = errJson.error.code;
+        } catch { }
+        return { sent: false, mode: "live", error: parsedErr, code: errCode };
+      }
+      return { sent: true, mode: "live" };
+    } catch {
+      return { sent: false, mode: "live", error: "Meta WhatsApp Template request failed." };
+    }
+  }
+
+  async sendWhatsAppText(
+    toNumber: string,
+    textBody: string
+  ): Promise<{ sent: boolean; mode: "live" | "sandbox"; error?: string; code?: number }> {
+    const cleanDigits = toNumber.replace(/\D/g, "");
+    if (cleanDigits.length < 10) {
+      return { sent: false, mode: "sandbox", error: "Please enter a valid 10+ digit WhatsApp number with country code." };
+    }
+    const targetDigits = cleanDigits.length === 10 ? `91${cleanDigits}` : cleanDigits;
+
+    const isMetaLive =
+      Boolean(this.token) &&
+      !this.token.includes("TEST_") &&
+      Boolean(this.phoneId) &&
+      !this.phoneId.includes("TEST_");
+
+    if (!isMetaLive) {
+      console.log(`[WhatsApp Agent Sandbox Outbound to +${targetDigits}]:`, textBody);
       return { sent: true, mode: "sandbox" };
     }
 
@@ -135,16 +183,75 @@ Return JSON:
         },
         body: JSON.stringify({
           messaging_product: "whatsapp",
-          to: cleanDigits,
+          to: targetDigits,
           type: "text",
           text: { body: textBody },
         }),
       });
-      return { sent: res.ok, mode: "live" };
+      if (!res.ok) {
+        const errText = await res.text();
+        console.error("Meta WhatsApp Cloud API error:", errText);
+        let parsedErr = "WhatsApp Cloud API rejected the message.";
+        let errCode: number | undefined;
+        try {
+          const errJson = JSON.parse(errText) as { error?: { message?: string; code?: number } };
+          if (errJson.error?.message) parsedErr = errJson.error.message;
+          if (errJson.error?.code) errCode = errJson.error.code;
+        } catch { }
+        return { sent: false, mode: "live", error: parsedErr, code: errCode };
+      }
+      return { sent: true, mode: "live" };
     } catch (err) {
-      console.error("WhatsApp Cloud API send failed:", err);
-      return { sent: false, mode: "live" };
+      console.error("Meta WhatsApp Cloud API send failed:", err);
+      return { sent: false, mode: "live", error: "Meta WhatsApp Cloud API request failed." };
     }
+  }
+
+  /**
+   * Sends the initial confirmation message when an Owner connects their number.
+   * Uses an approved Meta Template first (if configured) or falls back cleanly from 24h window restrictions.
+   */
+  async sendOwnerConfirmation(
+    toNumber: string,
+    companyName: string,
+    freeformWelcome: string
+  ): Promise<{ sent: boolean; mode: "live" | "sandbox"; usedTemplate: boolean; error?: string }> {
+    const templateName = process.env.WHATSAPP_WELCOME_TEMPLATE || "";
+    const templateLang = process.env.WHATSAPP_WELCOME_TEMPLATE_LANG || "en";
+
+    if (templateName) {
+      const tplParams = templateName === "hello_world" ? [] : [companyName || "Dammerz CRM"];
+      const tplRes = await this.sendWhatsAppTemplate(
+        toNumber,
+        templateName,
+        templateName === "hello_world" ? "en_US" : templateLang,
+        tplParams
+      );
+      // Also attempt freeform snapshot if user happens to be inside a 24h window
+      await this.sendWhatsAppText(toNumber, freeformWelcome).catch(() => {});
+      return { sent: tplRes.sent, mode: tplRes.mode, usedTemplate: true, error: tplRes.error };
+    }
+
+    const textRes = await this.sendWhatsAppText(toNumber, freeformWelcome);
+    if (textRes.sent) {
+      return { sent: true, mode: textRes.mode, usedTemplate: false };
+    }
+
+    // Meta 24-hour window restriction (code 131047 or similar): fallback to Meta's default hello_world template if available
+    if (textRes.code === 131047 || /re-engagement|24\s*hour|template/i.test(textRes.error || "")) {
+      const fallbackTpl = await this.sendWhatsAppTemplate(toNumber, "hello_world", "en_US");
+      if (fallbackTpl.sent) {
+        return { sent: true, mode: fallbackTpl.mode, usedTemplate: true };
+      }
+      return {
+        sent: false,
+        mode: "live",
+        usedTemplate: false,
+        error: "Meta requires an approved WHATSAPP_WELCOME_TEMPLATE to message new numbers before they text you first.",
+      };
+    }
+
+    return { sent: false, mode: textRes.mode, usedTemplate: false, error: textRes.error };
   }
 
   /**
@@ -154,8 +261,18 @@ Return JSON:
     requestId: number,
     siteName: string,
     submitterName: string,
-    summary: string
+    summary: string,
+    accountOwnerPhone?: string
   ): Promise<boolean> {
+    const targetOwner =
+      accountOwnerPhone && accountOwnerPhone.replace(/\D/g, "").length >= 10
+        ? accountOwnerPhone
+        : process.env.WHATSAPP_OWNER_NUMBER || "";
+
+    if (!targetOwner || targetOwner.replace(/\D/g, "").length < 10) {
+      return false;
+    }
+
     const alertMessage = `🚨 *DAMMERZ CRM: Pending Approval Alert*
 *Site/Shop:* ${siteName}
 *Submitted By:* ${submitterName}
@@ -164,7 +281,7 @@ Return JSON:
 
 Reply *APPROVE ${requestId}* to confirm or *REJECT ${requestId}* to decline.`;
 
-    const res = await this.sendWhatsAppText(this.ownerNumber, alertMessage);
+    const res = await this.sendWhatsAppText(targetOwner, alertMessage);
     return res.sent;
   }
 }

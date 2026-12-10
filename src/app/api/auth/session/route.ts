@@ -13,6 +13,7 @@ export async function GET(req: NextRequest) {
   return NextResponse.json(
     {
       authenticated: true,
+      workspaceId: payload.workspaceId || "default",
       user: {
         id: payload.id,
         name: payload.name,

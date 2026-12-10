@@ -164,33 +164,29 @@ export default function LandingPage() {
         <div className="flex flex-wrap items-center justify-center gap-2 p-1.5 rounded-xl bg-slate-200/60 max-w-2xl mx-auto mb-12">
           <button
             onClick={() => setActiveTab("operations")}
-            className={`px-4 py-2 rounded-lg text-sm font-medium transition ${
-              activeTab === "operations" ? "bg-white text-slate-900 shadow-sm" : "text-slate-600 hover:text-slate-900"
-            }`}
+            className={`px-4 py-2 rounded-lg text-sm font-medium transition ${activeTab === "operations" ? "bg-white text-slate-900 shadow-sm" : "text-slate-600 hover:text-slate-900"
+              }`}
           >
             Site Operations & Staff
           </button>
           <button
             onClick={() => setActiveTab("approval")}
-            className={`px-4 py-2 rounded-lg text-sm font-medium transition ${
-              activeTab === "approval" ? "bg-white text-slate-900 shadow-sm" : "text-slate-600 hover:text-slate-900"
-            }`}
+            className={`px-4 py-2 rounded-lg text-sm font-medium transition ${activeTab === "approval" ? "bg-white text-slate-900 shadow-sm" : "text-slate-600 hover:text-slate-900"
+              }`}
           >
             AI Staged Approval
           </button>
           <button
             onClick={() => setActiveTab("whatsapp")}
-            className={`px-4 py-2 rounded-lg text-sm font-medium transition ${
-              activeTab === "whatsapp" ? "bg-white text-slate-900 shadow-sm" : "text-slate-600 hover:text-slate-900"
-            }`}
+            className={`px-4 py-2 rounded-lg text-sm font-medium transition ${activeTab === "whatsapp" ? "bg-white text-slate-900 shadow-sm" : "text-slate-600 hover:text-slate-900"
+              }`}
           >
             Owner WhatsApp Console
           </button>
           <button
             onClick={() => setActiveTab("agents")}
-            className={`px-4 py-2 rounded-lg text-sm font-medium transition ${
-              activeTab === "agents" ? "bg-white text-slate-900 shadow-sm" : "text-slate-600 hover:text-slate-900"
-            }`}
+            className={`px-4 py-2 rounded-lg text-sm font-medium transition ${activeTab === "agents" ? "bg-white text-slate-900 shadow-sm" : "text-slate-600 hover:text-slate-900"
+              }`}
           >
             AI Multi-Agent Workspace
           </button>
@@ -437,11 +433,10 @@ export default function LandingPage() {
               return (
                 <div
                   key={plan.id}
-                  className={`relative rounded-2xl bg-white border p-8 flex flex-col justify-between transition-all duration-200 ${
-                    isPopular
+                  className={`relative rounded-2xl bg-white border p-8 flex flex-col justify-between transition-all duration-200 ${isPopular
                       ? "border-blue-600 shadow-xl ring-2 ring-blue-600/20 scale-[1.02]"
                       : "border-slate-200 shadow-sm hover:shadow-md"
-                  }`}
+                    }`}
                 >
                   {plan.badge && (
                     <div className="absolute -top-3.5 left-1/2 -translate-x-1/2 px-3 py-1 rounded-full bg-blue-600 text-white text-xs font-bold shadow-sm">
@@ -475,11 +470,10 @@ export default function LandingPage() {
                   <div className="mt-8 pt-6">
                     <Link
                       href={`/checkout?tier=${plan.tierKey}`}
-                      className={`w-full py-3 rounded-xl text-center text-sm font-semibold transition block shadow-sm ${
-                        isPopular
+                      className={`w-full py-3 rounded-xl text-center text-sm font-semibold transition block shadow-sm ${isPopular
                           ? "bg-blue-600 hover:bg-blue-700 text-white"
                           : "bg-slate-900 hover:bg-slate-800 text-white"
-                      }`}
+                        }`}
                     >
                       Subscribe with PayU India
                     </Link>
