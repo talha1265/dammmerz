@@ -10,6 +10,7 @@ import {
   Package,
   Users,
   Receipt,
+  ShoppingBag,
   ShoppingCart,
   Store,
   FileText,
@@ -75,6 +76,8 @@ import { CallSimulationResult } from "@/lib/agents/calling-agent";
 import { MetaAdGenerationResult } from "@/lib/agents/meta-ads";
 import type { AgenticCopilotPlan, AgenticActionItem } from "@/app/api/ai/agentic-copilot/route";
 import { CustomSelect, ModernSelect } from "@/components/ui/select";
+import { DashboardModals, DashboardModalKey, DashboardViewKey } from "@/components/dashboard/DashboardModals";
+import { SalesOrdersView } from "@/components/dashboard/SalesOrdersView";
 
 function DashboardContent() {
   const searchParams = useSearchParams();
@@ -363,7 +366,7 @@ function DashboardContent() {
             workspaceId: newWsId,
             companyName: newProfile.companyName,
           }),
-        }).catch(() => {});
+        }).catch(() => { });
       }
 
       setCurrentUser(loginJson.user || ownerUser);
@@ -418,55 +421,19 @@ function DashboardContent() {
     }));
   };
 
-  const [activeView, setActiveView] = useState<
-    | "overview"
-    | "sites"
-    | "shops"
-    | "inventory"
-    | "staff"
-    | "sales"
-    | "purchases"
-    | "vendors"
-    | "tenders"
-    | "dpr"
-    | "approvals"
-    | "ai_chat"
-    | "whatsapp"
-    | "ai_agents"
-    | "reports"
-    | "team_logins"
-  >("overview");
+  const [activeView, setActiveView] = useState<DashboardViewKey>("overview");
 
   // Selected site filter & warehouse location filter
   const [selectedSiteFilter, setSelectedSiteFilter] = useState<number | "all">("all");
   const [selectedWarehouseFilter, setSelectedWarehouseFilter] = useState<number | "all">("all");
   const [selectedShopFilter, setSelectedShopFilter] = useState<number | "all">("all");
 
-  // Inventory Sub-Tab State
-  const [inventoryTab, setInventoryTab] = useState<"stock" | "transfers" | "grn" | "issues">("stock");
+  // Inventory & Sales Sub-Tab State
+  const [inventoryTab, setInventoryTab] = useState<"stock" | "warehouses" | "transfers" | "grn" | "issues">("stock");
+  const [salesTab, setSalesTab] = useState<"orders" | "invoices" | "pos">("orders");
 
   // Modals Open State
-  const [modalOpen, setModalOpen] = useState<
-    | "none"
-    | "site"
-    | "shop"
-    | "pos_bill"
-    | "inventory"
-    | "sale"
-    | "purchase"
-    | "staff"
-    | "vendor"
-    | "tender"
-    | "dpr"
-    | "transfer"
-    | "grn"
-    | "issue"
-    | "voucher"
-    | "user_login"
-    | "business_profile"
-    | "edit_approval"
-    | "help_guide"
-  >("none");
+  const [modalOpen, setModalOpen] = useState<DashboardModalKey>("none");
 
   const [userForm, setUserForm] = useState({
     name: "",
@@ -492,9 +459,26 @@ function DashboardContent() {
     shopId: "",
     customerName: "",
     customerPhone: "",
+    inventoryItemId: "",
+    quantity: "",
     itemsSummary: "",
     paymentMode: "UPI" as "UPI" | "CASH" | "CARD" | "CREDIT",
     totalAmount: "",
+  });
+
+  const [orderForm, setOrderForm] = useState({
+    shopId: "",
+    customerName: "",
+    customerPhone: "",
+    deliveryAddress: "",
+    inventoryItemId: "",
+    quantity: "",
+    itemsSummary: "",
+    totalAmount: "",
+    paymentStatus: "cod" as "paid" | "unpaid" | "cod",
+    channel: "WhatsApp" as "Walk-In" | "WhatsApp" | "Phone Call" | "Counter",
+    deliveryDate: new Date().toISOString().split("T")[0],
+    deductStock: true,
   });
 
   const [selectedShopBillForPrint, setSelectedShopBillForPrint] = useState<MockState["shopSales"][0] | null>(null);
@@ -582,6 +566,21 @@ function DashboardContent() {
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [selectedCalendarStaffId, setSelectedCalendarStaffId] = useState<number | null>(null);
+  const [inventorySearch, setInventorySearch] = useState("");
+  const [inventoryLowOnly, setInventoryLowOnly] = useState(false);
+  const [easyStockCustomDelta, setEasyStockCustomDelta] = useState<Record<number, string>>({});
+  const [showAdvancedInventory, setShowAdvancedInventory] = useState(false);
+  const [editingInventoryId, setEditingInventoryId] = useState<number | null>(null);
+  const [inventoryEditForm, setInventoryEditForm] = useState({ unitCost: "", minThreshold: "" });
+  const [easyQuickStockCmd, setEasyQuickStockCmd] = useState("");
+
+  useEffect(() => {
+    if (data.businessProfile?.accountType === "product_based") {
+      setSalesTab("orders");
+    } else if (data.businessProfile?.accountType === "service_based") {
+      setSalesTab("invoices");
+    }
+  }, [data.businessProfile?.accountType]);
 
   useEffect(() => {
     if (activeView !== "whatsapp") return;
@@ -599,7 +598,7 @@ function DashboardContent() {
           }
         }
       })
-      .catch(() => {});
+      .catch(() => { });
 
     // Keep dashboard synced with live CRM operations triggered from real WhatsApp phone
     const syncTimer = setInterval(() => {
@@ -614,7 +613,7 @@ function DashboardContent() {
             }));
           }
         })
-        .catch(() => {});
+        .catch(() => { });
     }, 12000);
 
     return () => {
@@ -879,6 +878,17 @@ function DashboardContent() {
     state: "",
     budget: "",
     managerName: "",
+  });
+
+  const [warehouseForm, setWarehouseForm] = useState({
+    name: "",
+    code: "",
+    type: "central_hub" as "central_hub" | "site_store",
+    location: "",
+    city: "",
+    managerName: "",
+    contactPhone: "",
+    capacitySqft: "",
   });
 
   const [inventoryForm, setInventoryForm] = useState({
@@ -1552,8 +1562,8 @@ function DashboardContent() {
         const suffix = result.deliveredToPhone
           ? `\n\n📲 Sent to your WhatsApp (${ownerPhone})`
           : result.deliveryError
-          ? `\n\n⚠️ WhatsApp delivery note: ${result.deliveryError}`
-          : "";
+            ? `\n\n⚠️ WhatsApp delivery note: ${result.deliveryError}`
+            : "";
         pushBotReply(`${result.reply}${suffix}`);
       } else {
         pushBotReply(`⚠️ ${result.error || "Unable to reach WhatsApp AI Agent."}`);
@@ -1719,22 +1729,110 @@ function DashboardContent() {
     setModalOpen("none");
   };
 
+  const handleCreateWarehouse = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!warehouseForm.name.trim()) return;
+    const newWarehouse = {
+      id: Date.now(),
+      name: warehouseForm.name.trim(),
+      code: warehouseForm.code.trim().toUpperCase() || `WH-${Math.floor(100 + Math.random() * 900)}`,
+      type: warehouseForm.type,
+      location: warehouseForm.location.trim() || "Main Godown / Yard",
+      city: warehouseForm.city.trim() || data.businessProfile?.city || "Delhi NCR",
+      managerName: warehouseForm.managerName.trim() || data.businessProfile?.ownerName || "Store In-Charge",
+      contactPhone: warehouseForm.contactPhone.trim() || data.businessProfile?.phone || "+91 98000 00000",
+      capacitySqft: Number(warehouseForm.capacitySqft) || 5000,
+    };
+    updateStateAndPersist((prev) => ({
+      ...prev,
+      warehouses: [newWarehouse, ...(prev.warehouses || [])],
+    }));
+    setWarehouseForm({
+      name: "",
+      code: "",
+      type: "central_hub",
+      location: "",
+      city: "",
+      managerName: "",
+      contactPhone: "",
+      capacitySqft: "",
+    });
+    setModalOpen("none");
+    triggerMotionConfirm("saved", "WAREHOUSE ADDED", `${newWarehouse.name} (${newWarehouse.code}) added & synced`);
+  };
+
+  const handleDeleteWarehouse = (whId: number, whName: string) => {
+    if (!confirm(`Delete warehouse "${whName}"?`)) return;
+    updateStateAndPersist((prev) => ({
+      ...prev,
+      warehouses: (prev.warehouses || []).filter((w) => w.id !== whId),
+    }));
+    if (selectedWarehouseFilter === whId) {
+      setSelectedWarehouseFilter("all");
+    }
+    triggerMotionConfirm("saved", "WAREHOUSE REMOVED", `${whName} deleted`);
+  };
+
   const handleCreateInventory = (e: React.FormEvent) => {
     e.preventDefault();
     if (!inventoryForm.name) return;
-    const sId = Number(inventoryForm.siteId) || data.sites[0]?.id || 1;
-    const targetSite = data.sites.find((s) => s.id === sId);
+    const isProduct = data.businessProfile?.accountType === "product_based";
+    const rawLoc = inventoryForm.siteId.trim();
+    const isWhTarget = rawLoc.startsWith("wh:");
+    let resolvedSiteId = 1;
+    let resolvedSiteName = isProduct ? "Main Shop" : "Main Site";
+    let resolvedWarehouseId: number | undefined;
+    let resolvedWarehouseName: string | undefined;
+
+    if (isWhTarget) {
+      const whId = Number(rawLoc.slice(3)) || (data.warehouses || [])[0]?.id || 1;
+      const targetWh = (data.warehouses || []).find((w) => w.id === whId);
+      resolvedSiteId = whId;
+      resolvedSiteName = targetWh?.name || "Main Warehouse";
+      resolvedWarehouseId = whId;
+      resolvedWarehouseName = targetWh?.name || "Main Warehouse";
+    } else {
+      const cleanId = rawLoc.startsWith("loc:") ? rawLoc.slice(4) : rawLoc;
+      const parsedId = Number(cleanId) || 0;
+      const fallbackLocId = isProduct ? data.shops?.[0]?.id : data.sites[0]?.id;
+      if (parsedId > 0) {
+        resolvedSiteId = parsedId;
+        const targetLoc = isProduct
+          ? (data.shops || []).find((s) => s.id === parsedId)
+          : data.sites.find((s) => s.id === parsedId);
+        resolvedSiteName = targetLoc?.name || resolvedSiteName;
+      } else if (fallbackLocId) {
+        resolvedSiteId = fallbackLocId;
+        const targetLoc = isProduct
+          ? (data.shops || []).find((s) => s.id === fallbackLocId)
+          : data.sites.find((s) => s.id === fallbackLocId);
+        resolvedSiteName = targetLoc?.name || resolvedSiteName;
+      } else if ((data.warehouses || []).length > 0) {
+        const firstWh = data.warehouses[0];
+        resolvedSiteId = firstWh.id;
+        resolvedSiteName = firstWh.name;
+        resolvedWarehouseId = firstWh.id;
+        resolvedWarehouseName = firstWh.name;
+      }
+    }
+
+    const qty = Number(inventoryForm.currentStock) || 0;
+    const threshold = Number(inventoryForm.minThreshold) || 10;
+    const computedStatus: "healthy" | "low_stock" | "critical" =
+      qty === 0 ? "critical" : qty <= threshold ? "low_stock" : "healthy";
     const newItem = {
       id: Date.now(),
-      siteId: sId,
-      siteName: targetSite?.name || "Main Site",
+      siteId: resolvedSiteId,
+      siteName: resolvedSiteName,
+      warehouseId: resolvedWarehouseId,
+      warehouseName: resolvedWarehouseName,
       name: inventoryForm.name,
       category: inventoryForm.category,
-      unit: inventoryForm.unit,
-      currentStock: Number(inventoryForm.currentStock) || 0,
-      minThreshold: Number(inventoryForm.minThreshold) || 10,
+      unit: inventoryForm.unit || "Pcs",
+      currentStock: qty,
+      minThreshold: threshold,
       unitCost: Number(inventoryForm.unitCost) || 0,
-      status: "healthy" as const,
+      status: computedStatus,
     };
     updateStateAndPersist((prev) => ({
       ...prev,
@@ -1742,22 +1840,97 @@ function DashboardContent() {
     }));
     setInventoryForm({ siteId: "", name: "", category: "Cement", unit: "Bags", currentStock: "", minThreshold: "50", unitCost: "" });
     setModalOpen("none");
+    triggerMotionConfirm("saved", "STOCK ITEM ADDED", `${newItem.name} (${newItem.currentStock} ${newItem.unit})`);
+  };
+
+  const handleQuickAdjustStock = (itemId: number, delta: number) => {
+    if (!delta) return;
+    let updatedName = "";
+    let updatedQty = 0;
+    let updatedUnit = "";
+    updateStateAndPersist((prev) => ({
+      ...prev,
+      inventory: prev.inventory.map((item) => {
+        if (item.id !== itemId) return item;
+        const nextQty = Math.max(0, item.currentStock + delta);
+        const nextStatus: "healthy" | "low_stock" | "critical" =
+          nextQty === 0 ? "critical" : nextQty <= item.minThreshold ? "low_stock" : "healthy";
+        updatedName = item.name;
+        updatedQty = nextQty;
+        updatedUnit = item.unit;
+        return { ...item, currentStock: nextQty, status: nextStatus };
+      }),
+    }));
+    if (updatedName) {
+      showToast(`${updatedName}: ${updatedQty} ${updatedUnit} (${delta > 0 ? `+${delta}` : delta})`);
+    }
+  };
+
+  const handleDeleteInventoryItem = (itemId: number, itemName: string) => {
+    if (userRole !== "owner") {
+      showToast("Only the Owner can delete stock items.");
+      return;
+    }
+    if (!confirm(`Remove "${itemName}" from your stock list?`)) return;
+    updateStateAndPersist((prev) => ({
+      ...prev,
+      inventory: prev.inventory.filter((item) => item.id !== itemId),
+    }));
+    showToast(`Removed ${itemName}`);
+  };
+
+  const handleMarkSalePaid = (saleId: number) => {
+    updateStateAndPersist((prev) => ({
+      ...prev,
+      sales: prev.sales.map((s) => (s.id === saleId ? { ...s, paymentStatus: "paid" as const } : s)),
+    }));
+    showToast("Payment received (Jama) — Invoice marked Paid!");
+  };
+
+  const handleMarkPurchasePaid = (poId: number) => {
+    updateStateAndPersist((prev) => ({
+      ...prev,
+      purchases: prev.purchases.map((p) => (p.id === poId ? { ...p, paymentStatus: "paid" as const } : p)),
+    }));
+    showToast("Supplier bill marked Paid!");
+  };
+
+  const handleSaveInventoryEdit = (itemId: number) => {
+    const newCost = Number(inventoryEditForm.unitCost);
+    const newMin = Number(inventoryEditForm.minThreshold);
+    updateStateAndPersist((prev) => ({
+      ...prev,
+      inventory: prev.inventory.map((item) => {
+        if (item.id !== itemId) return item;
+        const unitCost = Number.isFinite(newCost) && newCost >= 0 ? newCost : item.unitCost;
+        const minThreshold = Number.isFinite(newMin) && newMin >= 0 ? newMin : item.minThreshold;
+        const status: "healthy" | "low_stock" | "critical" =
+          item.currentStock === 0 ? "critical" : item.currentStock <= minThreshold ? "low_stock" : "healthy";
+        return { ...item, unitCost, minThreshold, status };
+      }),
+    }));
+    setEditingInventoryId(null);
+    showToast("Item rate & alert level updated!");
   };
 
   const handleCreateSale = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!saleForm.invoiceNumber || !saleForm.amount) return;
+    if (!saleForm.amount) return;
+    const isProduct = data.businessProfile?.accountType === "product_based";
     const amt = Number(saleForm.amount) || 0;
-    const tax = Math.round(amt * 0.18);
-    const sId = Number(saleForm.siteId) || data.sites[0]?.id || 1;
-    const targetSite = data.sites.find((s) => s.id === sId);
+    const tax = isSimpleMode ? 0 : Math.round(amt * 0.18);
+    const sId = Number(saleForm.siteId) || (isProduct ? data.shops?.[0]?.id : data.sites[0]?.id) || 1;
+    const targetLoc = isProduct
+      ? (data.shops || []).find((s) => s.id === sId)
+      : data.sites.find((s) => s.id === sId);
+    const invNo = saleForm.invoiceNumber.trim() || `INV-${String(Date.now()).slice(-4)}`;
 
     const newSale = {
       id: Date.now(),
       siteId: sId,
-      siteName: targetSite?.name || "Main Site",
-      invoiceNumber: saleForm.invoiceNumber,
-      clientName: saleForm.clientName || targetSite?.clientName || "Client Corp",
+      siteName: targetLoc?.name || (isProduct ? "Main Shop" : "Main Site"),
+      invoiceNumber: invNo,
+      clientName: saleForm.clientName.trim() || "Walk-In Customer",
       amount: amt,
       taxGst: tax,
       totalAmount: amt + tax,
@@ -1770,18 +1943,25 @@ function DashboardContent() {
     }));
     setSaleForm({ siteId: "", invoiceNumber: "", clientName: "", amount: "", paymentStatus: "unpaid", dueDate: "" });
     setModalOpen("none");
+    triggerMotionConfirm("saved", "SALE RECORDED", `${invNo} (₹${newSale.totalAmount.toLocaleString("en-IN")}) saved`);
   };
 
   const handleCreatePurchase = (e: React.FormEvent) => {
     e.preventDefault();
     if (!purchaseForm.poNumber || !purchaseForm.totalAmount) return;
-    const sId = Number(purchaseForm.siteId) || data.sites[0]?.id || 1;
-    const targetSite = data.sites.find((s) => s.id === sId);
+    const isProduct = data.businessProfile?.accountType === "product_based";
+    const sId =
+      Number(purchaseForm.siteId) ||
+      (isProduct ? data.shops?.[0]?.id || data.warehouses?.[0]?.id : data.sites[0]?.id) ||
+      1;
+    const targetLoc = isProduct
+      ? (data.shops || []).find((s) => s.id === sId) || (data.warehouses || []).find((w) => w.id === sId)
+      : data.sites.find((s) => s.id === sId);
 
     const newPurchase = {
       id: Date.now(),
       siteId: sId,
-      siteName: targetSite?.name || "Main Site",
+      siteName: targetLoc?.name || (isProduct ? "Main Shop / Godown" : "Main Site"),
       poNumber: purchaseForm.poNumber,
       vendorName: purchaseForm.vendorName || "Approved Vendor",
       vendorGstin: purchaseForm.vendorGstin || "07AAACS1234F1Z5",
@@ -2092,34 +2272,243 @@ function DashboardContent() {
     const sId = Number(posForm.shopId) || data.shops?.[0]?.id || 1;
     const targetShop = (data.shops || []).find((s) => s.id === sId);
     const total = Number(posForm.totalAmount) || 0;
-    const tax = Math.round(total * (18 / 118));
+    const tax = isSimpleMode ? 0 : Math.round(total * (18 / 118));
+    const billNo = `POS-${new Date().toISOString().slice(0, 7).replace("-", "")}-${Math.floor(1000 + Math.random() * 9000)}`;
+    const custName = posForm.customerName.trim() || "Walk-In Customer (Nakad)";
+    const soldItemId = Number(posForm.inventoryItemId || 0);
+    const soldQty = Number(posForm.quantity || 0);
+    let lowStockWarning = "";
+
     const newSale = {
       id: Date.now(),
       shopId: sId,
-      shopName: targetShop?.name || "Main Retail Depot",
-      billNumber: `POS-${new Date().toISOString().slice(0, 7).replace("-", "")}-${Math.floor(1000 + Math.random() * 9000)}`,
-      customerName: posForm.customerName || "Walk-In Contractor",
+      shopName: targetShop?.name || "Main Shop",
+      billNumber: billNo,
+      customerName: custName,
       customerPhone: posForm.customerPhone || "+91 98000 00000",
-      itemsSummary: posForm.itemsSummary || "Building materials & hardware",
+      itemsSummary: posForm.itemsSummary || "Counter retail sale",
       paymentMode: posForm.paymentMode,
       taxGst: tax,
       totalAmount: total,
       date: new Date().toISOString().split("T")[0],
     };
-    updateStateAndPersist((prev) => ({
-      ...prev,
-      shopSales: [newSale, ...(prev.shopSales || [])],
-    }));
-    setPosForm({ shopId: "", customerName: "", customerPhone: "", itemsSummary: "", paymentMode: "UPI", totalAmount: "" });
+
+    const creditSaleRecord =
+      posForm.paymentMode === "CREDIT"
+        ? {
+          id: Date.now() + 1,
+          siteId: sId,
+          siteName: targetShop?.name || "Main Shop",
+          invoiceNumber: billNo,
+          clientName: custName,
+          amount: total - tax,
+          taxGst: tax,
+          totalAmount: total,
+          paymentStatus: "unpaid" as const,
+          dueDate: new Date().toISOString().split("T")[0],
+        }
+        : null;
+
+    updateStateAndPersist((prev) => {
+      const nextInventory =
+        soldItemId > 0 && soldQty > 0
+          ? prev.inventory.map((item) => {
+            if (item.id !== soldItemId) return item;
+            const nextQty = Math.max(0, item.currentStock - soldQty);
+            const nextStatus: "healthy" | "low_stock" | "critical" =
+              nextQty === 0 ? "critical" : nextQty <= item.minThreshold ? "low_stock" : "healthy";
+            if (nextQty <= item.minThreshold) {
+              lowStockWarning = `${item.name} is now low (${nextQty} ${item.unit} left)`;
+            }
+            return { ...item, currentStock: nextQty, status: nextStatus };
+          })
+          : prev.inventory;
+
+      return {
+        ...prev,
+        shopSales: [newSale, ...(prev.shopSales || [])],
+        inventory: nextInventory,
+        sales: creditSaleRecord ? [creditSaleRecord, ...prev.sales] : prev.sales,
+      };
+    });
+
+    setPosForm({
+      shopId: "",
+      customerName: "",
+      customerPhone: "",
+      inventoryItemId: "",
+      quantity: "",
+      itemsSummary: "",
+      paymentMode: "UPI",
+      totalAmount: "",
+    });
     setModalOpen("none");
+    if (lowStockWarning) {
+      showToast(`Bill saved & stock deducted! ⚠️ ${lowStockWarning}`);
+    }
     triggerMotionConfirm("saved", "POS BILL CONFIRMED", `Bill ${newSale.billNumber} (₹${total.toLocaleString("en-IN")}) generated`);
   };
 
-  // Filtered Inventory
-  const filteredInventory =
-    selectedSiteFilter === "all"
-      ? data.inventory
-      : data.inventory.filter((i) => i.siteId === selectedSiteFilter);
+  // Customer Order Management Handlers
+  const handleCreateCustomerOrder = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!orderForm.customerName.trim() || !orderForm.itemsSummary.trim() || !orderForm.totalAmount) return;
+    const locId =
+      Number(orderForm.shopId) || data.shops?.[0]?.id || data.warehouses?.[0]?.id || 1;
+    const targetLoc =
+      (data.shops || []).find((s) => s.id === locId) ||
+      (data.warehouses || []).find((w) => w.id === locId);
+    const total = Number(orderForm.totalAmount) || 0;
+    const itemId = Number(orderForm.inventoryItemId || 0);
+    const qty = Number(orderForm.quantity || 0);
+    const orderNo = `ORD-${new Date().toISOString().slice(0, 7).replace("-", "")}-${Math.floor(100 + Math.random() * 900)}`;
+    let lowStockWarning = "";
+
+    const newOrder = {
+      id: Date.now(),
+      orderNumber: orderNo,
+      shopId: locId,
+      shopName: targetLoc?.name || "Main Store",
+      customerName: orderForm.customerName.trim(),
+      customerPhone: orderForm.customerPhone.trim() || "+91 98000 00000",
+      deliveryAddress: orderForm.deliveryAddress.trim() || "Counter Pickup",
+      itemsSummary: orderForm.itemsSummary.trim(),
+      inventoryItemId: itemId > 0 ? itemId : undefined,
+      quantity: qty > 0 ? qty : undefined,
+      totalAmount: total,
+      paymentStatus: orderForm.paymentStatus,
+      orderStatus: "new_order" as const,
+      orderDate: new Date().toISOString().split("T")[0],
+      deliveryDate: orderForm.deliveryDate || new Date().toISOString().split("T")[0],
+      channel: orderForm.channel,
+    };
+
+    updateStateAndPersist((prev) => {
+      const nextInventory =
+        orderForm.deductStock && itemId > 0 && qty > 0
+          ? prev.inventory.map((item) => {
+              if (item.id !== itemId) return item;
+              const nextQty = Math.max(0, item.currentStock - qty);
+              const nextStatus: "healthy" | "low_stock" | "critical" =
+                nextQty === 0 ? "critical" : nextQty <= item.minThreshold ? "low_stock" : "healthy";
+              if (nextQty <= item.minThreshold) {
+                lowStockWarning = `${item.name} is low (${nextQty} ${item.unit} left)`;
+              }
+              return { ...item, currentStock: nextQty, status: nextStatus };
+            })
+          : prev.inventory;
+
+      return {
+        ...prev,
+        customerOrders: [newOrder, ...(prev.customerOrders || [])],
+        inventory: nextInventory,
+      };
+    });
+
+    setOrderForm({
+      shopId: "",
+      customerName: "",
+      customerPhone: "",
+      deliveryAddress: "",
+      inventoryItemId: "",
+      quantity: "",
+      itemsSummary: "",
+      totalAmount: "",
+      paymentStatus: "cod",
+      channel: "WhatsApp",
+      deliveryDate: new Date().toISOString().split("T")[0],
+      deductStock: true,
+    });
+    setModalOpen("none");
+    setActiveView("sales");
+    setSalesTab("orders");
+    if (lowStockWarning) {
+      showToast(`Order ${orderNo} created! ⚠️ ${lowStockWarning}`);
+    } else {
+      showToast(`Order ${orderNo} saved for ${newOrder.customerName}!`);
+    }
+    triggerMotionConfirm("saved", "ORDER CREATED", `${orderNo} (₹${total.toLocaleString("en-IN")}) logged`);
+  };
+
+  const handleAdvanceOrderStatus = (
+    orderId: number,
+    nextStatus: "new_order" | "packed" | "dispatched" | "delivered" | "cancelled"
+  ) => {
+    updateStateAndPersist((prev) => ({
+      ...prev,
+      customerOrders: (prev.customerOrders || []).map((o) =>
+        o.id === orderId ? { ...o, orderStatus: nextStatus } : o
+      ),
+    }));
+    showToast(`Order status updated to "${nextStatus.replace("_", " ")}".`);
+  };
+
+  const handleMarkOrderPaid = (orderId: number) => {
+    updateStateAndPersist((prev) => ({
+      ...prev,
+      customerOrders: (prev.customerOrders || []).map((o) =>
+        o.id === orderId ? { ...o, paymentStatus: "paid" as const } : o
+      ),
+    }));
+    showToast("Order payment marked Paid!");
+  };
+
+  const handleConvertOrderToSale = (orderId: number) => {
+    const order = (data.customerOrders || []).find((o) => o.id === orderId);
+    if (!order || order.convertedToInvoice) return;
+    const tax = isSimpleMode ? 0 : Math.round(order.totalAmount * (18 / 118));
+    const invNo = `INV-${order.orderNumber.replace("ORD-", "")}`;
+    const newSale = {
+      id: Date.now(),
+      siteId: order.shopId,
+      siteName: order.shopName,
+      invoiceNumber: invNo,
+      clientName: order.customerName,
+      amount: order.totalAmount - tax,
+      taxGst: tax,
+      totalAmount: order.totalAmount,
+      paymentStatus: order.paymentStatus === "paid" ? ("paid" as const) : ("unpaid" as const),
+      dueDate: order.deliveryDate || order.orderDate,
+    };
+    updateStateAndPersist((prev) => ({
+      ...prev,
+      sales: [newSale, ...prev.sales],
+      customerOrders: (prev.customerOrders || []).map((o) =>
+        o.id === orderId ? { ...o, convertedToInvoice: invNo } : o
+      ),
+    }));
+    showToast(`Converted ${order.orderNumber} → Invoice ${invNo}!`);
+    triggerMotionConfirm("saved", "INVOICE GENERATED", `${invNo} created from ${order.orderNumber}`);
+  };
+
+  const handleUpdatePurchaseDelivery = (
+    poId: number,
+    nextDeliveryStatus: "ordered" | "in_transit" | "delivered"
+  ) => {
+    updateStateAndPersist((prev) => ({
+      ...prev,
+      purchases: prev.purchases.map((p) =>
+        p.id === poId ? { ...p, deliveryStatus: nextDeliveryStatus } : p
+      ),
+    }));
+    showToast(`Purchase Order marked ${nextDeliveryStatus.replace("_", " ")}.`);
+  };
+
+  // Filtered Inventory (by Site & Warehouse/Godown)
+  const filteredInventory = data.inventory.filter((i) => {
+    if (selectedSiteFilter !== "all" && i.siteId !== selectedSiteFilter) {
+      return false;
+    }
+    if (selectedWarehouseFilter !== "all") {
+      const targetWh = (data.warehouses || []).find((w) => w.id === selectedWarehouseFilter);
+      const matchesWhId = i.warehouseId === selectedWarehouseFilter;
+      const matchesWhName = targetWh
+        ? i.warehouseName === targetWh.name || i.siteName === targetWh.name
+        : false;
+      if (!matchesWhId && !matchesWhName) return false;
+    }
+    return true;
+  });
 
   // Metrics
   const pendingApprovalsCount = data.approvalQueue.filter((a) => a.status === "pending").length;
@@ -2283,85 +2672,85 @@ function DashboardContent() {
               </button>
             </form>
           ) : (
-          <form onSubmit={handleLogin} className="space-y-4 text-xs">
-            {(loginError || authErrorParam) && (
-              <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 font-semibold flex items-center gap-2">
-                <AlertTriangle className="w-4 h-4 shrink-0" />
-                <span>
-                  {loginError ||
-                    (authErrorParam === "google_not_configured"
-                      ? "Google OAuth is not configured yet. Add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in .env."
-                      : authErrorParam === "google_unregistered"
-                        ? `Google email (${authEmailParam || ""}) is not registered in Team Logins. Ask the Owner to add this email first.`
-                        : authErrorParam === "account_disabled"
-                          ? "This login has been disabled by the Owner."
-                          : "Google sign-in failed. Please try again.")}
-                </span>
-              </div>
-            )}
+            <form onSubmit={handleLogin} className="space-y-4 text-xs">
+              {(loginError || authErrorParam) && (
+                <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 font-semibold flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 shrink-0" />
+                  <span>
+                    {loginError ||
+                      (authErrorParam === "google_not_configured"
+                        ? "Google OAuth is not configured yet. Add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in .env."
+                        : authErrorParam === "google_unregistered"
+                          ? `Google email (${authEmailParam || ""}) is not registered in Team Logins. Ask the Owner to add this email first.`
+                          : authErrorParam === "account_disabled"
+                            ? "This login has been disabled by the Owner."
+                            : "Google sign-in failed. Please try again.")}
+                  </span>
+                </div>
+              )}
 
-            <div>
-              <label className="block font-semibold text-slate-700 mb-1.5">Username / Email</label>
-              <input
-                required
-                type="text"
-                placeholder="e.g. owner@dammerz.in or supervisor@dammerz.in"
-                value={loginUsername}
-                onChange={(e) => setLoginUsername(e.target.value)}
-                className="w-full px-4 py-3 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900 text-sm"
-              />
-            </div>
-
-            <div>
-              <label className="block font-semibold text-slate-700 mb-1.5">Password</label>
-              <div className="relative">
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1.5">Username / Email</label>
                 <input
                   required
-                  type={showLoginPassword ? "text" : "password"}
-                  placeholder="Enter password"
-                  value={loginPassword}
-                  onChange={(e) => setLoginPassword(e.target.value)}
-                  className="w-full px-4 py-3 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900 text-sm pr-10"
+                  type="text"
+                  placeholder="e.g. owner@dammerz.in or supervisor@dammerz.in"
+                  value={loginUsername}
+                  onChange={(e) => setLoginUsername(e.target.value)}
+                  className="w-full px-4 py-3 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900 text-sm"
                 />
-                <button
-                  type="button"
-                  onClick={() => setShowLoginPassword(!showLoginPassword)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
-                >
-                  {showLoginPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                </button>
               </div>
-            </div>
 
-            <button
-              type="submit"
-              className="w-full py-3 rounded-xl bg-slate-900 text-white font-bold text-sm hover:bg-slate-800 transition shadow-sm flex items-center justify-center gap-2"
-            >
-              <KeyRound className="w-4 h-4" />
-              <span>Sign In to Workspace</span>
-            </button>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1.5">Password</label>
+                <div className="relative">
+                  <input
+                    required
+                    type={showLoginPassword ? "text" : "password"}
+                    placeholder="Enter password"
+                    value={loginPassword}
+                    onChange={(e) => setLoginPassword(e.target.value)}
+                    className="w-full px-4 py-3 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900 text-sm pr-10"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowLoginPassword(!showLoginPassword)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                  >
+                    {showLoginPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
 
-            <div className="relative py-1 flex items-center justify-center">
-              <div className="border-t border-slate-200 w-full" />
-              <span className="bg-white px-2.5 text-[10px] font-bold uppercase tracking-wider text-slate-400 shrink-0">
-                Or
-              </span>
-              <div className="border-t border-slate-200 w-full" />
-            </div>
+              <button
+                type="submit"
+                className="w-full py-3 rounded-xl bg-slate-900 text-white font-bold text-sm hover:bg-slate-800 transition shadow-sm flex items-center justify-center gap-2"
+              >
+                <KeyRound className="w-4 h-4" />
+                <span>Sign In to Workspace</span>
+              </button>
 
-            <a
-              href="/api/auth/google"
-              className="w-full py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 font-bold text-xs transition shadow-2xs flex items-center justify-center gap-2.5"
-            >
-              <svg className="w-4 h-4" viewBox="0 0 24 24" aria-hidden="true">
-                <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z" />
-                <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24z" />
-                <path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14z" />
-                <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96z" />
-              </svg>
-              <span>Continue with Google</span>
-            </a>
-          </form>
+              <div className="relative py-1 flex items-center justify-center">
+                <div className="border-t border-slate-200 w-full" />
+                <span className="bg-white px-2.5 text-[10px] font-bold uppercase tracking-wider text-slate-400 shrink-0">
+                  Or
+                </span>
+                <div className="border-t border-slate-200 w-full" />
+              </div>
+
+              <a
+                href="/api/auth/google"
+                className="w-full py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 font-bold text-xs transition shadow-2xs flex items-center justify-center gap-2.5"
+              >
+                <svg className="w-4 h-4" viewBox="0 0 24 24" aria-hidden="true">
+                  <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z" />
+                  <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24z" />
+                  <path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14z" />
+                  <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96z" />
+                </svg>
+                <span>Continue with Google</span>
+              </a>
+            </form>
           )}
 
           <div className="pt-4 border-t border-slate-100 space-y-2.5">
@@ -2745,7 +3134,7 @@ function DashboardContent() {
                   ["overview", "Home Overview"],
                   data.businessProfile?.accountType === "product_based" ? ["shops", "Shops & POS"] : ["sites", "Projects & Sites"],
                   ["inventory", "Warehouse & Stock"],
-                  ["sales", "Sales & Invoices"],
+                  ["sales", data.businessProfile?.accountType === "product_based" ? "Sales & Orders" : "Sales & Invoices"],
                   ["purchases", "Purchases & POs"],
                   ["staff", "Staff & Attendance"],
                   ["reports", "P&L Reports"],
@@ -2848,7 +3237,7 @@ function DashboardContent() {
                         }`}
                     >
                       <Warehouse className="w-4 h-4 text-amber-500" />
-                      <span>Warehouse &amp; Stock Ledger</span>
+                      <span>{isSimpleMode ? "Easy Stock Register" : "Warehouse & Stock Ledger"}</span>
                     </button>
                     <button
                       onClick={() => setActiveView("staff")}
@@ -2876,7 +3265,7 @@ function DashboardContent() {
                         }`}
                     >
                       <Receipt className="w-4 h-4" />
-                      <span>Sales &amp; GST Invoices</span>
+                      <span>{isSimpleMode ? "Bikri, Orders & Udhar" : "Sales, Orders & Invoices"}</span>
                     </button>
                     <button
                       onClick={() => setActiveView("purchases")}
@@ -2967,7 +3356,7 @@ function DashboardContent() {
                         }`}
                     >
                       <Warehouse className="w-4 h-4 text-amber-500" />
-                      <span>Site Material &amp; Stock</span>
+                      <span>{isSimpleMode ? "Easy Stock Register" : "Site Material & Stock"}</span>
                     </button>
                   </div>
                 </div>
@@ -3147,13 +3536,22 @@ function DashboardContent() {
                       <span>View P&amp;L Report</span>
                     </button>
                     {data.businessProfile?.accountType === "product_based" ? (
-                      <button
-                        onClick={() => setModalOpen("pos_bill")}
-                        className="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold shadow-sm hover:bg-slate-800 active:scale-95 transition whitespace-nowrap"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                        <span>New POS Bill</span>
-                      </button>
+                      <>
+                        <button
+                          onClick={() => setModalOpen("customer_order")}
+                          className="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold shadow-sm hover:bg-indigo-700 active:scale-95 transition whitespace-nowrap"
+                        >
+                          <ShoppingBag className="w-3.5 h-3.5" />
+                          <span>New Order</span>
+                        </button>
+                        <button
+                          onClick={() => setModalOpen("pos_bill")}
+                          className="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold shadow-sm hover:bg-slate-800 active:scale-95 transition whitespace-nowrap"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>New POS Bill</span>
+                        </button>
+                      </>
                     ) : (
                       <button
                         onClick={() => setModalOpen("site")}
@@ -3173,17 +3571,19 @@ function DashboardContent() {
                   </div>
                 </div>
 
-                {/* Metrics Row — Adapted to Service-Based vs Product-Based (All Clickable) */}
+                {/* Metrics Row — Adapted to Service-Based vs Product-Based & Small Local Easy Mode */}
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4">
                   <div
-                    onClick={() => setActiveView(data.businessProfile?.accountType === "product_based" ? "shops" : "sales")}
+                    onClick={() => setActiveView("sales")}
                     className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200/90 shadow-xs cursor-pointer hover:-translate-y-0.5 hover:shadow-md hover:border-emerald-300 active:scale-[0.98] transition-all group"
                   >
                     <div className="flex items-center justify-between gap-1.5">
                       <span className="text-[11px] sm:text-xs font-semibold text-slate-500 truncate">
-                        {data.businessProfile?.accountType === "product_based"
-                          ? "Sales & POS Revenue"
-                          : "Project Billing (Sales)"}
+                        {isSimpleMode
+                          ? "Bikri & Orders (Sales)"
+                          : data.businessProfile?.accountType === "product_based"
+                            ? "Sales, Orders & POS"
+                            : "Project Billing (Sales)"}
                       </span>
                       <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-xl bg-emerald-50 border border-emerald-100 flex items-center justify-center shrink-0">
                         <Receipt className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-emerald-600" />
@@ -3194,50 +3594,58 @@ function DashboardContent() {
                     </p>
                     <div className="flex items-center justify-between text-[10px] sm:text-[11px] text-emerald-700 font-semibold mt-2 pt-2 border-t border-slate-100 gap-1">
                       <span className="truncate">
-                        {data.businessProfile?.accountType === "product_based"
-                          ? `${data.sales.length} Invoices • ${(data.shopSales || []).length} POS`
-                          : `${data.sales.length} Client GST Invoices`}
+                        {isSimpleMode
+                          ? `${(data.customerOrders || []).length} Orders • ${data.sales.length + (data.shopSales || []).length} Bills`
+                          : data.businessProfile?.accountType === "product_based"
+                            ? `${(data.customerOrders || []).length} Orders • ${data.sales.length} Inv • ${(data.shopSales || []).length} POS`
+                            : `${data.sales.length} Client GST Invoices`}
                       </span>
                       <ArrowRight className="w-3.5 h-3.5 opacity-60 group-hover:translate-x-0.5 group-hover:opacity-100 transition shrink-0" />
                     </div>
                   </div>
 
                   <div
-                    onClick={() => setActiveView(data.businessProfile?.accountType === "product_based" ? "inventory" : "purchases")}
+                    onClick={() => setActiveView(isSimpleMode || data.businessProfile?.accountType === "product_based" ? "inventory" : "purchases")}
                     className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200/90 shadow-xs cursor-pointer hover:-translate-y-0.5 hover:shadow-md hover:border-blue-300 active:scale-[0.98] transition-all group"
                   >
                     <div className="flex items-center justify-between gap-1.5">
                       <span className="text-[11px] sm:text-xs font-semibold text-slate-500 truncate">
-                        {data.businessProfile?.accountType === "product_based"
-                          ? "Warehouse Stock Value"
-                          : "Subcontractor & POs"}
+                        {isSimpleMode
+                          ? "Stock Worth (Maal)"
+                          : data.businessProfile?.accountType === "product_based"
+                            ? "Warehouse Stock Value"
+                            : "Subcontractor & POs"}
                       </span>
                       <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-xl bg-blue-50 border border-blue-100 flex items-center justify-center shrink-0">
                         <ShoppingCart className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-blue-600" />
                       </div>
                     </div>
                     <p className="text-lg sm:text-2xl font-extrabold tracking-tight text-slate-950 mt-2 sm:mt-2.5 truncate">
-                      ₹{(data.businessProfile?.accountType === "product_based" ? totalInventoryValuationInr : totalPurchasesInr).toLocaleString("en-IN")}
+                      ₹{(isSimpleMode || data.businessProfile?.accountType === "product_based" ? totalInventoryValuationInr : totalPurchasesInr).toLocaleString("en-IN")}
                     </p>
                     <div className="flex items-center justify-between text-[10px] sm:text-[11px] text-blue-700 font-semibold mt-2 pt-2 border-t border-slate-100 gap-1">
                       <span className="truncate">
-                        {data.businessProfile?.accountType === "product_based"
-                          ? `${data.inventory.length} SKUs in Warehouses`
-                          : `${data.purchases.length} Purchase Orders`}
+                        {isSimpleMode
+                          ? `${data.inventory.length} Items • ${data.inventory.filter((i) => i.currentStock <= i.minThreshold).length} Low`
+                          : data.businessProfile?.accountType === "product_based"
+                            ? `${data.inventory.length} SKUs in Warehouses`
+                            : `${data.purchases.length} Purchase Orders`}
                       </span>
                       <ArrowRight className="w-3.5 h-3.5 opacity-60 group-hover:translate-x-0.5 group-hover:opacity-100 transition shrink-0" />
                     </div>
                   </div>
 
                   <div
-                    onClick={() => setActiveView(data.businessProfile?.accountType === "product_based" ? "purchases" : "reports")}
+                    onClick={() => setActiveView(isSimpleMode ? "sales" : data.businessProfile?.accountType === "product_based" ? "purchases" : "reports")}
                     className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200/90 shadow-xs cursor-pointer hover:-translate-y-0.5 hover:shadow-md hover:border-slate-300 active:scale-[0.98] transition-all group"
                   >
                     <div className="flex items-center justify-between gap-1.5">
                       <span className="text-[11px] sm:text-xs font-semibold text-slate-500 truncate">
-                        {data.businessProfile?.accountType === "product_based"
-                          ? "Restock Purchases (POs)"
-                          : "Net Project Margin"}
+                        {isSimpleMode
+                          ? "Lena Hai (Udhar)"
+                          : data.businessProfile?.accountType === "product_based"
+                            ? "Restock Purchases (POs)"
+                            : "Net Project Margin"}
                       </span>
                       <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-xl bg-slate-100 border border-slate-200 flex items-center justify-center shrink-0">
                         {grossProfitInr >= 0 ? (
@@ -3247,14 +3655,16 @@ function DashboardContent() {
                         )}
                       </div>
                     </div>
-                    <p className={`text-lg sm:text-2xl font-extrabold tracking-tight mt-2 sm:mt-2.5 truncate ${data.businessProfile?.accountType === "product_based" ? "text-slate-950" : grossProfitInr >= 0 ? "text-emerald-700" : "text-red-700"}`}>
-                      ₹{(data.businessProfile?.accountType === "product_based" ? totalPurchasesInr : grossProfitInr).toLocaleString("en-IN")}
+                    <p className={`text-lg sm:text-2xl font-extrabold tracking-tight mt-2 sm:mt-2.5 truncate ${isSimpleMode ? "text-amber-700" : data.businessProfile?.accountType === "product_based" ? "text-slate-950" : grossProfitInr >= 0 ? "text-emerald-700" : "text-red-700"}`}>
+                      ₹{(isSimpleMode ? totalDebtorsReceivablesInr : data.businessProfile?.accountType === "product_based" ? totalPurchasesInr : grossProfitInr).toLocaleString("en-IN")}
                     </p>
                     <div className="flex items-center justify-between text-[10px] sm:text-[11px] text-slate-600 font-semibold mt-2 pt-2 border-t border-slate-100 gap-1">
                       <span className="truncate">
-                        {data.businessProfile?.accountType === "product_based"
-                          ? `${data.purchases.length} Supplier POs`
-                          : "Detailed P&L Statement"}
+                        {isSimpleMode
+                          ? `Dena Hai: ₹${totalCreditorsPayablesInr.toLocaleString("en-IN")}`
+                          : data.businessProfile?.accountType === "product_based"
+                            ? `${data.purchases.length} Supplier POs`
+                            : "Detailed P&L Statement"}
                       </span>
                       <ArrowRight className="w-3.5 h-3.5 opacity-60 group-hover:translate-x-0.5 group-hover:opacity-100 transition shrink-0" />
                     </div>
@@ -3533,6 +3943,13 @@ function DashboardContent() {
                           <Plus className="w-3.5 h-3.5" />
                           <span>Add Shop / Depot</span>
                         </button>
+                        <button
+                          onClick={() => setModalOpen("warehouse")}
+                          className="text-xs text-amber-700 hover:underline font-semibold flex items-center gap-1"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>Add Warehouse</span>
+                        </button>
                       </div>
                     </div>
 
@@ -3588,13 +4005,22 @@ function DashboardContent() {
                   <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
                     <div className="flex items-center justify-between mb-4">
                       <h2 className="text-sm font-bold text-slate-900 uppercase tracking-wider">Active Projects Status</h2>
-                      <button
-                        onClick={() => setModalOpen("site")}
-                        className="text-xs text-blue-600 hover:underline font-semibold flex items-center gap-1"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                        <span>New Project</span>
-                      </button>
+                      <div className="flex items-center gap-3">
+                        <button
+                          onClick={() => setModalOpen("warehouse")}
+                          className="text-xs text-amber-700 hover:underline font-semibold flex items-center gap-1"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>Add Warehouse</span>
+                        </button>
+                        <button
+                          onClick={() => setModalOpen("site")}
+                          className="text-xs text-blue-600 hover:underline font-semibold flex items-center gap-1"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>New Project</span>
+                        </button>
+                      </div>
                     </div>
 
                     {data.sites.length === 0 ? (
@@ -3825,13 +4251,22 @@ function DashboardContent() {
                     <h1 className="text-2xl font-extrabold text-slate-950">Projects & Construction Sites</h1>
                     <p className="text-xs text-slate-500 mt-1">Manage sites, budgets, assigned engineers and completion milestones.</p>
                   </div>
-                  <button
-                    onClick={() => setModalOpen("site")}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold shadow-sm hover:bg-slate-800 transition"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>Add New Site</span>
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={() => setModalOpen("warehouse")}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-amber-200 bg-amber-50 text-amber-800 text-xs font-semibold hover:bg-amber-100 transition"
+                    >
+                      <Warehouse className="w-3.5 h-3.5" />
+                      <span>+ Add Warehouse</span>
+                    </button>
+                    <button
+                      onClick={() => setModalOpen("site")}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold shadow-sm hover:bg-slate-800 transition"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Add New Site</span>
+                    </button>
+                  </div>
                 </div>
 
                 {data.sites.length === 0 ? (
@@ -3910,13 +4345,20 @@ function DashboardContent() {
                       Manage building material depots, sanitaryware showrooms, hardware counters, and instant walk-in POS billing.
                     </p>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <button
                       onClick={() => setModalOpen("pos_bill")}
                       className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-semibold shadow-sm hover:bg-emerald-700 transition"
                     >
                       <Plus className="w-3.5 h-3.5" />
                       <span>+ New POS Counter Sale</span>
+                    </button>
+                    <button
+                      onClick={() => setModalOpen("warehouse")}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-amber-200 bg-amber-50 text-amber-800 text-xs font-semibold hover:bg-amber-100 transition"
+                    >
+                      <Warehouse className="w-3.5 h-3.5" />
+                      <span>+ Add Warehouse</span>
                     </button>
                     <button
                       onClick={() => setModalOpen("shop")}
@@ -4052,21 +4494,530 @@ function DashboardContent() {
               </div>
             )}
 
-            {/* 3B. WAREHOUSE & MULTI-LOCATION INVENTORY SUITE */}
-            {activeView === "inventory" && (
+            {/* 3B. WAREHOUSE & MULTI-LOCATION INVENTORY SUITE (WITH EASY MODE FOR SMALL LOCAL SHOPS) */}
+            {activeView === "inventory" && isSimpleMode && !showAdvancedInventory && (() => {
+              const easyItems = filteredInventory.filter((item) => {
+                const q = inventorySearch.trim().toLowerCase();
+                const matchesSearch = !q || item.name.toLowerCase().includes(q) || item.category.toLowerCase().includes(q);
+                const isLow = item.currentStock <= item.minThreshold || item.status !== "healthy";
+                return matchesSearch && (!inventoryLowOnly || isLow);
+              });
+              const lowCount = filteredInventory.filter((i) => i.currentStock <= i.minThreshold || i.status !== "healthy").length;
+
+              return (
+                <div className="space-y-5 max-w-6xl mx-auto">
+                  {/* Easy Header */}
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div>
+                      <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 text-[11px] font-bold border border-emerald-200 mb-1.5">
+                        <Package className="w-3.5 h-3.5 text-emerald-600" />
+                        <span>Easy Mode • Shop &amp; Godown Stock</span>
+                      </div>
+                      <h1 className="text-xl sm:text-2xl font-extrabold text-slate-950">Easy Stock Register</h1>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        Add items once, tap <b>+ / -</b> anytime goods come in or sell, and see low-stock alerts automatically.
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {lowCount > 0 && (
+                        <a
+                          href={`https://wa.me/?text=${encodeURIComponent(
+                            `📦 *Low Stock Reorder List (${data.businessProfile?.companyName || "Shop"})*\n` +
+                            filteredInventory
+                              .filter((i) => i.currentStock <= i.minThreshold)
+                              .map((i) => `• ${i.name}: ${i.currentStock} ${i.unit} left (Min: ${i.minThreshold})`)
+                              .join("\n")
+                          )}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-amber-200 bg-amber-50 text-amber-800 text-xs font-bold hover:bg-amber-100 transition"
+                        >
+                          <Smartphone className="w-3.5 h-3.5" />
+                          <span>Share Low Stock ({lowCount})</span>
+                        </a>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setShowAdvancedInventory(true)}
+                        className="px-3 py-2 rounded-xl border border-slate-200 bg-white text-slate-600 text-xs font-semibold hover:bg-slate-50 transition"
+                      >
+                        Full Warehouse View
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setModalOpen("warehouse")}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-amber-200 bg-amber-50 text-amber-800 text-xs font-bold hover:bg-amber-100 active:scale-95 transition"
+                      >
+                        <Warehouse className="w-3.5 h-3.5" />
+                        <span>+ Add Godown</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setModalOpen("inventory")}
+                        className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-bold shadow-sm hover:bg-slate-800 active:scale-95 transition"
+                      >
+                        <Plus className="w-4 h-4" />
+                        <span>Add New Item</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* 3 Plain-Language Summary Cards */}
+                  <div className="grid grid-cols-3 gap-2.5 sm:gap-4">
+                    <div
+                      onClick={() => setInventoryLowOnly(false)}
+                      className={`bg-white p-3.5 sm:p-5 rounded-2xl border shadow-xs cursor-pointer transition ${!inventoryLowOnly ? "border-slate-900 ring-1 ring-slate-900/10" : "border-slate-200"
+                        }`}
+                    >
+                      <span className="text-[11px] sm:text-xs font-semibold text-slate-500">Total Items</span>
+                      <p className="text-lg sm:text-2xl font-extrabold text-slate-950 mt-1">{filteredInventory.length}</p>
+                      <p className="text-[10px] sm:text-[11px] text-slate-500 mt-0.5 hidden sm:block">All items in your shop</p>
+                    </div>
+
+                    <div
+                      onClick={() => setInventoryLowOnly(!inventoryLowOnly)}
+                      className={`p-3.5 sm:p-5 rounded-2xl border shadow-xs cursor-pointer transition ${inventoryLowOnly
+                        ? "bg-amber-50 border-amber-500 ring-1 ring-amber-400"
+                        : lowCount > 0
+                          ? "bg-amber-50/60 border-amber-200"
+                          : "bg-white border-slate-200"
+                        }`}
+                    >
+                      <span className="text-[11px] sm:text-xs font-semibold text-amber-900">Low Stock Alert</span>
+                      <p className={`text-lg sm:text-2xl font-extrabold mt-1 ${lowCount > 0 ? "text-amber-700" : "text-emerald-700"}`}>
+                        {lowCount}
+                      </p>
+                      <p className="text-[10px] sm:text-[11px] text-amber-800 mt-0.5 hidden sm:block">
+                        {inventoryLowOnly ? "Showing low stock only" : "Tap to filter low stock"}
+                      </p>
+                    </div>
+
+                    <div className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 shadow-xs">
+                      <span className="text-[11px] sm:text-xs font-semibold text-slate-500">Stock Value</span>
+                      <p className="text-lg sm:text-2xl font-extrabold text-slate-950 mt-1 truncate">
+                        ₹{filteredInventory.reduce((acc, i) => acc + i.currentStock * i.unitCost, 0).toLocaleString("en-IN")}
+                      </p>
+                      <p className="text-[10px] sm:text-[11px] text-slate-500 mt-0.5 hidden sm:block">
+                        {selectedWarehouseFilter === "all" ? "Total goods worth" : "In selected godown"}
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Quick Hinglish / Voice Stock Entry Bar */}
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const raw = easyQuickStockCmd.trim();
+                      if (!raw) return;
+                      const match = raw.match(/([+-]?\d+)\s*(?:bags?|pcs?|pieces?|kg|tons?|boxes?|buckets?|units?)?\s+(.+)/i);
+                      if (match) {
+                        const rawNum = Number(match[1]);
+                        const isOut = /\b(sold|bik|bika|out|minus|nikala|kam)\b/i.test(raw);
+                        const qtyDelta = rawNum < 0 ? rawNum : isOut ? -Math.abs(rawNum) : Math.abs(rawNum);
+                        const itemQuery = match[2]
+                          .replace(/\b(aaya|receive|received|added|sold|bik|bika|out|stock|mein|me|from|ka)\b/gi, "")
+                          .trim()
+                          .toLowerCase();
+                        const matched = filteredInventory.find((i) =>
+                          i.name.toLowerCase().includes(itemQuery) || itemQuery.includes(i.name.toLowerCase().split(" ")[0])
+                        );
+                        if (matched) {
+                          handleQuickAdjustStock(matched.id, qtyDelta);
+                          setEasyQuickStockCmd("");
+                          return;
+                        }
+                      }
+                      setChatInput(raw);
+                      setActiveView("ai_chat");
+                      setEasyQuickStockCmd("");
+                    }}
+                    className="bg-gradient-to-r from-emerald-50 to-slate-50 rounded-2xl border border-emerald-200/80 p-3 flex items-center gap-2 text-xs shadow-xs"
+                  >
+                    <Mic className="w-4 h-4 text-emerald-700 shrink-0" />
+                    <input
+                      type="text"
+                      value={easyQuickStockCmd}
+                      onChange={(e) => setEasyQuickStockCmd(e.target.value)}
+                      placeholder="Fast Stock Update: type e.g. '50 bags UltraTech' or '10 Cement sold'..."
+                      className="flex-1 min-w-0 bg-white px-3.5 py-2 rounded-xl border border-emerald-200/90 text-xs focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                    />
+                    <button
+                      type="submit"
+                      className="px-3.5 py-2 rounded-xl bg-emerald-700 text-white font-bold hover:bg-emerald-800 active:scale-95 transition shrink-0"
+                    >
+                      Update
+                    </button>
+                  </form>
+
+                  {/* Godown / Warehouse Quick Filter Pills */}
+                  {((data.warehouses || []).length > 0 || selectedWarehouseFilter !== "all") && (
+                    <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5 text-xs">
+                      <span className="text-[11px] font-bold text-slate-500 shrink-0 flex items-center gap-1">
+                        <Warehouse className="w-3.5 h-3.5 text-amber-600" />
+                        <span>Godown:</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedWarehouseFilter("all")}
+                        className={`px-3 py-1.5 rounded-full font-bold whitespace-nowrap shrink-0 transition ${selectedWarehouseFilter === "all"
+                          ? "bg-slate-900 text-white shadow-xs"
+                          : "bg-white border border-slate-200 text-slate-600 hover:bg-slate-50"
+                          }`}
+                      >
+                        All Godowns
+                      </button>
+                      {(data.warehouses || []).map((wh) => (
+                        <button
+                          key={wh.id}
+                          type="button"
+                          onClick={() => setSelectedWarehouseFilter(selectedWarehouseFilter === wh.id ? "all" : wh.id)}
+                          className={`px-3 py-1.5 rounded-full font-bold whitespace-nowrap shrink-0 transition ${selectedWarehouseFilter === wh.id
+                            ? "bg-amber-600 text-white shadow-xs"
+                            : "bg-white border border-slate-200 text-slate-700 hover:border-amber-300"
+                            }`}
+                        >
+                          {wh.name} ({wh.code})
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        onClick={() => setModalOpen("warehouse")}
+                        className="px-3 py-1.5 rounded-full border border-dashed border-amber-400 bg-amber-50/70 text-amber-800 font-bold whitespace-nowrap shrink-0 hover:bg-amber-100 transition"
+                      >
+                        + New Godown
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Search + One-Tap Starter Templates */}
+                  <div className="bg-white rounded-2xl border border-slate-200 p-3.5 sm:p-4 shadow-xs space-y-3">
+                    <div className="flex flex-col sm:flex-row gap-2.5">
+                      <div className="relative flex-1">
+                        <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                        <input
+                          type="text"
+                          value={inventorySearch}
+                          onChange={(e) => setInventorySearch(e.target.value)}
+                          placeholder="Search item name (e.g. Cement, Paint, Pipe, Steel)..."
+                          className="w-full pl-9 pr-3.5 py-2.5 rounded-xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-slate-900"
+                        />
+                      </div>
+                      <div className="flex items-center gap-1.5 bg-slate-100 p-1 rounded-xl text-xs font-bold shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setInventoryLowOnly(false)}
+                          className={`px-3 py-1.5 rounded-lg transition ${!inventoryLowOnly ? "bg-white text-slate-950 shadow-xs" : "text-slate-600"}`}
+                        >
+                          All ({filteredInventory.length})
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setInventoryLowOnly(true)}
+                          className={`px-3 py-1.5 rounded-lg transition ${inventoryLowOnly ? "bg-amber-500 text-white shadow-xs" : "text-slate-600"}`}
+                        >
+                          Low Stock ({lowCount})
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar text-[11px] pt-0.5">
+                      <span className="text-slate-400 font-semibold shrink-0">Quick Add:</span>
+                      {[
+                        { name: "UltraTech Cement 50kg", category: "Cement", unit: "Bags", unitCost: "390", minThreshold: "20" },
+                        { name: "TMT Steel Bar", category: "Steel", unit: "Kg", unitCost: "65", minThreshold: "100" },
+                        { name: "Red Bricks (A-Class)", category: "Bricks", unit: "Pcs", unitCost: "8", minThreshold: "500" },
+                        { name: "PVC Water Pipe 1-inch", category: "Plumbing", unit: "Pcs", unitCost: "145", minThreshold: "15" },
+                        { name: "Exterior Paint 20L", category: "Equipment", unit: "Buckets", unitCost: "2450", minThreshold: "5" },
+                      ].map((tpl) => (
+                        <button
+                          key={tpl.name}
+                          type="button"
+                          onClick={() => {
+                            setInventoryForm({
+                              siteId: "",
+                              name: tpl.name,
+                              category: tpl.category,
+                              unit: tpl.unit,
+                              currentStock: "",
+                              minThreshold: tpl.minThreshold,
+                              unitCost: tpl.unitCost,
+                            });
+                            setModalOpen("inventory");
+                          }}
+                          className="px-2.5 py-1 rounded-full bg-slate-50 border border-slate-200 text-slate-700 hover:bg-slate-100 font-semibold whitespace-nowrap shrink-0"
+                        >
+                          + {tpl.name}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Easy Stock Cards Grid */}
+                  {easyItems.length === 0 ? (
+                    <div className="bg-white rounded-2xl border border-dashed border-slate-200 p-10 text-center space-y-3">
+                      <Package className="w-10 h-10 text-slate-400 mx-auto" />
+                      <h3 className="font-bold text-slate-900 text-base">
+                        {inventoryLowOnly ? "No Low Stock Items!" : "Your Stock List is Empty"}
+                      </h3>
+                      <p className="text-xs text-slate-500 max-w-sm mx-auto">
+                        {inventoryLowOnly
+                          ? "All your items have healthy stock right now."
+                          : "Tap Add New Item or use a Quick Add button above to start tracking your shop's stock in seconds."}
+                      </p>
+                      {!inventoryLowOnly && (
+                        <button
+                          type="button"
+                          onClick={() => setModalOpen("inventory")}
+                          className="px-5 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-bold hover:bg-slate-800 shadow-sm"
+                        >
+                          + Add First Item
+                        </button>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                      {easyItems.map((item) => {
+                        const isOut = item.currentStock === 0;
+                        const isLow = !isOut && (item.currentStock <= item.minThreshold || item.status === "low_stock");
+                        const customVal = easyStockCustomDelta[item.id] ?? "";
+                        return (
+                          <div
+                            key={item.id}
+                            className={`bg-white rounded-2xl border p-4 shadow-xs flex flex-col justify-between gap-3.5 transition ${isOut
+                              ? "border-red-300 bg-red-50/20"
+                              : isLow
+                                ? "border-amber-300 bg-amber-50/20"
+                                : "border-slate-200"
+                              }`}
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-slate-100 text-slate-600">
+                                    {item.category}
+                                  </span>
+                                  {isOut ? (
+                                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-red-100 text-red-700 border border-red-200">
+                                      Out of Stock
+                                    </span>
+                                  ) : isLow ? (
+                                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200">
+                                      Low Stock (Min {item.minThreshold})
+                                    </span>
+                                  ) : (
+                                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                      In Stock
+                                    </span>
+                                  )}
+                                </div>
+                                <h3 className="font-extrabold text-slate-950 text-sm mt-1.5 truncate">{item.name}</h3>
+                                <p className="text-[11px] text-slate-500 truncate">{item.warehouseName || item.siteName}</p>
+                              </div>
+                              {userRole === "owner" && (
+                                <div className="flex items-center gap-1 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      if (editingInventoryId === item.id) {
+                                        setEditingInventoryId(null);
+                                      } else {
+                                        setEditingInventoryId(item.id);
+                                        setInventoryEditForm({
+                                          unitCost: String(item.unitCost),
+                                          minThreshold: String(item.minThreshold),
+                                        });
+                                      }
+                                    }}
+                                    title="Edit Price & Min Alert"
+                                    className="p-1.5 rounded-lg text-slate-400 hover:text-blue-600 hover:bg-blue-50 transition"
+                                  >
+                                    <Pencil className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteInventoryItem(item.id, item.name)}
+                                    title="Delete Item"
+                                    className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 transition"
+                                  >
+                                    <Trash2 className="w-4 h-4" />
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+
+                            {editingInventoryId === item.id && (
+                              <div className="p-2.5 rounded-xl bg-blue-50/70 border border-blue-200 space-y-2 text-[11px]">
+                                <div className="grid grid-cols-2 gap-2">
+                                  <div>
+                                    <label className="font-bold text-slate-700 block mb-0.5">Rate (₹/{item.unit})</label>
+                                    <input
+                                      type="number"
+                                      value={inventoryEditForm.unitCost}
+                                      onChange={(e) =>
+                                        setInventoryEditForm((prev) => ({ ...prev, unitCost: e.target.value }))
+                                      }
+                                      className="w-full px-2.5 py-1.5 rounded-lg border border-blue-200 bg-white font-bold"
+                                    />
+                                  </div>
+                                  <div>
+                                    <label className="font-bold text-slate-700 block mb-0.5">Min Alert</label>
+                                    <input
+                                      type="number"
+                                      value={inventoryEditForm.minThreshold}
+                                      onChange={(e) =>
+                                        setInventoryEditForm((prev) => ({ ...prev, minThreshold: e.target.value }))
+                                      }
+                                      className="w-full px-2.5 py-1.5 rounded-lg border border-blue-200 bg-white font-bold"
+                                    />
+                                  </div>
+                                </div>
+                                <div className="flex justify-end gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditingInventoryId(null)}
+                                    className="px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-slate-600 font-semibold"
+                                  >
+                                    Cancel
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleSaveInventoryEdit(item.id)}
+                                    className="px-2.5 py-1 rounded-lg bg-blue-600 text-white font-bold"
+                                  >
+                                    Save Rate
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+
+                            <div className="flex items-baseline justify-between px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200/80">
+                              <div>
+                                <span className="text-[10px] font-bold uppercase text-slate-400 block">Available</span>
+                                <span className={`text-xl font-black ${isOut ? "text-red-600" : isLow ? "text-amber-700" : "text-slate-950"}`}>
+                                  {item.currentStock} <span className="text-xs font-bold text-slate-600">{item.unit}</span>
+                                </span>
+                              </div>
+                              <div className="text-right">
+                                <span className="text-[10px] font-bold uppercase text-slate-400 block">
+                                  ₹{item.unitCost.toLocaleString("en-IN")} / {item.unit}
+                                </span>
+                                <span className="text-xs font-extrabold text-slate-800">
+                                  Worth ₹{(item.currentStock * item.unitCost).toLocaleString("en-IN")}
+                                </span>
+                              </div>
+                            </div>
+
+                            {/* One-Tap Quick Stock In / Out Buttons */}
+                            <div className="space-y-2">
+                              <div className="grid grid-cols-4 gap-1.5 text-xs font-bold">
+                                <button
+                                  type="button"
+                                  onClick={() => handleQuickAdjustStock(item.id, -10)}
+                                  className="py-2 rounded-xl border border-red-200 bg-red-50/70 text-red-700 hover:bg-red-100 active:scale-95 transition"
+                                >
+                                  -10
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleQuickAdjustStock(item.id, -1)}
+                                  className="py-2 rounded-xl border border-slate-200 bg-slate-50 text-slate-800 hover:bg-slate-100 active:scale-95 transition"
+                                >
+                                  -1
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleQuickAdjustStock(item.id, 1)}
+                                  className="py-2 rounded-xl border border-emerald-200 bg-emerald-50/80 text-emerald-700 hover:bg-emerald-100 active:scale-95 transition"
+                                >
+                                  +1
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleQuickAdjustStock(item.id, 10)}
+                                  className="py-2 rounded-xl border border-emerald-300 bg-emerald-600 text-white hover:bg-emerald-700 active:scale-95 transition"
+                                >
+                                  +10
+                                </button>
+                              </div>
+
+                              {/* Inline Custom Qty Adjuster */}
+                              <div className="flex items-center gap-1.5 text-xs">
+                                <input
+                                  type="number"
+                                  min="1"
+                                  placeholder="Enter qty..."
+                                  value={customVal}
+                                  onChange={(e) =>
+                                    setEasyStockCustomDelta((prev) => ({ ...prev, [item.id]: e.target.value }))
+                                  }
+                                  className="flex-1 min-w-0 px-3 py-1.5 rounded-xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-slate-900"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const amt = Math.abs(Number(customVal) || 0);
+                                    if (!amt) return;
+                                    handleQuickAdjustStock(item.id, amt);
+                                    setEasyStockCustomDelta((prev) => ({ ...prev, [item.id]: "" }));
+                                  }}
+                                  className="px-3 py-1.5 rounded-xl bg-slate-900 text-white font-bold hover:bg-slate-800 active:scale-95 transition shrink-0"
+                                >
+                                  + Stock In
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const amt = Math.abs(Number(customVal) || 0);
+                                    if (!amt) return;
+                                    handleQuickAdjustStock(item.id, -amt);
+                                    setEasyStockCustomDelta((prev) => ({ ...prev, [item.id]: "" }));
+                                  }}
+                                  className="px-3 py-1.5 rounded-xl border border-red-200 bg-red-50 text-red-700 font-bold hover:bg-red-100 active:scale-95 transition shrink-0"
+                                >
+                                  - Sold
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
+            {activeView === "inventory" && (!isSimpleMode || showAdvancedInventory) && (
               <div className="space-y-6 max-w-7xl mx-auto">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                   <div>
                     <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-50 text-amber-800 text-xs font-bold border border-amber-200 mb-2">
                       <Warehouse className="w-3.5 h-3.5 text-amber-600" />
-                      Multi-Location Logistics & Yard Management
+                      Multi-Location Logistics &amp; Yard Management
                     </div>
-                    <h1 className="text-2xl font-extrabold text-slate-950">Warehouse & Stock Inventory</h1>
+                    <h1 className="text-2xl font-extrabold text-slate-950">Warehouse &amp; Stock Inventory</h1>
                     <p className="text-xs text-slate-500 mt-1">
-                      Central Stockyards (Hubs) $\leftrightarrow$ Site Stores (Spokes) $\leftrightarrow$ Retail Shops. Track stock transfers (MTN), GRN QC, and Issue Slips (MIS).
+                      Central Stockyards (Hubs) ↔ Site Stores (Spokes) ↔ Retail Shops. Track stock transfers (MTN), GRN QC, and Issue Slips (MIS).
                     </p>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {isSimpleMode && (
+                      <button
+                        type="button"
+                        onClick={() => setShowAdvancedInventory(false)}
+                        className="px-3 py-2 rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-800 text-xs font-bold hover:bg-emerald-100 transition"
+                      >
+                        ← Back to Easy Stock Mode
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setModalOpen("warehouse")}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-amber-300 bg-amber-50 text-amber-900 text-xs font-bold shadow-xs hover:bg-amber-100 transition"
+                    >
+                      <Warehouse className="w-3.5 h-3.5" />
+                      <span>+ Add Warehouse</span>
+                    </button>
                     {inventoryTab === "stock" && (
                       <button
                         onClick={() => setModalOpen("inventory")}
@@ -4113,10 +5064,14 @@ function DashboardContent() {
                     <p className="text-2xl font-bold text-slate-950 mt-1">₹{totalInventoryValuationInr.toLocaleString("en-IN")}</p>
                     <p className="text-[11px] text-slate-500 mt-1">Valued at Weighted Average Cost (WAC)</p>
                   </div>
-                  <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
-                    <span className="text-xs font-semibold text-slate-500">Central Hubs & Yards</span>
-                    <p className="text-2xl font-bold text-slate-950 mt-1">{data.warehouses?.length || 3} Locations</p>
-                    <p className="text-[11px] text-slate-500 mt-1">Hubs, Stores & Outlets</p>
+                  <div
+                    onClick={() => setInventoryTab("warehouses")}
+                    className={`bg-white p-5 rounded-2xl border shadow-sm cursor-pointer transition hover:-translate-y-0.5 hover:border-amber-400 ${inventoryTab === "warehouses" ? "border-amber-500 ring-1 ring-amber-400/40" : "border-slate-200"
+                      }`}
+                  >
+                    <span className="text-xs font-semibold text-slate-500">Central Hubs &amp; Yards</span>
+                    <p className="text-2xl font-bold text-slate-950 mt-1">{data.warehouses?.length || 0} Locations</p>
+                    <p className="text-[11px] text-amber-700 font-semibold mt-1">Click to view or add warehouses →</p>
                   </div>
                   <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
                     <span className="text-xs font-semibold text-slate-500">In-Transit Transfers</span>
@@ -4136,37 +5091,84 @@ function DashboardContent() {
                 <div className="flex items-center gap-2 border-b border-slate-200 pb-2 overflow-x-auto text-xs font-semibold">
                   <button
                     onClick={() => setInventoryTab("stock")}
-                    className={`px-3 py-1.5 rounded-lg transition ${inventoryTab === "stock" ? "bg-slate-900 text-white shadow-sm" : "text-slate-600 hover:bg-slate-100"
+                    className={`px-3 py-1.5 rounded-lg whitespace-nowrap transition ${inventoryTab === "stock" ? "bg-slate-900 text-white shadow-sm" : "text-slate-600 hover:bg-slate-100"
                       }`}
                   >
                     1. Multi-Location Stock Ledger
                   </button>
                   <button
-                    onClick={() => setInventoryTab("transfers")}
-                    className={`px-3 py-1.5 rounded-lg transition ${inventoryTab === "transfers" ? "bg-slate-900 text-white shadow-sm" : "text-slate-600 hover:bg-slate-100"
+                    onClick={() => setInventoryTab("warehouses")}
+                    className={`px-3 py-1.5 rounded-lg whitespace-nowrap transition ${inventoryTab === "warehouses" ? "bg-amber-600 text-white shadow-sm" : "text-slate-600 hover:bg-slate-100"
                       }`}
                   >
-                    2. Material Stock Transfers (MTN / STO)
+                    2. Warehouses &amp; Godowns ({(data.warehouses || []).length})
+                  </button>
+                  <button
+                    onClick={() => setInventoryTab("transfers")}
+                    className={`px-3 py-1.5 rounded-lg whitespace-nowrap transition ${inventoryTab === "transfers" ? "bg-slate-900 text-white shadow-sm" : "text-slate-600 hover:bg-slate-100"
+                      }`}
+                  >
+                    3. Material Stock Transfers (MTN / STO)
                   </button>
                   <button
                     onClick={() => setInventoryTab("grn")}
-                    className={`px-3 py-1.5 rounded-lg transition ${inventoryTab === "grn" ? "bg-slate-900 text-white shadow-sm" : "text-slate-600 hover:bg-slate-100"
+                    className={`px-3 py-1.5 rounded-lg whitespace-nowrap transition ${inventoryTab === "grn" ? "bg-slate-900 text-white shadow-sm" : "text-slate-600 hover:bg-slate-100"
                       }`}
                   >
-                    3. Goods Receipt Notes (GRN)
+                    4. Goods Receipt Notes (GRN)
                   </button>
                   <button
                     onClick={() => setInventoryTab("issues")}
-                    className={`px-3 py-1.5 rounded-lg transition ${inventoryTab === "issues" ? "bg-slate-900 text-white shadow-sm" : "text-slate-600 hover:bg-slate-100"
+                    className={`px-3 py-1.5 rounded-lg whitespace-nowrap transition ${inventoryTab === "issues" ? "bg-slate-900 text-white shadow-sm" : "text-slate-600 hover:bg-slate-100"
                       }`}
                   >
-                    4. Material Issue Slips (MIS)
+                    5. Material Issue Slips (MIS)
                   </button>
                 </div>
 
                 {/* TAB 1: MULTI-LOCATION STOCK LEDGER */}
                 {inventoryTab === "stock" && (
                   <div className="space-y-4">
+                    {((data.warehouses || []).length > 0 || selectedWarehouseFilter !== "all") && (
+                      <div className="bg-white rounded-2xl border border-slate-200 p-3 flex flex-wrap items-center justify-between gap-2 text-xs shadow-2xs">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-bold text-slate-600 mr-1 flex items-center gap-1">
+                            <Warehouse className="w-3.5 h-3.5 text-amber-600" />
+                            <span>Filter Warehouse:</span>
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setSelectedWarehouseFilter("all")}
+                            className={`px-2.5 py-1 rounded-lg font-semibold transition ${selectedWarehouseFilter === "all"
+                              ? "bg-slate-900 text-white"
+                              : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                              }`}
+                          >
+                            All Locations
+                          </button>
+                          {(data.warehouses || []).map((wh) => (
+                            <button
+                              key={wh.id}
+                              type="button"
+                              onClick={() => setSelectedWarehouseFilter(selectedWarehouseFilter === wh.id ? "all" : wh.id)}
+                              className={`px-2.5 py-1 rounded-lg font-semibold transition ${selectedWarehouseFilter === wh.id
+                                ? "bg-amber-600 text-white"
+                                : "bg-slate-100 text-slate-700 hover:bg-amber-50 hover:text-amber-800"
+                                }`}
+                            >
+                              {wh.name} ({wh.code})
+                            </button>
+                          ))}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setModalOpen("warehouse")}
+                          className="px-2.5 py-1 rounded-lg border border-amber-300 bg-amber-50 text-amber-900 font-bold hover:bg-amber-100 transition"
+                        >
+                          + New Warehouse
+                        </button>
+                      </div>
+                    )}
                     {filteredInventory.length === 0 ? (
                       <div className="bg-white rounded-2xl border border-dashed border-slate-200 p-12 text-center">
                         <Package className="w-10 h-10 text-slate-400 mx-auto mb-3" />
@@ -4250,7 +5252,132 @@ function DashboardContent() {
                   </div>
                 )}
 
-                {/* TAB 2: MATERIAL STOCK TRANSFERS (MTN) */}
+                {/* TAB 2: WAREHOUSES & GODOWNS DIRECTORY */}
+                {inventoryTab === "warehouses" && (
+                  <div className="space-y-4">
+                    <div className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
+                      <div>
+                        <h3 className="font-bold text-slate-900 text-sm">Central Warehouses, Stockyards &amp; Site Godowns</h3>
+                        <p className="text-xs text-slate-500 mt-0.5">
+                          Create hubs or godowns, track storage capacity, and assign inventory directly to any warehouse.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setModalOpen("warehouse")}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold shadow-sm hover:bg-slate-800 transition shrink-0"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>+ Add New Warehouse</span>
+                      </button>
+                    </div>
+
+                    {(data.warehouses || []).length === 0 ? (
+                      <div className="bg-white rounded-2xl border border-dashed border-slate-200 p-12 text-center">
+                        <Warehouse className="w-10 h-10 text-amber-500 mx-auto mb-3" />
+                        <h3 className="font-bold text-slate-900 text-base">No Warehouses or Godowns Added Yet</h3>
+                        <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
+                          Add your central warehouse, stockyard, or site store shed so your team can assign stock and log MTN transfers accurately.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => setModalOpen("warehouse")}
+                          className="mt-4 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold hover:bg-slate-800"
+                        >
+                          + Add First Warehouse
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-5">
+                        {(data.warehouses || []).map((wh) => {
+                          const whItems = data.inventory.filter(
+                            (item) => item.warehouseId === wh.id || item.warehouseName === wh.name || item.siteName === wh.name
+                          );
+                          const whValuation = whItems.reduce((acc, item) => acc + item.currentStock * item.unitCost, 0);
+                          return (
+                            <div
+                              key={wh.id}
+                              className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm flex flex-col justify-between gap-4 hover:border-amber-300 transition"
+                            >
+                              <div>
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="text-[11px] font-bold px-2.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 font-mono">
+                                    {wh.code}
+                                  </span>
+                                  <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 capitalize">
+                                    {wh.type === "central_hub" ? "Central Hub / Godown" : "Site Store / Shed"}
+                                  </span>
+                                </div>
+                                <h3 className="font-bold text-slate-950 text-base mt-3">{wh.name}</h3>
+                                <p className="text-xs text-slate-500 mt-1 flex items-center gap-1.5">
+                                  <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                                  <span>{wh.location}, {wh.city}</span>
+                                </p>
+
+                                <div className="mt-4 pt-3 border-t border-slate-100 grid grid-cols-2 gap-2 text-xs">
+                                  <div className="p-2.5 rounded-xl bg-slate-50">
+                                    <span className="text-[10px] text-slate-500 block">Stock SKUs</span>
+                                    <b className="text-slate-900">{whItems.length} Items</b>
+                                  </div>
+                                  <div className="p-2.5 rounded-xl bg-slate-50">
+                                    <span className="text-[10px] text-slate-500 block">Stock Value</span>
+                                    <b className="text-emerald-700">₹{whValuation.toLocaleString("en-IN")}</b>
+                                  </div>
+                                </div>
+
+                                <div className="mt-3 space-y-1 text-xs text-slate-600">
+                                  <p className="flex items-center gap-1.5">
+                                    <User className="w-3.5 h-3.5 text-slate-400" />
+                                    <span>In-Charge: <b>{wh.managerName}</b></span>
+                                  </p>
+                                  <p className="flex items-center gap-1.5">
+                                    <Phone className="w-3.5 h-3.5 text-slate-400" />
+                                    <span>{wh.contactPhone} • <b>{Number(wh.capacitySqft || 0).toLocaleString("en-IN")} sq.ft</b></span>
+                                  </p>
+                                </div>
+                              </div>
+
+                              <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-2 text-xs">
+                                <div className="flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setSelectedWarehouseFilter(wh.id);
+                                      setInventoryTab("stock");
+                                    }}
+                                    className="px-3 py-1.5 rounded-lg bg-slate-900 text-white font-semibold hover:bg-slate-800 transition"
+                                  >
+                                    View Stock
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setInventoryForm((prev) => ({ ...prev, siteId: `wh:${wh.id}` }));
+                                      setModalOpen("inventory");
+                                    }}
+                                    className="px-2.5 py-1.5 rounded-lg border border-amber-200 bg-amber-50 text-amber-800 font-semibold hover:bg-amber-100 transition"
+                                  >
+                                    + Stock
+                                  </button>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteWarehouse(wh.id, wh.name)}
+                                  title="Delete Warehouse"
+                                  className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 transition"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* TAB 3: MATERIAL STOCK TRANSFERS (MTN) */}
                 {inventoryTab === "transfers" && (
                   <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto shadow-sm">
                     <div className="p-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
@@ -4648,107 +5775,42 @@ function DashboardContent() {
               </div>
             )}
 
-            {/* 5. SALES & INVOICES */}
+            {/* 5. SALES, CUSTOMER ORDERS & POS + LENA HAI (UDHAR) */}
             {activeView === "sales" && (
-              <div className="space-y-6 max-w-7xl mx-auto">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <h1 className="text-2xl font-extrabold text-slate-950">Sales & Client GST Invoices</h1>
-                    <p className="text-xs text-slate-500 mt-1">Manage project billing, running account (RA) bills, and 18% GST reconciliation.</p>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <button
-                      onClick={exportSalesCSV}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-slate-200 text-slate-800 text-xs font-semibold shadow-xs hover:bg-slate-50 transition"
-                    >
-                      <Download className="w-3.5 h-3.5 text-blue-600" />
-                      <span>Export CSV</span>
-                    </button>
-                    <button
-                      onClick={() => setModalOpen("sale")}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold shadow-sm hover:bg-slate-800 transition"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      <span>Generate Invoice</span>
-                    </button>
-                  </div>
-                </div>
-
-                {data.sales.length === 0 ? (
-                  <div className="bg-white rounded-2xl border border-dashed border-slate-200 p-12 text-center">
-                    <Receipt className="w-10 h-10 text-slate-400 mx-auto mb-3" />
-                    <h3 className="font-bold text-slate-900 text-base">No Client Invoices Logged</h3>
-                    <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
-                      Create GST invoices for clients, track running bill milestones and payment receipts.
-                    </p>
-                    <button
-                      onClick={() => setModalOpen("sale")}
-                      className="mt-4 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
-                    >
-                      + Create First Invoice
-                    </button>
-                  </div>
-                ) : (
-                  <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto shadow-sm">
-                    <table className="w-full text-left text-xs">
-                      <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase tracking-wider font-semibold">
-                        <tr>
-                          <th className="px-5 py-3.5">Invoice #</th>
-                          <th className="px-5 py-3.5">Client Name</th>
-                          <th className="px-5 py-3.5">Site</th>
-                          <th className="px-5 py-3.5">Base Amount</th>
-                          <th className="px-5 py-3.5">GST (18%)</th>
-                          <th className="px-5 py-3.5">Total Amount</th>
-                          <th className="px-5 py-3.5">Payment Status</th>
-                          <th className="px-5 py-3.5 text-right">Actions</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100 text-slate-700">
-                        {data.sales.map((sale) => (
-                          <tr key={sale.id} className="hover:bg-slate-50/70 transition">
-                            <td className="px-5 py-4 font-mono font-bold text-slate-900">{sale.invoiceNumber}</td>
-                            <td className="px-5 py-4 font-bold text-slate-950">{sale.clientName}</td>
-                            <td className="px-5 py-4">{sale.siteName}</td>
-                            <td className="px-5 py-4">₹{sale.amount.toLocaleString("en-IN")}</td>
-                            <td className="px-5 py-4 text-slate-500">₹{sale.taxGst.toLocaleString("en-IN")}</td>
-                            <td className="px-5 py-4 font-extrabold text-slate-950">
-                              ₹{sale.totalAmount.toLocaleString("en-IN")}
-                            </td>
-                            <td className="px-5 py-4">
-                              <span
-                                className={`px-2 py-0.5 rounded-full font-semibold capitalize ${sale.paymentStatus === "paid"
-                                  ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                                  : "bg-amber-50 text-amber-700 border border-amber-200"
-                                  }`}
-                              >
-                                {sale.paymentStatus}
-                              </span>
-                            </td>
-                            <td className="px-5 py-4 text-right">
-                              <button
-                                onClick={() => setSelectedInvoiceForBill(sale)}
-                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-blue-50 text-blue-700 font-semibold border border-blue-200 hover:bg-blue-100 transition shadow-2xs"
-                              >
-                                <Printer className="w-3 h-3" />
-                                <span>View Tax Bill</span>
-                              </button>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </div>
+              <SalesOrdersView
+                data={data}
+                isSimpleMode={isSimpleMode}
+                isProductBased={data.businessProfile?.accountType === "product_based"}
+                salesTab={salesTab}
+                setSalesTab={setSalesTab}
+                setModalOpen={setModalOpen}
+                totalSalesInr={totalSalesInr}
+                totalDebtorsReceivablesInr={totalDebtorsReceivablesInr}
+                exportSalesCSV={exportSalesCSV}
+                handleMarkSalePaid={handleMarkSalePaid}
+                setSelectedInvoiceForBill={setSelectedInvoiceForBill}
+                setSelectedShopBillForPrint={setSelectedShopBillForPrint}
+                handleAdvanceOrderStatus={handleAdvanceOrderStatus}
+                handleMarkOrderPaid={handleMarkOrderPaid}
+                handleConvertOrderToSale={handleConvertOrderToSale}
+              />
             )}
 
-            {/* 6. PURCHASES & POs */}
+            {/* 6. PURCHASES & SUPPLIER DENA HAI */}
             {activeView === "purchases" && (
               <div className="space-y-6 max-w-7xl mx-auto">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
-                    <h1 className="text-2xl font-extrabold text-slate-950">Purchases & Vendor Purchase Orders</h1>
-                    <p className="text-xs text-slate-500 mt-1">Manage material procurement, vendor GSTIN, and on-site delivery tracking.</p>
+                    <h1 className="text-xl sm:text-2xl font-extrabold text-slate-950">
+                      {isSimpleMode ? "Maal Kharid & Supplier Dena Hai" : "Purchases & Vendor Purchase Orders"}
+                    </h1>
+                    <p className="text-xs text-slate-500 mt-1">
+                      {isSimpleMode
+                        ? "Track supplier purchases, inward delivery status, and pending supplier payments (Dena Hai)."
+                        : data.businessProfile?.accountType === "product_based"
+                          ? "Create supplier purchase orders to restock your shops, godowns, and wholesale inventory."
+                          : "Manage material procurement, vendor GSTIN, and on-site delivery tracking."}
+                    </p>
                   </div>
                   <div className="flex items-center gap-2">
                     <button
@@ -4763,8 +5825,30 @@ function DashboardContent() {
                       className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold shadow-sm hover:bg-slate-800 transition"
                     >
                       <Plus className="w-3.5 h-3.5" />
-                      <span>Create Purchase Order</span>
+                      <span>{isSimpleMode ? "+ Add Purchase" : "Create Purchase Order"}</span>
                     </button>
+                  </div>
+                </div>
+
+                {/* Supplier Dena Hai Strip */}
+                <div className="grid grid-cols-3 gap-3 sm:gap-4">
+                  <div className="bg-white p-3.5 sm:p-4 rounded-2xl border border-slate-200 shadow-xs">
+                    <span className="text-[11px] font-semibold text-slate-500">Total Purchases</span>
+                    <p className="text-base sm:text-xl font-extrabold text-slate-950 mt-0.5 truncate">
+                      ₹{totalPurchasesInr.toLocaleString("en-IN")}
+                    </p>
+                  </div>
+                  <div className="bg-emerald-50/70 p-3.5 sm:p-4 rounded-2xl border border-emerald-200 shadow-xs">
+                    <span className="text-[11px] font-semibold text-emerald-800">Paid to Suppliers</span>
+                    <p className="text-base sm:text-xl font-extrabold text-emerald-700 mt-0.5 truncate">
+                      ₹{Math.max(0, totalPurchasesInr - totalCreditorsPayablesInr).toLocaleString("en-IN")}
+                    </p>
+                  </div>
+                  <div className="bg-red-50/70 p-3.5 sm:p-4 rounded-2xl border border-red-200 shadow-xs">
+                    <span className="text-[11px] font-semibold text-red-900">Dena Hai (Pending Pay)</span>
+                    <p className="text-base sm:text-xl font-extrabold text-red-700 mt-0.5 truncate">
+                      ₹{totalCreditorsPayablesInr.toLocaleString("en-IN")}
+                    </p>
                   </div>
                 </div>
 
@@ -4773,7 +5857,9 @@ function DashboardContent() {
                     <ShoppingCart className="w-10 h-10 text-slate-400 mx-auto mb-3" />
                     <h3 className="font-bold text-slate-900 text-base">No Purchase Orders Created</h3>
                     <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
-                      Create purchase orders for steel rebars, cement, concrete, and construction equipment.
+                      {data.businessProfile?.accountType === "product_based"
+                        ? "Create supplier purchase orders to restock your shops, godowns, and wholesale inventory."
+                        : "Create purchase orders for steel rebars, cement, concrete, and construction equipment."}
                     </p>
                     <button
                       onClick={() => setModalOpen("purchase")}
@@ -4790,7 +5876,9 @@ function DashboardContent() {
                           <th className="px-5 py-3.5">PO Number</th>
                           <th className="px-5 py-3.5">Vendor Name</th>
                           <th className="px-5 py-3.5">Items Summary</th>
-                          <th className="px-5 py-3.5">Site</th>
+                          <th className="px-5 py-3.5">
+                            {data.businessProfile?.accountType === "product_based" ? "Shop / Godown" : "Site"}
+                          </th>
                           <th className="px-5 py-3.5">Total Amount</th>
                           <th className="px-5 py-3.5">Delivery Status</th>
                           <th className="px-5 py-3.5 text-right">Actions</th>
@@ -4810,6 +5898,8 @@ function DashboardContent() {
                               <span
                                 className={`px-2 py-0.5 rounded-full font-semibold capitalize ${po.deliveryStatus === "delivered"
                                   ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                                  : po.deliveryStatus === "in_transit"
+                                  ? "bg-amber-50 text-amber-800 border border-amber-200"
                                   : "bg-blue-50 text-blue-700 border border-blue-200"
                                   }`}
                               >
@@ -4817,13 +5907,43 @@ function DashboardContent() {
                               </span>
                             </td>
                             <td className="px-5 py-4 text-right">
-                              <button
-                                onClick={() => setSelectedPoForBill(po)}
-                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-100 text-slate-800 font-semibold border border-slate-200 hover:bg-slate-200 transition shadow-2xs"
-                              >
-                                <FileText className="w-3 h-3" />
-                                <span>View PO Slip</span>
-                              </button>
+                              <div className="inline-flex items-center justify-end gap-1.5 flex-wrap">
+                                {po.deliveryStatus === "ordered" && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleUpdatePurchaseDelivery(po.id, "in_transit")}
+                                    className="px-2.5 py-1.5 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 font-semibold hover:bg-amber-100 transition"
+                                  >
+                                    In Transit
+                                  </button>
+                                )}
+                                {po.deliveryStatus !== "delivered" && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleUpdatePurchaseDelivery(po.id, "delivered")}
+                                    className="px-2.5 py-1.5 rounded-lg bg-blue-600 text-white font-semibold hover:bg-blue-700 transition"
+                                  >
+                                    Delivered
+                                  </button>
+                                )}
+                                {po.paymentStatus !== "paid" && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleMarkPurchasePaid(po.id)}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white font-semibold hover:bg-emerald-700 transition shadow-2xs"
+                                  >
+                                    <CheckCircle2 className="w-3 h-3" />
+                                    <span>Mark Paid</span>
+                                  </button>
+                                )}
+                                <button
+                                  onClick={() => setSelectedPoForBill(po)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-100 text-slate-800 font-semibold border border-slate-200 hover:bg-slate-200 transition shadow-2xs"
+                                >
+                                  <FileText className="w-3 h-3" />
+                                  <span>View PO Slip</span>
+                                </button>
+                              </div>
                             </td>
                           </tr>
                         ))}
@@ -5588,992 +6708,989 @@ function DashboardContent() {
                   <div className="p-4 border-b border-slate-200 flex items-center justify-between bg-slate-50/50">
                     <div className="flex items-center gap-3">
                       <div className="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center">
-                          <Bot className="w-5 h-5" />
+                        <Bot className="w-5 h-5" />
+                      </div>
+                      <div>
+                        <p className="text-sm font-bold text-slate-900">DAMMERZ AI Site &amp; Staff Agent</p>
+                        <p className="text-[11px] text-slate-500">
+                          Live Gemini Parser • Logged in: {currentUser?.name} ({userRole.replace("_", " ").toUpperCase()})
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <ModernSelect
+                        value={chatSiteId}
+                        onChange={(e) => setChatSiteId(e.target.value)}
+                        className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-800"
+                      >
+                        {(data.businessProfile?.accountType === "product_based"
+                          ? (data.shops || []).map((s) => ({ id: s.id, name: s.name }))
+                          : data.sites.map((s) => ({ id: s.id, name: s.name }))
+                        ).map((loc) => (
+                          <option key={loc.id} value={String(loc.id)}>
+                            {loc.name}
+                          </option>
+                        ))}
+                      </ModernSelect>
+                      <span className="text-xs px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 font-semibold border border-emerald-200">
+                        Online &amp; Ready
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="flex-1 overflow-y-auto p-4 space-y-4 text-xs">
+                    {chatMessages.map((msg, i) => (
+                      <div
+                        key={i}
+                        className={`flex flex-col ${msg.sender === "user" ? "items-end" : "items-start"}`}
+                      >
+                        <div
+                          className={`max-w-[85%] p-3.5 rounded-2xl ${msg.sender === "user"
+                            ? "bg-slate-900 text-white rounded-tr-none shadow-sm"
+                            : "bg-slate-100 text-slate-900 rounded-tl-none border border-slate-200/70"
+                            }`}
+                        >
+                          <p className="whitespace-pre-line leading-relaxed">{msg.text}</p>
+                          {msg.queuedItem && (
+                            <div className="mt-2.5 p-2.5 rounded-xl bg-white border border-slate-200 text-[11px] space-y-1.5">
+                              <div className="flex items-center justify-between">
+                                <span className="font-bold uppercase text-indigo-700">
+                                  {msg.queuedItem.entityType.replace("_", " ")}
+                                </span>
+                                <span className="text-emerald-700 font-semibold">
+                                  {(msg.queuedItem.aiConfidence * 100).toFixed(0)}% AI Confidence
+                                </span>
+                              </div>
+                              <p className="font-semibold text-slate-800">{msg.queuedItem.summary}</p>
+                              {userRole === "owner" && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleApprovalAction(msg.queuedItem!.id, "approve")}
+                                  className="mt-1 px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-semibold hover:bg-emerald-700 transition"
+                                >
+                                  ✓ Approve &amp; Save to Database
+                                </button>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                        <span className="text-[10px] text-slate-400 mt-1 px-1">{msg.time}</span>
+                      </div>
+                    ))}
+
+                    {isAiChatLoading && (
+                      <div className="flex items-center gap-2 text-xs text-slate-500 bg-slate-50 p-3 rounded-xl border border-slate-200 w-fit">
+                        <Sparkles className="w-4 h-4 text-indigo-600 animate-spin" />
+                        <span>Gemini AI is parsing entities, checking units, and staging for Owner approval...</span>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Quick Indian Construction Prompt Chips */}
+                  <div className="px-4 py-2 border-t border-slate-100 bg-slate-50 flex items-center gap-1.5 overflow-x-auto text-[11px] shrink-0">
+                    <span className="text-slate-400 font-semibold shrink-0">Quick Log:</span>
+                    <button
+                      type="button"
+                      onClick={() => setChatInput("Aaj 200 bags UltraTech cement receive hua Shree Ji se challan 4410")}
+                      className="px-2.5 py-1 rounded-full bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 whitespace-nowrap"
+                    >
+                      📦 200 Bags Cement Inward
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setChatInput("Today 18 masons and 24 helpers present, 2 hours overtime on 4th floor slab")}
+                      className="px-2.5 py-1 rounded-full bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 whitespace-nowrap"
+                    >
+                      👷 18 Masons & 24 Helpers Attendance
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setChatInput("15 tons Fe-550 TMT Steel delivered by Jindal Steel for raft")}
+                      className="px-2.5 py-1 rounded-full bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 whitespace-nowrap"
+                    >
+                      🏗️ 15 Tons TMT Steel Delivery
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setChatInput("Sold 50 bags UltraTech cement to Sharma Builders for 22500")}
+                      className="px-2.5 py-1 rounded-full bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 whitespace-nowrap"
+                    >
+                      💰 Log Sale (₹22,500)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setChatInput("Purchased 10 tons TMT steel from Jindal Steel for 620000")}
+                      className="px-2.5 py-1 rounded-full bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 whitespace-nowrap"
+                    >
+                      🛒 Log Purchase (₹6,20,000)
+                    </button>
+                  </div>
+
+                  <form onSubmit={handleSendChatMessage} className="p-4 border-t border-slate-200 bg-slate-50/50 flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const SpeechRec = (window as unknown as { SpeechRecognition?: new () => { lang: string; onresult: (e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void; onend: () => void; start: () => void }; webkitSpeechRecognition?: new () => { lang: string; onresult: (e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void; onend: () => void; start: () => void } }).SpeechRecognition || (window as unknown as { webkitSpeechRecognition?: new () => { lang: string; onresult: (e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void; onend: () => void; start: () => void } }).webkitSpeechRecognition;
+                        if (SpeechRec) {
+                          const rec = new SpeechRec();
+                          rec.lang = "en-IN";
+                          setIsListeningSpeech(true);
+                          rec.onresult = (ev) => {
+                            const transcript = ev.results?.[0]?.[0]?.transcript || "";
+                            if (transcript) setChatInput(transcript);
+                          };
+                          rec.onend = () => setIsListeningSpeech(false);
+                          rec.start();
+                        } else {
+                          setIsVoiceModalOpen(true);
+                        }
+                      }}
+                      title="Dictate Site Voice Note (Hinglish/English Speech)"
+                      className={`px-3.5 py-2.5 rounded-xl text-white text-xs font-semibold transition shadow-sm flex items-center gap-1.5 shrink-0 ${isListeningSpeech ? "bg-red-600 hover:bg-red-700" : "bg-amber-500 hover:bg-amber-600"
+                        }`}
+                    >
+                      <Mic className="w-3.5 h-3.5 animate-pulse" />
+                      <span className="hidden sm:inline">{isListeningSpeech ? "Listening..." : "Voice Note"}</span>
+                    </button>
+                    <input
+                      type="text"
+                      value={chatInput}
+                      onChange={(e) => setChatInput(e.target.value)}
+                      placeholder="Type or dictate site update (e.g., 'Aaj 200 bags UltraTech cement receive hua Shree Ji se challan 4410')..."
+                      className="flex-1 px-4 py-2.5 rounded-xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-slate-900 bg-white"
+                    />
+                    <button
+                      type="submit"
+                      disabled={isAiChatLoading || !chatInput.trim()}
+                      className="px-4 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 transition shadow-sm disabled:opacity-50 flex items-center gap-1.5"
+                    >
+                      <Send className="w-3.5 h-3.5" />
+                      <span>Send</span>
+                    </button>
+                  </form>
+                </div>
+              </div>
+            )}
+
+            {/* 13. WHATSAPP AI AGENT & OWNER SETUP */}
+            {activeView === "whatsapp" && (
+              <div className="space-y-6 max-w-5xl mx-auto">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <h1 className="text-xl sm:text-2xl font-extrabold text-slate-950">WhatsApp AI Agent &amp; Setup</h1>
+                    <p className="text-xs text-slate-500 mt-1">
+                      Connect your WhatsApp number below, then chat with your Dammerz WhatsApp AI Agent from the app or directly from your phone.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setWhatsappSyncToPhone(!whatsappSyncToPhone)}
+                    className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border text-xs font-bold transition shadow-xs w-fit ${whatsappSyncToPhone
+                      ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+                      : "bg-white border-slate-200 text-slate-600"
+                      }`}
+                  >
+                    <Smartphone className="w-3.5 h-3.5" />
+                    <span>{whatsappSyncToPhone ? "Deliver Replies to My WhatsApp: ON" : "Deliver Replies to My WhatsApp: OFF"}</span>
+                  </button>
+                </div>
+
+                {/* Owner WhatsApp Setup & Verification Card */}
+                {userRole === "owner" && (
+                  <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-sm space-y-4 text-xs">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-slate-100">
+                      <div className="flex items-center gap-2.5">
+                        <div className="w-9 h-9 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center shrink-0">
+                          <Smartphone className="w-4 h-4 text-emerald-600" />
                         </div>
                         <div>
-                          <p className="text-sm font-bold text-slate-900">DAMMERZ AI Site &amp; Staff Agent</p>
+                          <h3 className="font-bold text-slate-950 text-sm">Connect Your WhatsApp</h3>
                           <p className="text-[11px] text-slate-500">
-                            Live Gemini Parser • Logged in: {currentUser?.name} ({userRole.replace("_", " ").toUpperCase()})
+                            Enter your WhatsApp number once and start chatting with your business AI Agent directly from WhatsApp.
                           </p>
                         </div>
                       </div>
-                      <div className="flex items-center gap-2">
-                        <ModernSelect
-                          value={chatSiteId}
-                          onChange={(e) => setChatSiteId(e.target.value)}
-                          className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-800"
+                      <span
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border shrink-0 w-fit ${(whatsappOwnerPhone || data.businessProfile?.phone)
+                          ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                          : "bg-amber-50 text-amber-700 border-amber-200"
+                          }`}
+                      >
+                        <span className="w-2 h-2 rounded-full bg-current" />
+                        {(whatsappOwnerPhone || data.businessProfile?.phone)
+                          ? "WhatsApp Linked"
+                          : "Not Connected Yet"}
+                      </span>
+                    </div>
+
+                    <div className="grid sm:grid-cols-12 gap-3 items-end">
+                      <div className="sm:col-span-5">
+                        <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                          Your WhatsApp Number (with country code)
+                        </label>
+                        <input
+                          type="tel"
+                          placeholder="e.g. +91 98112 34567"
+                          value={whatsappOwnerPhone || data.businessProfile?.phone || ""}
+                          onChange={(e) => setWhatsappOwnerPhone(e.target.value)}
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                        />
+                      </div>
+                      <div className="sm:col-span-7 flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          disabled={whatsappSaving}
+                          onClick={async () => {
+                            const targetPhone = (whatsappOwnerPhone || data.businessProfile?.phone || "").trim();
+                            setWhatsappSaving(true);
+                            setWhatsappSetupFeedback(null);
+                            try {
+                              const res = await fetch("/api/whatsapp/setup", {
+                                method: "POST",
+                                headers: { "Content-Type": "application/json" },
+                                body: JSON.stringify({
+                                  phone: targetPhone,
+                                  sendTest: true,
+                                  workspaceId,
+                                  companyName: data.businessProfile?.companyName,
+                                  crmStats: {
+                                    salesTotal: totalSalesInr,
+                                    inventoryCount: data.inventory.length,
+                                    pendingCount: pendingApprovalsCount,
+                                    staffCount: data.staff.length,
+                                  },
+                                }),
+                              });
+                              const json = await res.json();
+                              if (!res.ok && !json.savedPhone) {
+                                setWhatsappSetupFeedback({ type: "error", text: json.error || "Please enter a valid 10+ digit WhatsApp number." });
+                                return;
+                              }
+                              if (json.savedPhone) {
+                                setWhatsappOwnerPhone(json.savedPhone);
+                                const nextProfile = { ...(data.businessProfile || defaultBusinessProfile), phone: json.savedPhone };
+                                updateStateAndPersist((prev) => ({ ...prev, businessProfile: nextProfile }));
+                                try {
+                                  localStorage.setItem("dammerz_business_profile", JSON.stringify(nextProfile));
+                                } catch { }
+                              }
+                              if (json.welcomeMessage) {
+                                setWhatsappLogs((prev) => [
+                                  ...prev,
+                                  {
+                                    from: "DAMMERZ WHATSAPP AGENT",
+                                    text: json.welcomeMessage,
+                                    time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+                                    isOwner: false,
+                                  },
+                                ]);
+                              }
+                              if (json.sent && json.mode === "live") {
+                                setWhatsappSetupFeedback({
+                                  type: "success",
+                                  text: `Connected! Welcome message sent to ${json.savedPhone} on WhatsApp. Start chatting below or reply directly on WhatsApp!`,
+                                });
+                                triggerMotionConfirm("saved", "WHATSAPP CONNECTED", `Agent messaged ${json.savedPhone}`);
+                              } else if (json.mode === "sandbox") {
+                                setWhatsappSetupFeedback({
+                                  type: "success",
+                                  text: `Number connected (${json.savedPhone})! Your WhatsApp AI Agent just sent your live CRM snapshot below — start chatting & managing CRM data right now.`,
+                                });
+                                triggerMotionConfirm("saved", "AGENT READY", `Connected ${json.savedPhone}`);
+                              } else {
+                                setWhatsappSetupFeedback({
+                                  type: "warning",
+                                  text: `Number saved (${json.savedPhone || targetPhone}), but WhatsApp Cloud delivery returned: ${json.error || "Check WHATSAPP_TOKEN & WHATSAPP_PHONE_NUMBER_ID in server env."}`,
+                                });
+                              }
+                            } catch {
+                              setWhatsappSetupFeedback({ type: "error", text: "Unable to connect WhatsApp right now. Please try again." });
+                            } finally {
+                              setWhatsappSaving(false);
+                            }
+                          }}
+                          className="px-5 py-2.5 rounded-xl bg-[#075E54] text-white text-xs font-bold hover:bg-[#064e46] active:scale-95 transition disabled:opacity-50 flex items-center gap-1.5 shadow-sm"
                         >
-                          {(data.businessProfile?.accountType === "product_based"
-                            ? (data.shops || []).map((s) => ({ id: s.id, name: s.name }))
-                            : data.sites.map((s) => ({ id: s.id, name: s.name }))
-                          ).map((loc) => (
-                            <option key={loc.id} value={String(loc.id)}>
-                              {loc.name}
-                            </option>
-                          ))}
-                        </ModernSelect>
-                        <span className="text-xs px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 font-semibold border border-emerald-200">
-                          Online &amp; Ready
-                        </span>
+                          <Smartphone className="w-3.5 h-3.5" />
+                          <span>{whatsappSaving ? "Connecting..." : "Connect My WhatsApp"}</span>
+                        </button>
                       </div>
                     </div>
 
-                    <div className="flex-1 overflow-y-auto p-4 space-y-4 text-xs">
-                      {chatMessages.map((msg, i) => (
+                    {whatsappSetupFeedback && (
+                      <div
+                        className={`p-3 rounded-xl border text-xs font-semibold ${whatsappSetupFeedback.type === "success"
+                          ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+                          : whatsappSetupFeedback.type === "warning"
+                            ? "bg-amber-50 border-amber-200 text-amber-800"
+                            : "bg-red-50 border-red-200 text-red-800"
+                          }`}
+                      >
+                        {whatsappSetupFeedback.text}
+                      </div>
+                    )}
+
+                    <details className="pt-1 text-[11px] text-slate-500">
+                      <summary className="cursor-pointer font-semibold hover:text-slate-800 select-none">
+                        Tech Team Only: Meta WhatsApp Cloud Webhook ({whatsappGateway.provider === "meta" ? "Meta Live" : "Console Agent Ready"})
+                      </summary>
+                      <div className="mt-2 p-3 rounded-xl bg-slate-50 border border-slate-200/90 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <span className="text-[10px] font-bold uppercase text-slate-400 block">Webhook Endpoint (HTTP POST)</span>
+                          <span className="font-mono text-[11px] text-slate-800 break-all">
+                            {typeof window !== "undefined" ? `${window.location.origin}/api/whatsapp/webhook` : "/api/whatsapp/webhook"}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const fullUrl = typeof window !== "undefined" ? `${window.location.origin}/api/whatsapp/webhook` : "/api/whatsapp/webhook";
+                            navigator.clipboard?.writeText(fullUrl);
+                            showToast("Webhook URL copied!");
+                          }}
+                          className="px-3 py-1.5 rounded-lg bg-white border border-slate-200 text-[11px] font-bold text-slate-700 hover:bg-slate-100 shrink-0"
+                        >
+                          Copy Webhook URL
+                        </button>
+                      </div>
+                    </details>
+                  </div>
+                )}
+
+                <div className="grid md:grid-cols-12 gap-6 items-start">
+                  <div className="md:col-span-8 bg-[#EFEAE2] rounded-2xl border border-slate-300 shadow-md flex flex-col h-[calc(100dvh-260px)] min-h-[400px] max-h-[560px]">
+                    <div className="bg-[#075E54] text-white p-3.5 rounded-t-2xl flex items-center justify-between">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-9 h-9 rounded-full bg-white/20 flex items-center justify-center font-bold text-xs shrink-0">
+                          <Bot className="w-5 h-5" />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-xs sm:text-sm font-bold truncate">DAMMERZ WhatsApp AI Agent</p>
+                          <p className="text-[10px] text-emerald-200 truncate">
+                            Connected Number: {whatsappOwnerPhone || data.businessProfile?.phone || "Not configured yet"}
+                          </p>
+                        </div>
+                      </div>
+                      <span className="text-[10px] px-2.5 py-1 rounded-full bg-emerald-400/20 text-emerald-100 border border-emerald-300/30 font-bold shrink-0">
+                        AI Online
+                      </span>
+                    </div>
+
+                    <div className="flex-1 overflow-y-auto p-4 space-y-3 text-xs">
+                      {whatsappLogs.map((log, idx) => (
                         <div
-                          key={i}
-                          className={`flex flex-col ${msg.sender === "user" ? "items-end" : "items-start"}`}
+                          key={idx}
+                          className={`flex flex-col ${log.isOwner ? "items-end" : "items-start"}`}
                         >
                           <div
-                            className={`max-w-[85%] p-3.5 rounded-2xl ${msg.sender === "user"
-                              ? "bg-slate-900 text-white rounded-tr-none shadow-sm"
-                              : "bg-slate-100 text-slate-900 rounded-tl-none border border-slate-200/70"
+                            className={`max-w-[85%] p-3 rounded-xl shadow-sm ${log.isOwner
+                              ? "bg-[#DCF8C6] text-slate-900 rounded-tr-none"
+                              : "bg-white text-slate-900 rounded-tl-none"
                               }`}
                           >
-                            <p className="whitespace-pre-line leading-relaxed">{msg.text}</p>
-                            {msg.queuedItem && (
-                              <div className="mt-2.5 p-2.5 rounded-xl bg-white border border-slate-200 text-[11px] space-y-1.5">
-                                <div className="flex items-center justify-between">
-                                  <span className="font-bold uppercase text-indigo-700">
-                                    {msg.queuedItem.entityType.replace("_", " ")}
-                                  </span>
-                                  <span className="text-emerald-700 font-semibold">
-                                    {(msg.queuedItem.aiConfidence * 100).toFixed(0)}% AI Confidence
-                                  </span>
-                                </div>
-                                <p className="font-semibold text-slate-800">{msg.queuedItem.summary}</p>
-                                {userRole === "owner" && (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleApprovalAction(msg.queuedItem!.id, "approve")}
-                                    className="mt-1 px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-semibold hover:bg-emerald-700 transition"
-                                  >
-                                    ✓ Approve &amp; Save to Database
-                                  </button>
-                                )}
-                              </div>
-                            )}
+                            <p className="whitespace-pre-line leading-relaxed">{log.text}</p>
+                            <div className="text-[9px] text-slate-500 text-right mt-1">
+                              {log.time} {log.isOwner && "✓✓"}
+                            </div>
                           </div>
-                          <span className="text-[10px] text-slate-400 mt-1 px-1">{msg.time}</span>
                         </div>
                       ))}
-
-                      {isAiChatLoading && (
-                        <div className="flex items-center gap-2 text-xs text-slate-500 bg-slate-50 p-3 rounded-xl border border-slate-200 w-fit">
-                          <Sparkles className="w-4 h-4 text-indigo-600 animate-spin" />
-                          <span>Gemini AI is parsing entities, checking units, and staging for Owner approval...</span>
+                      {isWhatsappAgentLoading && (
+                        <div className="flex items-start">
+                          <div className="bg-white text-slate-600 px-3.5 py-2.5 rounded-xl rounded-tl-none shadow-sm text-xs flex items-center gap-2">
+                            <Sparkles className="w-3.5 h-3.5 text-emerald-600 animate-spin" />
+                            <span>WhatsApp AI Agent is checking live CRM data...</span>
+                          </div>
                         </div>
                       )}
                     </div>
 
-                    {/* Quick Indian Construction Prompt Chips */}
-                    <div className="px-4 py-2 border-t border-slate-100 bg-slate-50 flex items-center gap-1.5 overflow-x-auto text-[11px] shrink-0">
-                      <span className="text-slate-400 font-semibold shrink-0">Quick Log:</span>
-                      <button
-                        type="button"
-                        onClick={() => setChatInput("Aaj 200 bags UltraTech cement receive hua Shree Ji se challan 4410")}
-                        className="px-2.5 py-1 rounded-full bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 whitespace-nowrap"
-                      >
-                        📦 200 Bags Cement Inward
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setChatInput("Today 18 masons and 24 helpers present, 2 hours overtime on 4th floor slab")}
-                        className="px-2.5 py-1 rounded-full bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 whitespace-nowrap"
-                      >
-                        👷 18 Masons & 24 Helpers Attendance
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setChatInput("15 tons Fe-550 TMT Steel delivered by Jindal Steel for raft")}
-                        className="px-2.5 py-1 rounded-full bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 whitespace-nowrap"
-                      >
-                        🏗️ 15 Tons TMT Steel Delivery
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setChatInput("Sold 50 bags UltraTech cement to Sharma Builders for 22500")}
-                        className="px-2.5 py-1 rounded-full bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 whitespace-nowrap"
-                      >
-                        💰 Log Sale (₹22,500)
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setChatInput("Purchased 10 tons TMT steel from Jindal Steel for 620000")}
-                        className="px-2.5 py-1 rounded-full bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 whitespace-nowrap"
-                      >
-                        🛒 Log Purchase (₹6,20,000)
-                      </button>
-                    </div>
-
-                    <form onSubmit={handleSendChatMessage} className="p-4 border-t border-slate-200 bg-slate-50/50 flex gap-2">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const SpeechRec = (window as unknown as { SpeechRecognition?: new () => { lang: string; onresult: (e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void; onend: () => void; start: () => void }; webkitSpeechRecognition?: new () => { lang: string; onresult: (e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void; onend: () => void; start: () => void } }).SpeechRecognition || (window as unknown as { webkitSpeechRecognition?: new () => { lang: string; onresult: (e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void; onend: () => void; start: () => void } }).webkitSpeechRecognition;
-                          if (SpeechRec) {
-                            const rec = new SpeechRec();
-                            rec.lang = "en-IN";
-                            setIsListeningSpeech(true);
-                            rec.onresult = (ev) => {
-                              const transcript = ev.results?.[0]?.[0]?.transcript || "";
-                              if (transcript) setChatInput(transcript);
-                            };
-                            rec.onend = () => setIsListeningSpeech(false);
-                            rec.start();
-                          } else {
-                            setIsVoiceModalOpen(true);
-                          }
-                        }}
-                        title="Dictate Site Voice Note (Hinglish/English Speech)"
-                        className={`px-3.5 py-2.5 rounded-xl text-white text-xs font-semibold transition shadow-sm flex items-center gap-1.5 shrink-0 ${isListeningSpeech ? "bg-red-600 hover:bg-red-700" : "bg-amber-500 hover:bg-amber-600"
-                          }`}
-                      >
-                        <Mic className="w-3.5 h-3.5 animate-pulse" />
-                        <span className="hidden sm:inline">{isListeningSpeech ? "Listening..." : "Voice Note"}</span>
-                      </button>
+                    <form onSubmit={handleSendWhatsApp} className="p-3 bg-[#F0F0F0] rounded-b-2xl flex gap-2">
                       <input
                         type="text"
-                        value={chatInput}
-                        onChange={(e) => setChatInput(e.target.value)}
-                        placeholder="Type or dictate site update (e.g., 'Aaj 200 bags UltraTech cement receive hua Shree Ji se challan 4410')..."
-                        className="flex-1 px-4 py-2.5 rounded-xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-slate-900 bg-white"
+                        value={whatsappInput}
+                        onChange={(e) => setWhatsappInput(e.target.value)}
+                        placeholder="Chat with your WhatsApp AI Agent (e.g. 'Today sales?', 'APPROVE ALL', 'Low stock items?')..."
+                        className="flex-1 px-3.5 py-2.5 rounded-xl border border-slate-300 text-xs focus:outline-none bg-white"
                       />
                       <button
                         type="submit"
-                        disabled={isAiChatLoading || !chatInput.trim()}
-                        className="px-4 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 transition shadow-sm disabled:opacity-50 flex items-center gap-1.5"
+                        disabled={isWhatsappAgentLoading || !whatsappInput.trim()}
+                        className="px-4 py-2.5 rounded-xl bg-[#075E54] hover:bg-[#064e46] text-white text-xs font-bold transition shadow-sm disabled:opacity-50"
                       >
-                        <Send className="w-3.5 h-3.5" />
-                        <span>Send</span>
+                        Send
                       </button>
                     </form>
                   </div>
-                </div>
-            )}
 
-                {/* 13. WHATSAPP AI AGENT & OWNER SETUP */}
-                {activeView === "whatsapp" && (
-                  <div className="space-y-6 max-w-5xl mx-auto">
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                      <div>
-                        <h1 className="text-xl sm:text-2xl font-extrabold text-slate-950">WhatsApp AI Agent &amp; Setup</h1>
-                        <p className="text-xs text-slate-500 mt-1">
-                          Connect your WhatsApp number below, then chat with your Dammerz WhatsApp AI Agent from the app or directly from your phone.
-                        </p>
-                      </div>
+                  <div className="md:col-span-4 bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
+                    <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider">Quick WhatsApp Agent Prompts</h3>
+                    <div className="space-y-2">
                       <button
                         type="button"
-                        onClick={() => setWhatsappSyncToPhone(!whatsappSyncToPhone)}
-                        className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border text-xs font-bold transition shadow-xs w-fit ${
-                          whatsappSyncToPhone
-                            ? "bg-emerald-50 border-emerald-200 text-emerald-800"
-                            : "bg-white border-slate-200 text-slate-600"
-                        }`}
+                        onClick={() => setWhatsappInput("Give me today's sales, purchases & profit summary")}
+                        className="w-full text-left p-2.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-medium text-slate-800 transition"
                       >
-                        <Smartphone className="w-3.5 h-3.5" />
-                        <span>{whatsappSyncToPhone ? "Deliver Replies to My WhatsApp: ON" : "Deliver Replies to My WhatsApp: OFF"}</span>
+                        📊 <b>Sales &amp; Profit Summary</b>
+                        <span className="block text-[11px] text-slate-500">Live revenue, purchases, and gross margin</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setWhatsappInput("Which stock items are running low right now?")}
+                        className="w-full text-left p-2.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-medium text-slate-800 transition"
+                      >
+                        📦 <b>Low Stock &amp; Inventory Check</b>
+                        <span className="block text-[11px] text-slate-500">Check critical materials &amp; godown levels</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setWhatsappInput("What requests are waiting for my approval?")}
+                        className="w-full text-left p-2.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-medium text-slate-800 transition"
+                      >
+                        🔔 <b>Pending Approvals List</b>
+                        <span className="block text-[11px] text-slate-500">Review queued updates with their #ID</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setWhatsappInput("APPROVE ALL")}
+                        className="w-full text-left p-2.5 rounded-xl border border-emerald-200 bg-emerald-50/70 hover:bg-emerald-100 text-xs font-medium text-emerald-900 transition"
+                      >
+                        ⚡ <b>APPROVE ALL</b>
+                        <span className="block text-[11px] text-emerald-700">Confirm all pending supervisor requests at once</span>
                       </button>
                     </div>
+                  </div>
+                </div>
+              </div>
+            )}
 
-                    {/* Owner WhatsApp Setup & Verification Card */}
-                    {userRole === "owner" && (
-                      <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-sm space-y-4 text-xs">
-                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-slate-100">
-                          <div className="flex items-center gap-2.5">
-                            <div className="w-9 h-9 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center shrink-0">
-                              <Smartphone className="w-4 h-4 text-emerald-600" />
-                            </div>
-                            <div>
-                              <h3 className="font-bold text-slate-950 text-sm">Connect Your WhatsApp</h3>
-                              <p className="text-[11px] text-slate-500">
-                                Enter your WhatsApp number once and start chatting with your business AI Agent directly from WhatsApp.
-                              </p>
-                            </div>
-                          </div>
-                          <span
-                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border shrink-0 w-fit ${
-                              (whatsappOwnerPhone || data.businessProfile?.phone)
-                                ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                                : "bg-amber-50 text-amber-700 border-amber-200"
-                            }`}
-                          >
-                            <span className="w-2 h-2 rounded-full bg-current" />
-                            {(whatsappOwnerPhone || data.businessProfile?.phone)
-                              ? "WhatsApp Linked"
-                              : "Not Connected Yet"}
-                          </span>
-                        </div>
+            {/* 14. AI MULTI-AGENT WORKSPACE */}
+            {activeView === "ai_agents" && (
+              <div className="space-y-6 max-w-7xl mx-auto">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div>
+                    <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-indigo-50 text-indigo-700 text-xs font-bold border border-indigo-200 mb-2">
+                      <Sparkles className="w-3.5 h-3.5" />
+                      Autonomous Multi-Agent Workspace
+                    </div>
+                    <h1 className="text-2xl font-extrabold text-slate-950">AI Growth & Outreach Agents</h1>
+                    <p className="text-xs text-slate-500 mt-1">
+                      Market Research (Google + IndiaMART) $\rightarrow$ AI Voice Calling Outreach $\rightarrow$ Meta Video Ads Generation.
+                    </p>
+                  </div>
 
-                        <div className="grid sm:grid-cols-12 gap-3 items-end">
-                          <div className="sm:col-span-5">
-                            <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                              Your WhatsApp Number (with country code)
-                            </label>
-                            <input
-                              type="tel"
-                              placeholder="e.g. +91 98112 34567"
-                              value={whatsappOwnerPhone || data.businessProfile?.phone || ""}
-                              onChange={(e) => setWhatsappOwnerPhone(e.target.value)}
-                              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-600"
-                            />
-                          </div>
-                          <div className="sm:col-span-7 flex flex-wrap gap-2">
-                            <button
-                              type="button"
-                              disabled={whatsappSaving}
-                              onClick={async () => {
-                                const targetPhone = (whatsappOwnerPhone || data.businessProfile?.phone || "").trim();
-                                setWhatsappSaving(true);
-                                setWhatsappSetupFeedback(null);
-                                try {
-                                  const res = await fetch("/api/whatsapp/setup", {
-                                    method: "POST",
-                                    headers: { "Content-Type": "application/json" },
-                                    body: JSON.stringify({
-                                      phone: targetPhone,
-                                      sendTest: true,
-                                      workspaceId,
-                                      companyName: data.businessProfile?.companyName,
-                                      crmStats: {
-                                        salesTotal: totalSalesInr,
-                                        inventoryCount: data.inventory.length,
-                                        pendingCount: pendingApprovalsCount,
-                                        staffCount: data.staff.length,
-                                      },
-                                    }),
-                                  });
-                                  const json = await res.json();
-                                  if (!res.ok && !json.savedPhone) {
-                                    setWhatsappSetupFeedback({ type: "error", text: json.error || "Please enter a valid 10+ digit WhatsApp number." });
-                                    return;
-                                  }
-                                  if (json.savedPhone) {
-                                    setWhatsappOwnerPhone(json.savedPhone);
-                                    const nextProfile = { ...(data.businessProfile || defaultBusinessProfile), phone: json.savedPhone };
-                                    updateStateAndPersist((prev) => ({ ...prev, businessProfile: nextProfile }));
-                                    try {
-                                      localStorage.setItem("dammerz_business_profile", JSON.stringify(nextProfile));
-                                    } catch { }
-                                  }
-                                  if (json.welcomeMessage) {
-                                    setWhatsappLogs((prev) => [
-                                      ...prev,
-                                      {
-                                        from: "DAMMERZ WHATSAPP AGENT",
-                                        text: json.welcomeMessage,
-                                        time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-                                        isOwner: false,
-                                      },
-                                    ]);
-                                  }
-                                  if (json.sent && json.mode === "live") {
-                                    setWhatsappSetupFeedback({
-                                      type: "success",
-                                      text: `Connected! Welcome message sent to ${json.savedPhone} on WhatsApp. Start chatting below or reply directly on WhatsApp!`,
-                                    });
-                                    triggerMotionConfirm("saved", "WHATSAPP CONNECTED", `Agent messaged ${json.savedPhone}`);
-                                  } else if (json.mode === "sandbox") {
-                                    setWhatsappSetupFeedback({
-                                      type: "success",
-                                      text: `Number connected (${json.savedPhone})! Your WhatsApp AI Agent just sent your live CRM snapshot below — start chatting & managing CRM data right now.`,
-                                    });
-                                    triggerMotionConfirm("saved", "AGENT READY", `Connected ${json.savedPhone}`);
-                                  } else {
-                                    setWhatsappSetupFeedback({
-                                      type: "warning",
-                                      text: `Number saved (${json.savedPhone || targetPhone}), but WhatsApp Cloud delivery returned: ${json.error || "Check WHATSAPP_TOKEN & WHATSAPP_PHONE_NUMBER_ID in server env."}`,
-                                    });
-                                  }
-                                } catch {
-                                  setWhatsappSetupFeedback({ type: "error", text: "Unable to connect WhatsApp right now. Please try again." });
-                                } finally {
-                                  setWhatsappSaving(false);
-                                }
-                              }}
-                              className="px-5 py-2.5 rounded-xl bg-[#075E54] text-white text-xs font-bold hover:bg-[#064e46] active:scale-95 transition disabled:opacity-50 flex items-center gap-1.5 shadow-sm"
-                            >
-                              <Smartphone className="w-3.5 h-3.5" />
-                              <span>{whatsappSaving ? "Connecting..." : "Connect My WhatsApp"}</span>
-                            </button>
-                          </div>
-                        </div>
+                  <div className="flex items-center gap-1.5 p-1 bg-slate-200/70 rounded-xl">
+                    <button
+                      onClick={() => setAgentTab("research")}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition ${agentTab === "research" ? "bg-white text-slate-900 shadow-sm" : "text-slate-600 hover:text-slate-900"
+                        }`}
+                    >
+                      1. Market Research (₹2,999+)
+                    </button>
+                    <button
+                      onClick={() => setAgentTab("calling")}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition ${agentTab === "calling" ? "bg-white text-slate-900 shadow-sm" : "text-slate-600 hover:text-slate-900"
+                        }`}
+                    >
+                      2. AI Caller (₹6,999+)
+                    </button>
+                    <button
+                      onClick={() => setAgentTab("meta_ads")}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition ${agentTab === "meta_ads" ? "bg-white text-slate-900 shadow-sm" : "text-slate-600 hover:text-slate-900"
+                        }`}
+                    >
+                      3. Meta Ads Agent (₹9,999)
+                    </button>
+                  </div>
+                </div>
 
-                        {whatsappSetupFeedback && (
-                          <div
-                            className={`p-3 rounded-xl border text-xs font-semibold ${
-                              whatsappSetupFeedback.type === "success"
-                                ? "bg-emerald-50 border-emerald-200 text-emerald-800"
-                                : whatsappSetupFeedback.type === "warning"
-                                ? "bg-amber-50 border-amber-200 text-amber-800"
-                                : "bg-red-50 border-red-200 text-red-800"
-                            }`}
-                          >
-                            {whatsappSetupFeedback.text}
-                          </div>
-                        )}
+                {/* TAB 1: MARKET RESEARCH AGENT */}
+                {agentTab === "research" && (
+                  <div className="space-y-6">
+                    <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
+                      <h2 className="text-base font-bold text-slate-950 mb-1">
+                        Agent 1: Google Search & IndiaMART Lead Dossier Generator
+                      </h2>
+                      <p className="text-xs text-slate-500 mb-6">
+                        Extracts verified high-intent contractors, commercial builders, and material demand in your region.
+                      </p>
 
-                        <details className="pt-1 text-[11px] text-slate-500">
-                          <summary className="cursor-pointer font-semibold hover:text-slate-800 select-none">
-                            Tech Team Only: Meta WhatsApp Cloud Webhook ({whatsappGateway.provider === "meta" ? "Meta Live" : "Console Agent Ready"})
-                          </summary>
-                          <div className="mt-2 p-3 rounded-xl bg-slate-50 border border-slate-200/90 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                            <div className="min-w-0">
-                              <span className="text-[10px] font-bold uppercase text-slate-400 block">Webhook Endpoint (HTTP POST)</span>
-                              <span className="font-mono text-[11px] text-slate-800 break-all">
-                                {typeof window !== "undefined" ? `${window.location.origin}/api/whatsapp/webhook` : "/api/whatsapp/webhook"}
-                              </span>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const fullUrl = typeof window !== "undefined" ? `${window.location.origin}/api/whatsapp/webhook` : "/api/whatsapp/webhook";
-                                navigator.clipboard?.writeText(fullUrl);
-                                showToast("Webhook URL copied!");
-                              }}
-                              className="px-3 py-1.5 rounded-lg bg-white border border-slate-200 text-[11px] font-bold text-slate-700 hover:bg-slate-100 shrink-0"
-                            >
-                              Copy Webhook URL
-                            </button>
-                          </div>
-                        </details>
-                      </div>
-                    )}
-
-                    <div className="grid md:grid-cols-12 gap-6 items-start">
-                      <div className="md:col-span-8 bg-[#EFEAE2] rounded-2xl border border-slate-300 shadow-md flex flex-col h-[calc(100dvh-260px)] min-h-[400px] max-h-[560px]">
-                        <div className="bg-[#075E54] text-white p-3.5 rounded-t-2xl flex items-center justify-between">
-                          <div className="flex items-center gap-3 min-w-0">
-                            <div className="w-9 h-9 rounded-full bg-white/20 flex items-center justify-center font-bold text-xs shrink-0">
-                              <Bot className="w-5 h-5" />
-                            </div>
-                            <div className="min-w-0">
-                              <p className="text-xs sm:text-sm font-bold truncate">DAMMERZ WhatsApp AI Agent</p>
-                              <p className="text-[10px] text-emerald-200 truncate">
-                                Connected Number: {whatsappOwnerPhone || data.businessProfile?.phone || "Not configured yet"}
-                              </p>
-                            </div>
-                          </div>
-                          <span className="text-[10px] px-2.5 py-1 rounded-full bg-emerald-400/20 text-emerald-100 border border-emerald-300/30 font-bold shrink-0">
-                            AI Online
-                          </span>
-                        </div>
-
-                        <div className="flex-1 overflow-y-auto p-4 space-y-3 text-xs">
-                          {whatsappLogs.map((log, idx) => (
-                            <div
-                              key={idx}
-                              className={`flex flex-col ${log.isOwner ? "items-end" : "items-start"}`}
-                            >
-                              <div
-                                className={`max-w-[85%] p-3 rounded-xl shadow-sm ${log.isOwner
-                                  ? "bg-[#DCF8C6] text-slate-900 rounded-tr-none"
-                                  : "bg-white text-slate-900 rounded-tl-none"
-                                  }`}
-                              >
-                                <p className="whitespace-pre-line leading-relaxed">{log.text}</p>
-                                <div className="text-[9px] text-slate-500 text-right mt-1">
-                                  {log.time} {log.isOwner && "✓✓"}
-                                </div>
-                              </div>
-                            </div>
-                          ))}
-                          {isWhatsappAgentLoading && (
-                            <div className="flex items-start">
-                              <div className="bg-white text-slate-600 px-3.5 py-2.5 rounded-xl rounded-tl-none shadow-sm text-xs flex items-center gap-2">
-                                <Sparkles className="w-3.5 h-3.5 text-emerald-600 animate-spin" />
-                                <span>WhatsApp AI Agent is checking live CRM data...</span>
-                              </div>
-                            </div>
-                          )}
-                        </div>
-
-                        <form onSubmit={handleSendWhatsApp} className="p-3 bg-[#F0F0F0] rounded-b-2xl flex gap-2">
+                      <div className="grid sm:grid-cols-3 gap-4 mb-4">
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-700 mb-1">Industry / Keyword</label>
                           <input
                             type="text"
-                            value={whatsappInput}
-                            onChange={(e) => setWhatsappInput(e.target.value)}
-                            placeholder="Chat with your WhatsApp AI Agent (e.g. 'Today sales?', 'APPROVE ALL', 'Low stock items?')..."
-                            className="flex-1 px-3.5 py-2.5 rounded-xl border border-slate-300 text-xs focus:outline-none bg-white"
+                            value={researchKeyword}
+                            onChange={(e) => setResearchKeyword(e.target.value)}
+                            className="w-full px-3.5 py-2.5 rounded-lg border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-slate-900"
                           />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-700 mb-1">Target City / State</label>
+                          <input
+                            type="text"
+                            value={researchCity}
+                            onChange={(e) => setResearchCity(e.target.value)}
+                            className="w-full px-3.5 py-2.5 rounded-lg border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-slate-900"
+                          />
+                        </div>
+                        <div className="flex flex-col justify-end">
+                          <label className="flex items-center gap-2 text-xs font-semibold text-slate-800 cursor-pointer mb-2">
+                            <input
+                              type="checkbox"
+                              checked={includeIndiaMart}
+                              onChange={(e) => setIncludeIndiaMart(e.target.checked)}
+                              className="rounded border-slate-300 text-blue-600 focus:ring-0"
+                            />
+                            <span>Include IndiaMART B2B Integration</span>
+                          </label>
                           <button
-                            type="submit"
-                            disabled={isWhatsappAgentLoading || !whatsappInput.trim()}
-                            className="px-4 py-2.5 rounded-xl bg-[#075E54] hover:bg-[#064e46] text-white text-xs font-bold transition shadow-sm disabled:opacity-50"
+                            onClick={handleRunMarketResearch}
+                            disabled={isResearchLoading}
+                            className="w-full py-2.5 rounded-xl bg-slate-900 text-white font-semibold text-xs hover:bg-slate-800 transition shadow-sm flex items-center justify-center gap-2 disabled:opacity-50"
                           >
-                            Send
-                          </button>
-                        </form>
-                      </div>
-
-                      <div className="md:col-span-4 bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
-                        <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider">Quick WhatsApp Agent Prompts</h3>
-                        <div className="space-y-2">
-                          <button
-                            type="button"
-                            onClick={() => setWhatsappInput("Give me today's sales, purchases & profit summary")}
-                            className="w-full text-left p-2.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-medium text-slate-800 transition"
-                          >
-                            📊 <b>Sales &amp; Profit Summary</b>
-                            <span className="block text-[11px] text-slate-500">Live revenue, purchases, and gross margin</span>
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => setWhatsappInput("Which stock items are running low right now?")}
-                            className="w-full text-left p-2.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-medium text-slate-800 transition"
-                          >
-                            📦 <b>Low Stock &amp; Inventory Check</b>
-                            <span className="block text-[11px] text-slate-500">Check critical materials &amp; godown levels</span>
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => setWhatsappInput("What requests are waiting for my approval?")}
-                            className="w-full text-left p-2.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-medium text-slate-800 transition"
-                          >
-                            🔔 <b>Pending Approvals List</b>
-                            <span className="block text-[11px] text-slate-500">Review queued updates with their #ID</span>
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => setWhatsappInput("APPROVE ALL")}
-                            className="w-full text-left p-2.5 rounded-xl border border-emerald-200 bg-emerald-50/70 hover:bg-emerald-100 text-xs font-medium text-emerald-900 transition"
-                          >
-                            ⚡ <b>APPROVE ALL</b>
-                            <span className="block text-[11px] text-emerald-700">Confirm all pending supervisor requests at once</span>
+                            {isResearchLoading ? (
+                              <>
+                                <Sparkles className="w-3.5 h-3.5 animate-spin text-amber-300" />
+                                <span>Scanning Google & IndiaMART...</span>
+                              </>
+                            ) : (
+                              <>
+                                <Search className="w-3.5 h-3.5" />
+                                <span>Execute Market Research Agent</span>
+                              </>
+                            )}
                           </button>
                         </div>
                       </div>
+                    </div>
+
+                    <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
+                      <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider mb-4">
+                        {researchDossier ? "Generated Market Research Dossier" : "Market Research Leads"}
+                      </h3>
+
+                      {researchDossier ? (
+                        <div className="space-y-4">
+                          <div className="p-4 rounded-xl bg-blue-50/60 border border-blue-200 text-xs text-blue-900">
+                            <p className="font-bold mb-1">Executive Market Summary:</p>
+                            <p className="leading-relaxed">{researchDossier.marketSummary}</p>
+                            <p className="font-bold mt-2">Recommended Sales Action: {researchDossier.recommendedAction}</p>
+                          </div>
+                          <div className="grid md:grid-cols-2 gap-4">
+                            {researchDossier.highIntentLeads.map((lead, idx) => (
+                              <div key={idx} className="p-4 rounded-xl border border-slate-200 bg-slate-50/50 flex flex-col justify-between">
+                                <div>
+                                  <div className="flex items-center justify-between">
+                                    <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-blue-100 text-blue-800 uppercase">
+                                      {lead.source.replace("_", " ")}
+                                    </span>
+                                    <span className="text-xs font-bold text-emerald-700">
+                                      Lead Score: {lead.leadScore}/100
+                                    </span>
+                                  </div>
+                                  <h4 className="font-bold text-slate-950 text-sm mt-2">{lead.companyName}</h4>
+                                  <p className="text-xs text-slate-500">Contact: {lead.contactPerson} • {lead.city}</p>
+                                  <p className="text-xs text-slate-700 mt-2 bg-white p-2.5 rounded-lg border border-slate-200">
+                                    Requirement: {lead.estimatedRequirement}
+                                  </p>
+                                </div>
+                                <div className="mt-4 pt-3 border-t border-slate-200 flex items-center justify-between">
+                                  <span className="text-xs font-bold text-slate-900 inline-flex items-center gap-1"><Phone className="w-3 h-3 text-slate-500" /> {lead.phone}</span>
+                                  <button
+                                    onClick={() => {
+                                      setCallLeadName(`${lead.companyName} (${lead.contactPerson})`);
+                                      setCallLeadPhone(lead.phone);
+                                      setAgentTab("calling");
+                                    }}
+                                    className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition flex items-center gap-1"
+                                  >
+                                    <PhoneCall className="w-3 h-3" />
+                                    <span>Queue in AI Caller</span>
+                                  </button>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="py-8 text-center text-xs text-slate-500 bg-slate-50 rounded-xl border border-slate-100">
+                          Click &quot;Execute Market Research Agent&quot; above to discover active builders and high-intent material requirements.
+                        </div>
+                      )}
                     </div>
                   </div>
                 )}
 
-                {/* 14. AI MULTI-AGENT WORKSPACE */}
-                {activeView === "ai_agents" && (
-                  <div className="space-y-6 max-w-7xl mx-auto">
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                      <div>
-                        <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-indigo-50 text-indigo-700 text-xs font-bold border border-indigo-200 mb-2">
-                          <Sparkles className="w-3.5 h-3.5" />
-                          Autonomous Multi-Agent Workspace
-                        </div>
-                        <h1 className="text-2xl font-extrabold text-slate-950">AI Growth & Outreach Agents</h1>
-                        <p className="text-xs text-slate-500 mt-1">
-                          Market Research (Google + IndiaMART) $\rightarrow$ AI Voice Calling Outreach $\rightarrow$ Meta Video Ads Generation.
-                        </p>
-                      </div>
+                {/* TAB 2: AI CALLING AGENT */}
+                {agentTab === "calling" && (
+                  <div className="space-y-6">
+                    <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
+                      <h2 className="text-base font-bold text-slate-950 mb-1">
+                        Agent 2: Autonomous AI Voice Outreach Agent (India Telephony)
+                      </h2>
+                      <p className="text-xs text-slate-500 mb-6">
+                        Calls prospects discovered from research, pitches your offering in Hindi/English, answers pricing/GST questions, and scores sentiment.
+                      </p>
 
-                      <div className="flex items-center gap-1.5 p-1 bg-slate-200/70 rounded-xl">
+                      <div className="grid sm:grid-cols-3 gap-4 mb-4">
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-700 mb-1">Target Lead Name</label>
+                          <input
+                            type="text"
+                            value={callLeadName}
+                            onChange={(e) => setCallLeadName(e.target.value)}
+                            className="w-full px-3.5 py-2.5 rounded-lg border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-slate-900"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-700 mb-1">Phone Number</label>
+                          <input
+                            type="text"
+                            value={callLeadPhone}
+                            onChange={(e) => setCallLeadPhone(e.target.value)}
+                            className="w-full px-3.5 py-2.5 rounded-lg border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-slate-900"
+                          />
+                        </div>
+                        <div className="flex flex-col justify-end">
+                          <button
+                            onClick={handleRunCallingAgent}
+                            disabled={isCallLoading}
+                            className="w-full py-2.5 rounded-xl bg-emerald-600 text-white font-semibold text-xs hover:bg-emerald-700 transition shadow-sm flex items-center justify-center gap-2 disabled:opacity-50"
+                          >
+                            {isCallLoading ? (
+                              <>
+                                <Sparkles className="w-3.5 h-3.5 animate-spin" />
+                                <span>AI Calling in Progress...</span>
+                              </>
+                            ) : (
+                              <>
+                                <PhoneCall className="w-3.5 h-3.5" />
+                                <span>Launch Autonomous Call</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+
+                    {callResult ? (
+                      <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-5">
+                        <div className="flex items-center justify-between pb-4 border-b border-slate-100">
+                          <div>
+                            <h3 className="font-bold text-slate-950 text-base">
+                              Call Record: {callResult.leadName}
+                            </h3>
+                            <p className="text-xs text-slate-500">
+                              Duration: {callResult.callDurationSeconds}s • Status: Completed • India PSTN Gateway
+                            </p>
+                          </div>
+                          <span className="text-xs px-3 py-1 rounded-full bg-emerald-50 text-emerald-800 font-bold border border-emerald-200">
+                            Sentiment: {callResult.leadSentiment}
+                          </span>
+                        </div>
+
+                        {/* Live Telephony Audio Wave Player */}
+                        <div className="p-4 rounded-xl bg-slate-900 text-white flex items-center justify-between gap-4">
+                          <div className="flex items-center gap-3">
+                            <button
+                              type="button"
+                              onClick={() => setIsCallAudioActive(!isCallAudioActive)}
+                              className="w-10 h-10 rounded-full bg-emerald-500 hover:bg-emerald-600 text-slate-950 flex items-center justify-center font-bold shadow-md transition"
+                            >
+                              {isCallAudioActive ? <Square className="w-4 h-4 fill-current" /> : <Play className="w-4 h-4 fill-current ml-0.5" />}
+                            </button>
+                            <div>
+                              <p className="text-xs font-bold text-slate-100 flex items-center gap-2">
+                                <span>Telephony Audio Stream (Hindi/English AI Pitch)</span>
+                                {isCallAudioActive && (
+                                  <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 text-[10px] animate-pulse">
+                                    PLAYING
+                                  </span>
+                                )}
+                              </p>
+                              <p className="text-[10px] text-slate-400 font-mono mt-0.5">
+                                Prospect: {callResult.leadName} • +91 Phone Line
+                              </p>
+                            </div>
+                          </div>
+
+                          {/* Animated Equalizer Waveform */}
+                          <div className="flex items-center gap-1 h-6">
+                            {[40, 75, 100, 60, 90, 45, 80, 95, 55, 85, 30, 70].map((h, idx) => (
+                              <span
+                                key={idx}
+                                className={`w-1 rounded-full bg-emerald-400 transition-all duration-300 ${isCallAudioActive ? "animate-pulse" : "opacity-30"
+                                  }`}
+                                style={{ height: isCallAudioActive ? `${h}%` : "30%" }}
+                              />
+                            ))}
+                          </div>
+
+                          <span className="font-mono text-xs text-slate-300 font-semibold shrink-0">
+                            {isCallAudioActive ? "00:28" : "00:00"} / 01:15
+                          </span>
+                        </div>
+
+                        <div className="space-y-4 text-xs">
+                          <div>
+                            <p className="font-bold text-slate-800 mb-1">Sales Pitch Used:</p>
+                            <p className="bg-slate-50 p-3 rounded-lg border border-slate-200 text-slate-700">
+                              {callResult.pitchScript}
+                            </p>
+                          </div>
+
+                          <div>
+                            <p className="font-bold text-slate-800 mb-1">Verbatim Call Dialogue Transcript:</p>
+                            <div className="bg-slate-900 text-slate-100 p-4 rounded-xl font-mono leading-relaxed whitespace-pre-line">
+                              {callResult.transcript}
+                            </div>
+                          </div>
+
+                          <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-between">
+                            <div>
+                              <p className="font-bold text-emerald-900">Next Action Item:</p>
+                              <p className="text-emerald-800 mt-0.5">
+                                {callResult.nextSteps}
+                              </p>
+                            </div>
+                            <button
+                              onClick={() => {
+                                setWhatsappLogs((prev) => [
+                                  ...prev,
+                                  {
+                                    from: "+91 98112 34567 (Owner)",
+                                    text: `Sending Official Rate Card & GST Quotation to ${callResult.leadName} (${callResult.phoneNumber || callLeadPhone}): 400 Tons Fe550D TMT Steel @ ₹54,500/Ton + 18% GST. Delivery: 24 Hours.`,
+                                    time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+                                    isOwner: true,
+                                  },
+                                  {
+                                    from: "DAMMERZ AI BOT",
+                                    text: `✅ WhatsApp PDF Quotation & Test Certificate delivered to ${callResult.phoneNumber || callLeadPhone}. Lead status updated to: Quotation Sent.`,
+                                    time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+                                    isOwner: false,
+                                  },
+                                ]);
+                                setActiveView("whatsapp");
+                              }}
+                              className="px-3 py-1.5 rounded-lg bg-emerald-700 text-white text-xs font-semibold shadow-sm hover:bg-emerald-800 transition flex items-center gap-1.5"
+                            >
+                              <Send className="w-3.5 h-3.5" />
+                              <span>Send WhatsApp Quotation</span>
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="py-8 text-center text-xs text-slate-500 bg-slate-50 rounded-xl border border-slate-100">
+                        Enter a prospect name and phone number above to simulate the autonomous AI outreach caller.
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* TAB 3: AI META ADS AGENT */}
+                {agentTab === "meta_ads" && (
+                  <div className="space-y-6">
+                    <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
+                      <h2 className="text-base font-bold text-slate-950 mb-1">
+                        Agent 3: Autonomous Meta Ads Engine (Instagram Reels & Facebook)
+                      </h2>
+                      <p className="text-xs text-slate-500 mb-6">
+                        Give a video/drone asset and prompt $\rightarrow$ Generates scroll-stopping hooks, high-converting copy, and audience targeting ready for Meta Graph API.
+                      </p>
+
+                      <div className="space-y-4">
+                        <div className="grid sm:grid-cols-2 gap-4">
+                          <div>
+                            <label className="block text-xs font-semibold text-slate-700 mb-1">Video Asset / Drone Tour Title</label>
+                            <input
+                              type="text"
+                              value={videoTitle}
+                              onChange={(e) => setVideoTitle(e.target.value)}
+                              className="w-full px-3.5 py-2.5 rounded-lg border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-slate-900"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-xs font-semibold text-slate-700 mb-1">Daily Ad Budget (INR)</label>
+                            <input
+                              type="number"
+                              value={adBudget}
+                              onChange={(e) => setAdBudget(Number(e.target.value))}
+                              className="w-full px-3.5 py-2.5 rounded-lg border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-slate-900"
+                            />
+                          </div>
+                        </div>
+
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-700 mb-1">Creative Prompt & Target Audience Goal</label>
+                          <textarea
+                            rows={3}
+                            value={adPrompt}
+                            onChange={(e) => setAdPrompt(e.target.value)}
+                            className="w-full px-3.5 py-2.5 rounded-lg border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-slate-900"
+                          />
+                        </div>
+
                         <button
-                          onClick={() => setAgentTab("research")}
-                          className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition ${agentTab === "research" ? "bg-white text-slate-900 shadow-sm" : "text-slate-600 hover:text-slate-900"
-                            }`}
+                          onClick={handleRunMetaAds}
+                          disabled={isMetaLoading}
+                          className="py-3 px-6 rounded-xl bg-purple-600 hover:bg-purple-700 text-white font-semibold text-xs transition shadow-sm flex items-center justify-center gap-2 disabled:opacity-50"
                         >
-                          1. Market Research (₹2,999+)
-                        </button>
-                        <button
-                          onClick={() => setAgentTab("calling")}
-                          className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition ${agentTab === "calling" ? "bg-white text-slate-900 shadow-sm" : "text-slate-600 hover:text-slate-900"
-                            }`}
-                        >
-                          2. AI Caller (₹6,999+)
-                        </button>
-                        <button
-                          onClick={() => setAgentTab("meta_ads")}
-                          className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition ${agentTab === "meta_ads" ? "bg-white text-slate-900 shadow-sm" : "text-slate-600 hover:text-slate-900"
-                            }`}
-                        >
-                          3. Meta Ads Agent (₹9,999)
+                          {isMetaLoading ? (
+                            <>
+                              <Sparkles className="w-3.5 h-3.5 animate-spin" />
+                              <span>Synthesizing Meta Ad Campaign...</span>
+                            </>
+                          ) : (
+                            <>
+                              <Video className="w-3.5 h-3.5" />
+                              <span>Generate & Launch Instagram Ads Campaign</span>
+                            </>
+                          )}
                         </button>
                       </div>
                     </div>
 
-                    {/* TAB 1: MARKET RESEARCH AGENT */}
-                    {agentTab === "research" && (
-                      <div className="space-y-6">
-                        <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
-                          <h2 className="text-base font-bold text-slate-950 mb-1">
-                            Agent 1: Google Search & IndiaMART Lead Dossier Generator
-                          </h2>
-                          <p className="text-xs text-slate-500 mb-6">
-                            Extracts verified high-intent contractors, commercial builders, and material demand in your region.
-                          </p>
+                    {metaAdResult ? (
+                      <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-6">
+                        <div className="flex items-center justify-between pb-4 border-b border-slate-100">
+                          <div>
+                            <span className="text-[10px] font-bold text-purple-700 px-2 py-0.5 rounded bg-purple-50 border border-purple-200">
+                              Instagram Reels & Stories Campaign
+                            </span>
+                            <h3 className="font-bold text-slate-950 text-base mt-2">
+                              {metaAdResult.campaignName}
+                            </h3>
+                          </div>
+                          <span className="text-xs px-3 py-1 rounded-full bg-emerald-50 text-emerald-800 font-bold border border-emerald-200">
+                            Active & Optimized
+                          </span>
+                        </div>
 
-                          <div className="grid sm:grid-cols-3 gap-4 mb-4">
-                            <div>
-                              <label className="block text-xs font-semibold text-slate-700 mb-1">Industry / Keyword</label>
-                              <input
-                                type="text"
-                                value={researchKeyword}
-                                onChange={(e) => setResearchKeyword(e.target.value)}
-                                className="w-full px-3.5 py-2.5 rounded-lg border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-slate-900"
-                              />
+                        <div className="grid md:grid-cols-2 gap-6 text-xs">
+                          <div className="space-y-3">
+                            <p className="font-bold text-slate-900">3-Second Video Reel Hooks (Scroll Stoppers):</p>
+                            <div className="space-y-2">
+                              {metaAdResult.hookOptions.map((hook, i) => (
+                                <div key={i} className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 font-medium text-slate-800">
+                                  {hook}
+                                </div>
+                              ))}
                             </div>
-                            <div>
-                              <label className="block text-xs font-semibold text-slate-700 mb-1">Target City / State</label>
-                              <input
-                                type="text"
-                                value={researchCity}
-                                onChange={(e) => setResearchCity(e.target.value)}
-                                className="w-full px-3.5 py-2.5 rounded-lg border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-slate-900"
-                              />
+
+                            <div className="pt-2">
+                              <p className="font-bold text-slate-900 mb-1">Target Audience Parameters:</p>
+                              <p className="bg-slate-50 p-3 rounded-lg border border-slate-200 text-slate-600">
+                                {JSON.stringify(metaAdResult.targetAudience, null, 2)}
+                              </p>
                             </div>
-                            <div className="flex flex-col justify-end">
-                              <label className="flex items-center gap-2 text-xs font-semibold text-slate-800 cursor-pointer mb-2">
-                                <input
-                                  type="checkbox"
-                                  checked={includeIndiaMart}
-                                  onChange={(e) => setIncludeIndiaMart(e.target.checked)}
-                                  className="rounded border-slate-300 text-blue-600 focus:ring-0"
-                                />
-                                <span>Include IndiaMART B2B Integration</span>
-                              </label>
-                              <button
-                                onClick={handleRunMarketResearch}
-                                disabled={isResearchLoading}
-                                className="w-full py-2.5 rounded-xl bg-slate-900 text-white font-semibold text-xs hover:bg-slate-800 transition shadow-sm flex items-center justify-center gap-2 disabled:opacity-50"
-                              >
-                                {isResearchLoading ? (
-                                  <>
-                                    <Sparkles className="w-3.5 h-3.5 animate-spin text-amber-300" />
-                                    <span>Scanning Google & IndiaMART...</span>
-                                  </>
-                                ) : (
-                                  <>
-                                    <Search className="w-3.5 h-3.5" />
-                                    <span>Execute Market Research Agent</span>
-                                  </>
-                                )}
-                              </button>
+                          </div>
+
+                          <div className="space-y-3">
+                            <p className="font-bold text-slate-900">Primary Ad Copy (Caption):</p>
+                            <p className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-700 leading-relaxed whitespace-pre-line">
+                              {metaAdResult.primaryAdCopy}
+                            </p>
+
+                            <div className="pt-2">
+                              <p className="font-bold text-slate-900 mb-1">Meta Graph API Payload Preview:</p>
+                              <div className="p-3.5 rounded-xl bg-slate-900 text-purple-300 font-mono text-[11px] overflow-x-auto">
+                                {JSON.stringify(metaAdResult.metaApiPayloadPreview, null, 2)}
+                              </div>
                             </div>
                           </div>
                         </div>
 
-                        <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
-                          <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider mb-4">
-                            {researchDossier ? "Generated Market Research Dossier" : "Market Research Leads"}
-                          </h3>
+                        {/* Live Instagram Reels & Stories Mobile Mockup */}
+                        <div className="p-5 rounded-2xl bg-gradient-to-br from-purple-950 via-slate-950 to-indigo-950 text-white border border-purple-900/50 shadow-inner">
+                          <div className="flex items-center justify-between mb-4 pb-3 border-b border-white/10">
+                            <div className="flex items-center gap-2">
+                              <span className="w-2.5 h-2.5 rounded-full bg-purple-400 animate-ping" />
+                              <h4 className="text-xs font-bold uppercase tracking-wider text-purple-200">
+                                Live Instagram Reels & Stories Ad Mockup
+                              </h4>
+                            </div>
+                            <span className="text-[10px] px-2 py-0.5 rounded bg-white/10 text-slate-300 font-mono">
+                              Aspect Ratio 9:16
+                            </span>
+                          </div>
 
-                          {researchDossier ? (
-                            <div className="space-y-4">
-                              <div className="p-4 rounded-xl bg-blue-50/60 border border-blue-200 text-xs text-blue-900">
-                                <p className="font-bold mb-1">Executive Market Summary:</p>
-                                <p className="leading-relaxed">{researchDossier.marketSummary}</p>
-                                <p className="font-bold mt-2">Recommended Sales Action: {researchDossier.recommendedAction}</p>
-                              </div>
-                              <div className="grid md:grid-cols-2 gap-4">
-                                {researchDossier.highIntentLeads.map((lead, idx) => (
-                                  <div key={idx} className="p-4 rounded-xl border border-slate-200 bg-slate-50/50 flex flex-col justify-between">
-                                    <div>
-                                      <div className="flex items-center justify-between">
-                                        <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-blue-100 text-blue-800 uppercase">
-                                          {lead.source.replace("_", " ")}
-                                        </span>
-                                        <span className="text-xs font-bold text-emerald-700">
-                                          Lead Score: {lead.leadScore}/100
-                                        </span>
-                                      </div>
-                                      <h4 className="font-bold text-slate-950 text-sm mt-2">{lead.companyName}</h4>
-                                      <p className="text-xs text-slate-500">Contact: {lead.contactPerson} • {lead.city}</p>
-                                      <p className="text-xs text-slate-700 mt-2 bg-white p-2.5 rounded-lg border border-slate-200">
-                                        Requirement: {lead.estimatedRequirement}
-                                      </p>
+                          <div className="grid md:grid-cols-12 gap-6 items-center">
+                            {/* Phone Mockup Frame */}
+                            <div className="md:col-span-5 mx-auto w-64 bg-slate-950 rounded-3xl p-3 shadow-2xl border-2 border-slate-700">
+                              <div className="relative rounded-2xl bg-gradient-to-b from-slate-800 to-slate-900 h-96 flex flex-col justify-between p-3.5 overflow-hidden">
+                                {/* Top Profile Bar */}
+                                <div className="flex items-center justify-between z-10">
+                                  <div className="flex items-center gap-2">
+                                    <div className="w-7 h-7 rounded-full bg-purple-600 flex items-center justify-center font-bold text-[10px]">
+                                      DM
                                     </div>
-                                    <div className="mt-4 pt-3 border-t border-slate-200 flex items-center justify-between">
-                                      <span className="text-xs font-bold text-slate-900 inline-flex items-center gap-1"><Phone className="w-3 h-3 text-slate-500" /> {lead.phone}</span>
-                                      <button
-                                        onClick={() => {
-                                          setCallLeadName(`${lead.companyName} (${lead.contactPerson})`);
-                                          setCallLeadPhone(lead.phone);
-                                          setAgentTab("calling");
-                                        }}
-                                        className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition flex items-center gap-1"
-                                      >
-                                        <PhoneCall className="w-3 h-3" />
-                                        <span>Queue in AI Caller</span>
-                                      </button>
+                                    <div>
+                                      <p className="text-[11px] font-bold text-white leading-none">dammerz_infra</p>
+                                      <p className="text-[9px] text-slate-400 leading-none mt-0.5">Sponsored</p>
                                     </div>
                                   </div>
-                                ))}
+                                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-white/20 text-white font-semibold">
+                                    Follow
+                                  </span>
+                                </div>
+
+                                {/* Center 3-Second Hook Sticker */}
+                                <div className="my-auto text-center z-10">
+                                  <div className="inline-block p-2.5 rounded-xl bg-purple-600/90 text-white font-black text-xs shadow-lg backdrop-blur-sm transform -rotate-1 border border-purple-400">
+                                    ⚡ {metaAdResult.hookOptions[0] || "Build Faster. Save 18%."}
+                                  </div>
+                                </div>
+
+                                {/* Bottom Caption & CTA */}
+                                <div className="z-10 space-y-2">
+                                  <p className="text-[10px] text-slate-200 line-clamp-2 leading-relaxed">
+                                    {metaAdResult.primaryAdCopy}
+                                  </p>
+                                  <div className="w-full py-2 rounded-xl bg-purple-600 hover:bg-purple-700 text-white text-center text-[11px] font-bold shadow-md cursor-pointer flex items-center justify-center gap-1.5">
+                                    <span>Send WhatsApp Message</span>
+                                    <ArrowRight className="w-3 h-3" />
+                                  </div>
+                                </div>
                               </div>
                             </div>
-                          ) : (
-                            <div className="py-8 text-center text-xs text-slate-500 bg-slate-50 rounded-xl border border-slate-100">
-                              Click &quot;Execute Market Research Agent&quot; above to discover active builders and high-intent material requirements.
+
+                            {/* Campaign Target Spec Card */}
+                            <div className="md:col-span-7 space-y-3 text-xs">
+                              <div className="p-3.5 rounded-xl bg-white/5 border border-white/10">
+                                <p className="text-purple-300 font-bold mb-1">Target Geographies & Audiences:</p>
+                                <p className="text-slate-300 leading-relaxed">
+                                  Delhi NCR, Gurugram, Noida, Bengaluru • Civil Structural Contractors, Commercial Developers, Project Directors (Age 28-60)
+                                </p>
+                              </div>
+                              <div className="p-3.5 rounded-xl bg-white/5 border border-white/10 flex items-center justify-between">
+                                <div>
+                                  <p className="text-purple-300 font-bold">Daily Ad Spend:</p>
+                                  <p className="text-xl font-extrabold text-white">₹{adBudget.toLocaleString("en-IN")}/day</p>
+                                </div>
+                                <div className="text-right">
+                                  <p className="text-purple-300 font-bold">Est. Reach:</p>
+                                  <p className="text-emerald-400 font-mono font-bold">18,500 - 32,000 views</p>
+                                </div>
+                              </div>
                             </div>
-                          )}
+                          </div>
                         </div>
                       </div>
-                    )}
-
-                    {/* TAB 2: AI CALLING AGENT */}
-                    {agentTab === "calling" && (
-                      <div className="space-y-6">
-                        <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
-                          <h2 className="text-base font-bold text-slate-950 mb-1">
-                            Agent 2: Autonomous AI Voice Outreach Agent (India Telephony)
-                          </h2>
-                          <p className="text-xs text-slate-500 mb-6">
-                            Calls prospects discovered from research, pitches your offering in Hindi/English, answers pricing/GST questions, and scores sentiment.
-                          </p>
-
-                          <div className="grid sm:grid-cols-3 gap-4 mb-4">
-                            <div>
-                              <label className="block text-xs font-semibold text-slate-700 mb-1">Target Lead Name</label>
-                              <input
-                                type="text"
-                                value={callLeadName}
-                                onChange={(e) => setCallLeadName(e.target.value)}
-                                className="w-full px-3.5 py-2.5 rounded-lg border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-slate-900"
-                              />
-                            </div>
-                            <div>
-                              <label className="block text-xs font-semibold text-slate-700 mb-1">Phone Number</label>
-                              <input
-                                type="text"
-                                value={callLeadPhone}
-                                onChange={(e) => setCallLeadPhone(e.target.value)}
-                                className="w-full px-3.5 py-2.5 rounded-lg border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-slate-900"
-                              />
-                            </div>
-                            <div className="flex flex-col justify-end">
-                              <button
-                                onClick={handleRunCallingAgent}
-                                disabled={isCallLoading}
-                                className="w-full py-2.5 rounded-xl bg-emerald-600 text-white font-semibold text-xs hover:bg-emerald-700 transition shadow-sm flex items-center justify-center gap-2 disabled:opacity-50"
-                              >
-                                {isCallLoading ? (
-                                  <>
-                                    <Sparkles className="w-3.5 h-3.5 animate-spin" />
-                                    <span>AI Calling in Progress...</span>
-                                  </>
-                                ) : (
-                                  <>
-                                    <PhoneCall className="w-3.5 h-3.5" />
-                                    <span>Launch Autonomous Call</span>
-                                  </>
-                                )}
-                              </button>
-                            </div>
-                          </div>
-                        </div>
-
-                        {callResult ? (
-                          <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-5">
-                            <div className="flex items-center justify-between pb-4 border-b border-slate-100">
-                              <div>
-                                <h3 className="font-bold text-slate-950 text-base">
-                                  Call Record: {callResult.leadName}
-                                </h3>
-                                <p className="text-xs text-slate-500">
-                                  Duration: {callResult.callDurationSeconds}s • Status: Completed • India PSTN Gateway
-                                </p>
-                              </div>
-                              <span className="text-xs px-3 py-1 rounded-full bg-emerald-50 text-emerald-800 font-bold border border-emerald-200">
-                                Sentiment: {callResult.leadSentiment}
-                              </span>
-                            </div>
-
-                            {/* Live Telephony Audio Wave Player */}
-                            <div className="p-4 rounded-xl bg-slate-900 text-white flex items-center justify-between gap-4">
-                              <div className="flex items-center gap-3">
-                                <button
-                                  type="button"
-                                  onClick={() => setIsCallAudioActive(!isCallAudioActive)}
-                                  className="w-10 h-10 rounded-full bg-emerald-500 hover:bg-emerald-600 text-slate-950 flex items-center justify-center font-bold shadow-md transition"
-                                >
-                                  {isCallAudioActive ? <Square className="w-4 h-4 fill-current" /> : <Play className="w-4 h-4 fill-current ml-0.5" />}
-                                </button>
-                                <div>
-                                  <p className="text-xs font-bold text-slate-100 flex items-center gap-2">
-                                    <span>Telephony Audio Stream (Hindi/English AI Pitch)</span>
-                                    {isCallAudioActive && (
-                                      <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 text-[10px] animate-pulse">
-                                        PLAYING
-                                      </span>
-                                    )}
-                                  </p>
-                                  <p className="text-[10px] text-slate-400 font-mono mt-0.5">
-                                    Prospect: {callResult.leadName} • +91 Phone Line
-                                  </p>
-                                </div>
-                              </div>
-
-                              {/* Animated Equalizer Waveform */}
-                              <div className="flex items-center gap-1 h-6">
-                                {[40, 75, 100, 60, 90, 45, 80, 95, 55, 85, 30, 70].map((h, idx) => (
-                                  <span
-                                    key={idx}
-                                    className={`w-1 rounded-full bg-emerald-400 transition-all duration-300 ${isCallAudioActive ? "animate-pulse" : "opacity-30"
-                                      }`}
-                                    style={{ height: isCallAudioActive ? `${h}%` : "30%" }}
-                                  />
-                                ))}
-                              </div>
-
-                              <span className="font-mono text-xs text-slate-300 font-semibold shrink-0">
-                                {isCallAudioActive ? "00:28" : "00:00"} / 01:15
-                              </span>
-                            </div>
-
-                            <div className="space-y-4 text-xs">
-                              <div>
-                                <p className="font-bold text-slate-800 mb-1">Sales Pitch Used:</p>
-                                <p className="bg-slate-50 p-3 rounded-lg border border-slate-200 text-slate-700">
-                                  {callResult.pitchScript}
-                                </p>
-                              </div>
-
-                              <div>
-                                <p className="font-bold text-slate-800 mb-1">Verbatim Call Dialogue Transcript:</p>
-                                <div className="bg-slate-900 text-slate-100 p-4 rounded-xl font-mono leading-relaxed whitespace-pre-line">
-                                  {callResult.transcript}
-                                </div>
-                              </div>
-
-                              <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-between">
-                                <div>
-                                  <p className="font-bold text-emerald-900">Next Action Item:</p>
-                                  <p className="text-emerald-800 mt-0.5">
-                                    {callResult.nextSteps}
-                                  </p>
-                                </div>
-                                <button
-                                  onClick={() => {
-                                    setWhatsappLogs((prev) => [
-                                      ...prev,
-                                      {
-                                        from: "+91 98112 34567 (Owner)",
-                                        text: `Sending Official Rate Card & GST Quotation to ${callResult.leadName} (${callResult.phoneNumber || callLeadPhone}): 400 Tons Fe550D TMT Steel @ ₹54,500/Ton + 18% GST. Delivery: 24 Hours.`,
-                                        time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-                                        isOwner: true,
-                                      },
-                                      {
-                                        from: "DAMMERZ AI BOT",
-                                        text: `✅ WhatsApp PDF Quotation & Test Certificate delivered to ${callResult.phoneNumber || callLeadPhone}. Lead status updated to: Quotation Sent.`,
-                                        time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-                                        isOwner: false,
-                                      },
-                                    ]);
-                                    setActiveView("whatsapp");
-                                  }}
-                                  className="px-3 py-1.5 rounded-lg bg-emerald-700 text-white text-xs font-semibold shadow-sm hover:bg-emerald-800 transition flex items-center gap-1.5"
-                                >
-                                  <Send className="w-3.5 h-3.5" />
-                                  <span>Send WhatsApp Quotation</span>
-                                </button>
-                              </div>
-                            </div>
-                          </div>
-                        ) : (
-                          <div className="py-8 text-center text-xs text-slate-500 bg-slate-50 rounded-xl border border-slate-100">
-                            Enter a prospect name and phone number above to simulate the autonomous AI outreach caller.
-                          </div>
-                        )}
-                      </div>
-                    )}
-
-                    {/* TAB 3: AI META ADS AGENT */}
-                    {agentTab === "meta_ads" && (
-                      <div className="space-y-6">
-                        <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
-                          <h2 className="text-base font-bold text-slate-950 mb-1">
-                            Agent 3: Autonomous Meta Ads Engine (Instagram Reels & Facebook)
-                          </h2>
-                          <p className="text-xs text-slate-500 mb-6">
-                            Give a video/drone asset and prompt $\rightarrow$ Generates scroll-stopping hooks, high-converting copy, and audience targeting ready for Meta Graph API.
-                          </p>
-
-                          <div className="space-y-4">
-                            <div className="grid sm:grid-cols-2 gap-4">
-                              <div>
-                                <label className="block text-xs font-semibold text-slate-700 mb-1">Video Asset / Drone Tour Title</label>
-                                <input
-                                  type="text"
-                                  value={videoTitle}
-                                  onChange={(e) => setVideoTitle(e.target.value)}
-                                  className="w-full px-3.5 py-2.5 rounded-lg border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-slate-900"
-                                />
-                              </div>
-                              <div>
-                                <label className="block text-xs font-semibold text-slate-700 mb-1">Daily Ad Budget (INR)</label>
-                                <input
-                                  type="number"
-                                  value={adBudget}
-                                  onChange={(e) => setAdBudget(Number(e.target.value))}
-                                  className="w-full px-3.5 py-2.5 rounded-lg border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-slate-900"
-                                />
-                              </div>
-                            </div>
-
-                            <div>
-                              <label className="block text-xs font-semibold text-slate-700 mb-1">Creative Prompt & Target Audience Goal</label>
-                              <textarea
-                                rows={3}
-                                value={adPrompt}
-                                onChange={(e) => setAdPrompt(e.target.value)}
-                                className="w-full px-3.5 py-2.5 rounded-lg border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-slate-900"
-                              />
-                            </div>
-
-                            <button
-                              onClick={handleRunMetaAds}
-                              disabled={isMetaLoading}
-                              className="py-3 px-6 rounded-xl bg-purple-600 hover:bg-purple-700 text-white font-semibold text-xs transition shadow-sm flex items-center justify-center gap-2 disabled:opacity-50"
-                            >
-                              {isMetaLoading ? (
-                                <>
-                                  <Sparkles className="w-3.5 h-3.5 animate-spin" />
-                                  <span>Synthesizing Meta Ad Campaign...</span>
-                                </>
-                              ) : (
-                                <>
-                                  <Video className="w-3.5 h-3.5" />
-                                  <span>Generate & Launch Instagram Ads Campaign</span>
-                                </>
-                              )}
-                            </button>
-                          </div>
-                        </div>
-
-                        {metaAdResult ? (
-                          <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-6">
-                            <div className="flex items-center justify-between pb-4 border-b border-slate-100">
-                              <div>
-                                <span className="text-[10px] font-bold text-purple-700 px-2 py-0.5 rounded bg-purple-50 border border-purple-200">
-                                  Instagram Reels & Stories Campaign
-                                </span>
-                                <h3 className="font-bold text-slate-950 text-base mt-2">
-                                  {metaAdResult.campaignName}
-                                </h3>
-                              </div>
-                              <span className="text-xs px-3 py-1 rounded-full bg-emerald-50 text-emerald-800 font-bold border border-emerald-200">
-                                Active & Optimized
-                              </span>
-                            </div>
-
-                            <div className="grid md:grid-cols-2 gap-6 text-xs">
-                              <div className="space-y-3">
-                                <p className="font-bold text-slate-900">3-Second Video Reel Hooks (Scroll Stoppers):</p>
-                                <div className="space-y-2">
-                                  {metaAdResult.hookOptions.map((hook, i) => (
-                                    <div key={i} className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 font-medium text-slate-800">
-                                      {hook}
-                                    </div>
-                                  ))}
-                                </div>
-
-                                <div className="pt-2">
-                                  <p className="font-bold text-slate-900 mb-1">Target Audience Parameters:</p>
-                                  <p className="bg-slate-50 p-3 rounded-lg border border-slate-200 text-slate-600">
-                                    {JSON.stringify(metaAdResult.targetAudience, null, 2)}
-                                  </p>
-                                </div>
-                              </div>
-
-                              <div className="space-y-3">
-                                <p className="font-bold text-slate-900">Primary Ad Copy (Caption):</p>
-                                <p className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-700 leading-relaxed whitespace-pre-line">
-                                  {metaAdResult.primaryAdCopy}
-                                </p>
-
-                                <div className="pt-2">
-                                  <p className="font-bold text-slate-900 mb-1">Meta Graph API Payload Preview:</p>
-                                  <div className="p-3.5 rounded-xl bg-slate-900 text-purple-300 font-mono text-[11px] overflow-x-auto">
-                                    {JSON.stringify(metaAdResult.metaApiPayloadPreview, null, 2)}
-                                  </div>
-                                </div>
-                              </div>
-                            </div>
-
-                            {/* Live Instagram Reels & Stories Mobile Mockup */}
-                            <div className="p-5 rounded-2xl bg-gradient-to-br from-purple-950 via-slate-950 to-indigo-950 text-white border border-purple-900/50 shadow-inner">
-                              <div className="flex items-center justify-between mb-4 pb-3 border-b border-white/10">
-                                <div className="flex items-center gap-2">
-                                  <span className="w-2.5 h-2.5 rounded-full bg-purple-400 animate-ping" />
-                                  <h4 className="text-xs font-bold uppercase tracking-wider text-purple-200">
-                                    Live Instagram Reels & Stories Ad Mockup
-                                  </h4>
-                                </div>
-                                <span className="text-[10px] px-2 py-0.5 rounded bg-white/10 text-slate-300 font-mono">
-                                  Aspect Ratio 9:16
-                                </span>
-                              </div>
-
-                              <div className="grid md:grid-cols-12 gap-6 items-center">
-                                {/* Phone Mockup Frame */}
-                                <div className="md:col-span-5 mx-auto w-64 bg-slate-950 rounded-3xl p-3 shadow-2xl border-2 border-slate-700">
-                                  <div className="relative rounded-2xl bg-gradient-to-b from-slate-800 to-slate-900 h-96 flex flex-col justify-between p-3.5 overflow-hidden">
-                                    {/* Top Profile Bar */}
-                                    <div className="flex items-center justify-between z-10">
-                                      <div className="flex items-center gap-2">
-                                        <div className="w-7 h-7 rounded-full bg-purple-600 flex items-center justify-center font-bold text-[10px]">
-                                          DM
-                                        </div>
-                                        <div>
-                                          <p className="text-[11px] font-bold text-white leading-none">dammerz_infra</p>
-                                          <p className="text-[9px] text-slate-400 leading-none mt-0.5">Sponsored</p>
-                                        </div>
-                                      </div>
-                                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-white/20 text-white font-semibold">
-                                        Follow
-                                      </span>
-                                    </div>
-
-                                    {/* Center 3-Second Hook Sticker */}
-                                    <div className="my-auto text-center z-10">
-                                      <div className="inline-block p-2.5 rounded-xl bg-purple-600/90 text-white font-black text-xs shadow-lg backdrop-blur-sm transform -rotate-1 border border-purple-400">
-                                        ⚡ {metaAdResult.hookOptions[0] || "Build Faster. Save 18%."}
-                                      </div>
-                                    </div>
-
-                                    {/* Bottom Caption & CTA */}
-                                    <div className="z-10 space-y-2">
-                                      <p className="text-[10px] text-slate-200 line-clamp-2 leading-relaxed">
-                                        {metaAdResult.primaryAdCopy}
-                                      </p>
-                                      <div className="w-full py-2 rounded-xl bg-purple-600 hover:bg-purple-700 text-white text-center text-[11px] font-bold shadow-md cursor-pointer flex items-center justify-center gap-1.5">
-                                        <span>Send WhatsApp Message</span>
-                                        <ArrowRight className="w-3 h-3" />
-                                      </div>
-                                    </div>
-                                  </div>
-                                </div>
-
-                                {/* Campaign Target Spec Card */}
-                                <div className="md:col-span-7 space-y-3 text-xs">
-                                  <div className="p-3.5 rounded-xl bg-white/5 border border-white/10">
-                                    <p className="text-purple-300 font-bold mb-1">Target Geographies & Audiences:</p>
-                                    <p className="text-slate-300 leading-relaxed">
-                                      Delhi NCR, Gurugram, Noida, Bengaluru • Civil Structural Contractors, Commercial Developers, Project Directors (Age 28-60)
-                                    </p>
-                                  </div>
-                                  <div className="p-3.5 rounded-xl bg-white/5 border border-white/10 flex items-center justify-between">
-                                    <div>
-                                      <p className="text-purple-300 font-bold">Daily Ad Spend:</p>
-                                      <p className="text-xl font-extrabold text-white">₹{adBudget.toLocaleString("en-IN")}/day</p>
-                                    </div>
-                                    <div className="text-right">
-                                      <p className="text-purple-300 font-bold">Est. Reach:</p>
-                                      <p className="text-emerald-400 font-mono font-bold">18,500 - 32,000 views</p>
-                                    </div>
-                                  </div>
-                                </div>
-                              </div>
-                            </div>
-                          </div>
-                        ) : (
-                          <div className="py-8 text-center text-xs text-slate-500 bg-slate-50 rounded-xl border border-slate-100">
-                            Provide a video asset name and prompt above to generate complete Instagram Reels hooks and targeting copy.
-                          </div>
-                        )}
+                    ) : (
+                      <div className="py-8 text-center text-xs text-slate-500 bg-slate-50 rounded-xl border border-slate-100">
+                        Provide a video asset name and prompt above to generate complete Instagram Reels hooks and targeting copy.
                       </div>
                     )}
                   </div>
                 )}
               </div>
+            )}
+          </div>
         </main>
       </div>
 
@@ -7070,17 +8187,6 @@ function DashboardContent() {
               <button
                 type="button"
                 onClick={() => {
-                  setChatInput("Today 18 masons and 24 helpers present at Sector 150 site, 2 hours overtime on 4th floor slab");
-                  setIsVoiceModalOpen(false);
-                }}
-                className="w-full text-left p-3 rounded-xl bg-slate-50 border border-slate-200 hover:bg-amber-50 hover:border-amber-300 transition text-slate-800"
-              >
-                🎙️ <b>Labor Attendance:</b> &quot;18 masons and 24 helpers present, 2 hours overtime on 4th floor slab&quot;
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
                   setChatInput("Received 15 tons Fe-550 TMT Steel rebar from Jindal Steel for foundation raft");
                   setIsVoiceModalOpen(false);
                 }}
@@ -7104,2086 +8210,82 @@ function DashboardContent() {
         </div>
       )}
 
-      {/* ============================================================== */}
-      {/* 3. CREATION MODALS OVERLAYS WITH BEAUTIFUL CUSTOM SELECTS */}
-      {/* ============================================================== */}
-
-      {/* Add Site Modal */}
-      {modalOpen === "site" && (
-        <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-xl border border-slate-200">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-              <h3 className="font-bold text-slate-950 text-base">Add New Construction Site / Project</h3>
-              <button onClick={() => setModalOpen("none")} className="text-slate-400 hover:text-slate-700">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <form onSubmit={handleCreateSite} className="mt-4 space-y-3.5 text-xs">
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Project Name *</label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="e.g. DLF CyberCity Tower C"
-                    value={siteForm.name}
-                    onChange={(e) => setSiteForm({ ...siteForm, name: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Site Code *</label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="e.g. SITE-DEL-02"
-                    value={siteForm.code}
-                    onChange={(e) => setSiteForm({ ...siteForm, code: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 uppercase focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Client Name</label>
-                  <input
-                    type="text"
-                    placeholder="e.g. DLF Commercial Ltd"
-                    value={siteForm.clientName}
-                    onChange={(e) => setSiteForm({ ...siteForm, clientName: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Project Manager</label>
-                  <input
-                    type="text"
-                    placeholder="e.g. Vikram Malhotra"
-                    value={siteForm.managerName}
-                    onChange={(e) => setSiteForm({ ...siteForm, managerName: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-              </div>
-              <div className="grid grid-cols-3 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">City</label>
-                  <input
-                    type="text"
-                    placeholder="Gurugram"
-                    value={siteForm.city}
-                    onChange={(e) => setSiteForm({ ...siteForm, city: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">State</label>
-                  <input
-                    type="text"
-                    placeholder="Haryana"
-                    value={siteForm.state}
-                    onChange={(e) => setSiteForm({ ...siteForm, state: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Budget (INR)</label>
-                  <input
-                    type="number"
-                    placeholder="15000000"
-                    value={siteForm.budget}
-                    onChange={(e) => setSiteForm({ ...siteForm, budget: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-              </div>
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">Site Street Location</label>
-                <input
-                  type="text"
-                  placeholder="e.g. Golf Course Extension Road, Sector 65"
-                  value={siteForm.location}
-                  onChange={(e) => setSiteForm({ ...siteForm, location: e.target.value })}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                />
-              </div>
-              <div className="pt-3 flex justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setModalOpen("none")}
-                  className="px-4 py-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 font-semibold"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="px-4 py-2 rounded-xl bg-slate-900 text-white font-semibold hover:bg-slate-800 shadow-sm"
-                >
-                  Create Site
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Add Inventory Modal */}
-      {modalOpen === "inventory" && (
-        <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-xl border border-slate-200">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-              <h3 className="font-bold text-slate-950 text-base">Add Material / Inventory Stock</h3>
-              <button onClick={() => setModalOpen("none")} className="text-slate-400 hover:text-slate-700">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <form onSubmit={handleCreateInventory} className="mt-4 space-y-3.5 text-xs">
-              <CustomSelect
-                label="Assign to Site *"
-                value={inventoryForm.siteId}
-                onChange={(e) => setInventoryForm({ ...inventoryForm, siteId: e.target.value })}
-                options={[
-                  ...(data.sites.length === 0 ? [{ value: "1", label: "Main Default Site" }] : []),
-                  ...data.sites.map((s) => ({ value: s.id, label: `${s.name} (${s.code})` })),
-                ]}
-              />
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1.5">Material Name *</label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="e.g. UltraTech Super Cement 53"
-                    value={inventoryForm.name}
-                    onChange={(e) => setInventoryForm({ ...inventoryForm, name: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-                <CustomSelect
-                  label="Category"
-                  value={inventoryForm.category}
-                  onChange={(e) => setInventoryForm({ ...inventoryForm, category: e.target.value })}
-                  options={[
-                    { value: "Cement", label: "Cement" },
-                    { value: "Steel", label: "Steel / TMT" },
-                    { value: "Aggregates", label: "Aggregates / Sand" },
-                    { value: "Bricks", label: "Bricks & Blocks" },
-                    { value: "Electrical", label: "Electrical Cables" },
-                    { value: "Plumbing", label: "Plumbing & Pipes" },
-                    { value: "Equipment", label: "Heavy Equipment" },
-                  ]}
-                />
-              </div>
-
-              <div className="grid grid-cols-3 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1.5">Unit</label>
-                  <input
-                    type="text"
-                    placeholder="Bags, Tons, Brass"
-                    value={inventoryForm.unit}
-                    onChange={(e) => setInventoryForm({ ...inventoryForm, unit: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1.5">Current Stock *</label>
-                  <input
-                    type="number"
-                    required
-                    placeholder="500"
-                    value={inventoryForm.currentStock}
-                    onChange={(e) => setInventoryForm({ ...inventoryForm, currentStock: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1.5">Min Alert Level</label>
-                  <input
-                    type="number"
-                    placeholder="100"
-                    value={inventoryForm.minThreshold}
-                    onChange={(e) => setInventoryForm({ ...inventoryForm, minThreshold: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1.5">Unit Cost (INR)</label>
-                <input
-                  type="number"
-                  placeholder="e.g. 385"
-                  value={inventoryForm.unitCost}
-                  onChange={(e) => setInventoryForm({ ...inventoryForm, unitCost: e.target.value })}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                />
-              </div>
-
-              <div className="pt-3 flex justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setModalOpen("none")}
-                  className="px-4 py-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 font-semibold"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="px-4 py-2 rounded-xl bg-slate-900 text-white font-semibold hover:bg-slate-800 shadow-sm"
-                >
-                  Save Material
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Add Sale Invoice Modal */}
-      {modalOpen === "sale" && (
-        <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-xl border border-slate-200">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-              <h3 className="font-bold text-slate-950 text-base">Generate Client GST Sale Invoice</h3>
-              <button onClick={() => setModalOpen("none")} className="text-slate-400 hover:text-slate-700">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <form onSubmit={handleCreateSale} className="mt-4 space-y-3.5 text-xs">
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1.5">Invoice # *</label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="INV-2026-001"
-                    value={saleForm.invoiceNumber}
-                    onChange={(e) => setSaleForm({ ...saleForm, invoiceNumber: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 uppercase font-mono focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-                <CustomSelect
-                  label="Assign to Site"
-                  value={saleForm.siteId}
-                  onChange={(e) => setSaleForm({ ...saleForm, siteId: e.target.value })}
-                  options={[
-                    ...(data.sites.length === 0 ? [{ value: "1", label: "Main Site" }] : []),
-                    ...data.sites.map((s) => ({ value: s.id, label: s.name })),
-                  ]}
-                />
-              </div>
-
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1.5">Client Name *</label>
-                <input
-                  type="text"
-                  required
-                  placeholder="e.g. Apex Infratech Group"
-                  value={saleForm.clientName}
-                  onChange={(e) => setSaleForm({ ...saleForm, clientName: e.target.value })}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1.5">Base Amount (INR) *</label>
-                  <input
-                    type="number"
-                    required
-                    placeholder="e.g. 1000000"
-                    value={saleForm.amount}
-                    onChange={(e) => setSaleForm({ ...saleForm, amount: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                  {saleForm.amount && (
-                    <span className="text-[10px] text-slate-500 mt-1 block">
-                      + 18% GST (₹{Math.round(Number(saleForm.amount) * 0.18).toLocaleString("en-IN")}) ={" "}
-                      <b>₹{Math.round(Number(saleForm.amount) * 1.18).toLocaleString("en-IN")}</b>
-                    </span>
-                  )}
-                </div>
-                <CustomSelect
-                  label="Payment Status"
-                  value={saleForm.paymentStatus}
-                  onChange={(e) => setSaleForm({ ...saleForm, paymentStatus: e.target.value as "paid" | "partial" | "unpaid" })}
-                  options={[
-                    { value: "unpaid", label: "Unpaid" },
-                    { value: "partial", label: "Partial Payment" },
-                    { value: "paid", label: "Paid" },
-                  ]}
-                />
-              </div>
-
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1.5">Due Date</label>
-                <input
-                  type="date"
-                  value={saleForm.dueDate}
-                  onChange={(e) => setSaleForm({ ...saleForm, dueDate: e.target.value })}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                />
-              </div>
-
-              <div className="pt-3 flex justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setModalOpen("none")}
-                  className="px-4 py-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 font-semibold"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="px-4 py-2 rounded-xl bg-emerald-600 text-white font-semibold hover:bg-emerald-700 shadow-sm"
-                >
-                  Create Invoice
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Add Purchase Order Modal */}
-      {modalOpen === "purchase" && (
-        <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-xl border border-slate-200">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-              <h3 className="font-bold text-slate-950 text-base">Create Purchase Order (PO)</h3>
-              <button onClick={() => setModalOpen("none")} className="text-slate-400 hover:text-slate-700">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <form onSubmit={handleCreatePurchase} className="mt-4 space-y-3.5 text-xs">
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1.5">PO Number *</label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="PO-2026-081"
-                    value={purchaseForm.poNumber}
-                    onChange={(e) => setPurchaseForm({ ...purchaseForm, poNumber: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 uppercase font-mono focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-                <CustomSelect
-                  label="Assign to Site"
-                  value={purchaseForm.siteId}
-                  onChange={(e) => setPurchaseForm({ ...purchaseForm, siteId: e.target.value })}
-                  options={[
-                    ...(data.sites.length === 0 ? [{ value: "1", label: "Main Site" }] : []),
-                    ...data.sites.map((s) => ({ value: s.id, label: s.name })),
-                  ]}
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1.5">Vendor Name *</label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="e.g. Shree Ji Steel Corp"
-                    value={purchaseForm.vendorName}
-                    onChange={(e) => setPurchaseForm({ ...purchaseForm, vendorName: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1.5">Vendor GSTIN</label>
-                  <input
-                    type="text"
-                    placeholder="07AAACS1234F1Z5"
-                    value={purchaseForm.vendorGstin}
-                    onChange={(e) => setPurchaseForm({ ...purchaseForm, vendorGstin: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 uppercase font-mono focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1.5">Items / Materials Summary *</label>
-                <input
-                  type="text"
-                  required
-                  placeholder="e.g. 25 Tons Fe550D TMT Steel 16mm"
-                  value={purchaseForm.itemsSummary}
-                  onChange={(e) => setPurchaseForm({ ...purchaseForm, itemsSummary: e.target.value })}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                />
-              </div>
-
-              <div className="grid grid-cols-3 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1.5">Total Amount (INR) *</label>
-                  <input
-                    type="number"
-                    required
-                    placeholder="1650000"
-                    value={purchaseForm.totalAmount}
-                    onChange={(e) => setPurchaseForm({ ...purchaseForm, totalAmount: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-                <CustomSelect
-                  label="Delivery Status"
-                  value={purchaseForm.deliveryStatus}
-                  onChange={(e) => setPurchaseForm({ ...purchaseForm, deliveryStatus: e.target.value as "ordered" | "in_transit" | "delivered" })}
-                  options={[
-                    { value: "ordered", label: "Ordered" },
-                    { value: "in_transit", label: "In Transit" },
-                    { value: "delivered", label: "Delivered to Site" },
-                  ]}
-                />
-                <CustomSelect
-                  label="Payment Status"
-                  value={purchaseForm.paymentStatus}
-                  onChange={(e) => setPurchaseForm({ ...purchaseForm, paymentStatus: e.target.value as "paid" | "pending" | "advance_paid" })}
-                  options={[
-                    { value: "pending", label: "Pending" },
-                    { value: "advance_paid", label: "Advance Paid" },
-                    { value: "paid", label: "Paid" },
-                  ]}
-                />
-              </div>
-
-              <div className="pt-3 flex justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setModalOpen("none")}
-                  className="px-4 py-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 font-semibold"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="px-4 py-2 rounded-xl bg-slate-900 text-white font-semibold hover:bg-slate-800 shadow-sm"
-                >
-                  Issue PO
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Add Staff / Worker Modal */}
-      {modalOpen === "staff" && (
-        <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-xl border border-slate-200">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-              <h3 className="font-bold text-slate-950 text-base">Add Staff Member / Labor Team</h3>
-              <button onClick={() => setModalOpen("none")} className="text-slate-400 hover:text-slate-700">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <form onSubmit={handleCreateStaff} className="mt-4 space-y-3.5 text-xs">
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1.5">Full Name / Gang Name *</label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="e.g. Rameshwar Masons Gang (8 workers)"
-                    value={staffForm.name}
-                    onChange={(e) => setStaffForm({ ...staffForm, name: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-                <CustomSelect
-                  label="Assigned Site"
-                  value={staffForm.siteId}
-                  onChange={(e) => setStaffForm({ ...staffForm, siteId: e.target.value })}
-                  options={[
-                    ...(data.sites.length === 0 ? [{ value: "1", label: "Main Site" }] : []),
-                    ...data.sites.map((s) => ({ value: s.id, label: s.name })),
-                  ]}
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <CustomSelect
-                  label="Category"
-                  value={staffForm.roleType}
-                  onChange={(e) => setStaffForm({ ...staffForm, roleType: e.target.value as "monthly_staff" | "daily_labor" | "contractor_team" })}
-                  options={[
-                    { value: "daily_labor", label: "Daily Wage Labor" },
-                    { value: "monthly_staff", label: "Monthly Engineer / Staff" },
-                    { value: "contractor_team", label: "Subcontractor Gang" },
-                  ]}
-                />
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1.5">Trade / Designation</label>
-                  <input
-                    type="text"
-                    placeholder="Mason, Carpenter, Bar-bender, Site Engineer"
-                    value={staffForm.trade}
-                    onChange={(e) => setStaffForm({ ...staffForm, trade: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1.5">Daily Wage (INR)</label>
-                  <input
-                    type="number"
-                    placeholder="e.g. 750"
-                    value={staffForm.dailyWage}
-                    onChange={(e) => setStaffForm({ ...staffForm, dailyWage: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1.5">Monthly Salary (INR)</label>
-                  <input
-                    type="number"
-                    placeholder="e.g. 65000"
-                    value={staffForm.monthlySalary}
-                    onChange={(e) => setStaffForm({ ...staffForm, monthlySalary: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1.5">Phone Number</label>
-                <input
-                  type="text"
-                  placeholder="+91 98110 00000"
-                  value={staffForm.phone}
-                  onChange={(e) => setStaffForm({ ...staffForm, phone: e.target.value })}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                />
-              </div>
-
-              <div className="pt-3 flex justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setModalOpen("none")}
-                  className="px-4 py-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 font-semibold"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="px-4 py-2 rounded-xl bg-slate-900 text-white font-semibold hover:bg-slate-800 shadow-sm"
-                >
-                  Register Staff
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Add Vendor Modal */}
-      {modalOpen === "vendor" && (
-        <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-xl border border-slate-200">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-              <h3 className="font-bold text-slate-950 text-base">Add Material Vendor / Supplier</h3>
-              <button onClick={() => setModalOpen("none")} className="text-slate-400 hover:text-slate-700">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <form onSubmit={handleCreateVendor} className="mt-4 space-y-3.5 text-xs">
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1.5">Company / Firm Name *</label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="e.g. ACC ReadyMix Concrete Hub"
-                    value={vendorForm.name}
-                    onChange={(e) => setVendorForm({ ...vendorForm, name: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1.5">Contact Person</label>
-                  <input
-                    type="text"
-                    placeholder="e.g. Sandeep Tyagi"
-                    value={vendorForm.contactPerson}
-                    onChange={(e) => setVendorForm({ ...vendorForm, contactPerson: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1.5">Phone *</label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="+91 98188 00000"
-                    value={vendorForm.phone}
-                    onChange={(e) => setVendorForm({ ...vendorForm, phone: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1.5">GSTIN</label>
-                  <input
-                    type="text"
-                    placeholder="09BBBCK8765L1Z8"
-                    value={vendorForm.gstin}
-                    onChange={(e) => setVendorForm({ ...vendorForm, gstin: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 uppercase font-mono focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <CustomSelect
-                  label="Category"
-                  value={vendorForm.category}
-                  onChange={(e) => setVendorForm({ ...vendorForm, category: e.target.value })}
-                  options={[
-                    { value: "TMT Steel & Iron", label: "TMT Steel & Iron" },
-                    { value: "Cement & Clinker", label: "Cement & Clinker" },
-                    { value: "Ready Mix Concrete (RMC)", label: "Ready Mix Concrete (RMC)" },
-                    { value: "Aggregates, Sand & Stone", label: "Aggregates, Sand & Stone" },
-                    { value: "Scaffolding & Shuttering", label: "Scaffolding & Shuttering" },
-                    { value: "Heavy Machinery & Cranes", label: "Heavy Machinery & Cranes" },
-                  ]}
-                />
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1.5">City / Region</label>
-                  <input
-                    type="text"
-                    placeholder="e.g. Noida / Ghaziabad"
-                    value={vendorForm.city}
-                    onChange={(e) => setVendorForm({ ...vendorForm, city: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-              </div>
-
-              <div className="pt-3 flex justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setModalOpen("none")}
-                  className="px-4 py-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 font-semibold"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="px-4 py-2 rounded-xl bg-slate-900 text-white font-semibold hover:bg-slate-800 shadow-sm"
-                >
-                  Save Vendor
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Add Tender Modal */}
-      {modalOpen === "tender" && (
-        <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-xl border border-slate-200">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-              <h3 className="font-bold text-slate-950 text-base">Track New Infrastructure Tender</h3>
-              <button onClick={() => setModalOpen("none")} className="text-slate-400 hover:text-slate-700">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <form onSubmit={handleCreateTender} className="mt-4 space-y-3.5 text-xs">
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1.5">Tender Title *</label>
-                <input
-                  type="text"
-                  required
-                  placeholder="e.g. Civil Construction of Elevated Flyover & Drainage"
-                  value={tenderForm.title}
-                  onChange={(e) => setTenderForm({ ...tenderForm, title: e.target.value })}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1.5">Tender Reference # *</label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="NHAI/DEL/2026/09"
-                    value={tenderForm.tenderNumber}
-                    onChange={(e) => setTenderForm({ ...tenderForm, tenderNumber: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 uppercase font-mono focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1.5">Issuing Authority</label>
-                  <input
-                    type="text"
-                    placeholder="NHAI, CPWD, PWD, Municipal Corp"
-                    value={tenderForm.authority}
-                    onChange={(e) => setTenderForm({ ...tenderForm, authority: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1.5">Estimated Value (INR) *</label>
-                  <input
-                    type="number"
-                    required
-                    placeholder="45000000"
-                    value={tenderForm.estimatedValue}
-                    onChange={(e) => setTenderForm({ ...tenderForm, estimatedValue: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1.5">EMD Amount (INR)</label>
-                  <input
-                    type="number"
-                    placeholder="900000"
-                    value={tenderForm.emdAmount}
-                    onChange={(e) => setTenderForm({ ...tenderForm, emdAmount: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1.5">Submission Deadline</label>
-                  <input
-                    type="date"
-                    value={tenderForm.deadline}
-                    onChange={(e) => setTenderForm({ ...tenderForm, deadline: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-                <CustomSelect
-                  label="Status"
-                  value={tenderForm.status}
-                  onChange={(e) => setTenderForm({ ...tenderForm, status: e.target.value as "draft" | "submitted" | "technical_eval" | "awarded" | "rejected" })}
-                  options={[
-                    { value: "draft", label: "Draft" },
-                    { value: "submitted", label: "Submitted" },
-                    { value: "technical_eval", label: "Technical Evaluation" },
-                    { value: "awarded", label: "Awarded" },
-                    { value: "rejected", label: "Rejected" },
-                  ]}
-                />
-              </div>
-
-              <div className="pt-3 flex justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setModalOpen("none")}
-                  className="px-4 py-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 font-semibold"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="px-4 py-2 rounded-xl bg-slate-900 text-white font-semibold hover:bg-slate-800 shadow-sm"
-                >
-                  Track Tender
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Add Daily Progress Report (DPR) Modal */}
-      {modalOpen === "dpr" && (
-        <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-xl border border-slate-200">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-              <h3 className="font-bold text-slate-950 text-base">Submit Daily Progress Report (DPR)</h3>
-              <button onClick={() => setModalOpen("none")} className="text-slate-400 hover:text-slate-700">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <form onSubmit={handleCreateDpr} className="mt-4 space-y-3.5 text-xs">
-              <div className="grid grid-cols-2 gap-3">
-                <CustomSelect
-                  label="Site *"
-                  value={dprForm.siteId}
-                  onChange={(e) => setDprForm({ ...dprForm, siteId: e.target.value })}
-                  options={[
-                    ...(data.sites.length === 0 ? [{ value: "1", label: "Main Site" }] : []),
-                    ...data.sites.map((s) => ({ value: s.id, label: s.name })),
-                  ]}
-                />
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1.5">Date</label>
-                  <input
-                    type="date"
-                    value={dprForm.date}
-                    onChange={(e) => setDprForm({ ...dprForm, date: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1.5">Active Labor Count</label>
-                  <input
-                    type="number"
-                    placeholder="e.g. 45"
-                    value={dprForm.laborCount}
-                    onChange={(e) => setDprForm({ ...dprForm, laborCount: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1.5">Active Machinery</label>
-                  <input
-                    type="text"
-                    placeholder="e.g. 1 JCB, 2 Concrete Mixers"
-                    value={dprForm.machineryActive}
-                    onChange={(e) => setDprForm({ ...dprForm, machineryActive: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1.5">Work Completed Today *</label>
-                <textarea
-                  rows={3}
-                  required
-                  placeholder="e.g. 4th floor column shuttering finished, ready for concrete pour tomorrow morning."
-                  value={dprForm.workCompleted}
-                  onChange={(e) => setDprForm({ ...dprForm, workCompleted: e.target.value })}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                />
-              </div>
-
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1.5">Blockers / Delays (if any)</label>
-                <input
-                  type="text"
-                  placeholder="e.g. Minor waterlogging near Gate 2, resolved by 11 AM"
-                  value={dprForm.blockers}
-                  onChange={(e) => setDprForm({ ...dprForm, blockers: e.target.value })}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                />
-              </div>
-
-              <div className="pt-3 flex justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setModalOpen("none")}
-                  className="px-4 py-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 font-semibold"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="px-4 py-2 rounded-xl bg-slate-900 text-white font-semibold hover:bg-slate-800 shadow-sm"
-                >
-                  Save DPR
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* MODAL: ADD RETAIL SHOP / DEPOT */}
-      {modalOpen === "shop" && (
-        <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl border border-slate-200 max-w-lg w-full p-5 sm:p-6 shadow-2xl max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-              <h3 className="font-bold text-slate-950 text-base">Register Retail Shop / Material Depot</h3>
-              <button onClick={() => setModalOpen("none")} className="p-1 text-slate-400 hover:text-slate-700">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <form onSubmit={handleCreateShop} className="mt-4 space-y-3.5 text-xs">
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Shop / Depot Name *</label>
-                  <input
-                    required
-                    type="text"
-                    placeholder="e.g. Dammerz Hardware & Cement Hub"
-                    value={shopForm.name}
-                    onChange={(e) => setShopForm({ ...shopForm, name: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Outlet Code</label>
-                  <input
-                    type="text"
-                    placeholder="e.g. SHP-GUR-01"
-                    value={shopForm.code}
-                    onChange={(e) => setShopForm({ ...shopForm, code: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Market / Road Location</label>
-                  <input
-                    type="text"
-                    placeholder="e.g. Sohna Road Main Market"
-                    value={shopForm.location}
-                    onChange={(e) => setShopForm({ ...shopForm, location: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">City</label>
-                  <input
-                    type="text"
-                    placeholder="e.g. Gurugram"
-                    value={shopForm.city}
-                    onChange={(e) => setShopForm({ ...shopForm, city: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Counter Manager</label>
-                  <input
-                    type="text"
-                    placeholder="e.g. Rajesh Verma"
-                    value={shopForm.managerName}
-                    onChange={(e) => setShopForm({ ...shopForm, managerName: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Phone Number</label>
-                  <input
-                    type="text"
-                    placeholder="+91 98110 22334"
-                    value={shopForm.phone}
-                    onChange={(e) => setShopForm({ ...shopForm, phone: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-              </div>
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">Monthly Target Turnover (INR)</label>
-                <input
-                  type="number"
-                  placeholder="2500000"
-                  value={shopForm.monthlyTurnover}
-                  onChange={(e) => setShopForm({ ...shopForm, monthlyTurnover: e.target.value })}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                />
-              </div>
-              <div className="pt-3 flex justify-end gap-2">
-                <button type="button" onClick={() => setModalOpen("none")} className="px-4 py-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 font-semibold">
-                  Cancel
-                </button>
-                <button type="submit" className="px-4 py-2 rounded-xl bg-slate-900 text-white font-semibold hover:bg-slate-800 shadow-sm">
-                  Register Outlet
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* MODAL: NEW COUNTER POS BILL */}
-      {modalOpen === "pos_bill" && (
-        <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl border border-slate-200 max-w-lg w-full p-5 sm:p-6 shadow-2xl max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-              <h3 className="font-bold text-slate-950 text-base">New Counter POS Sale (GST Bill)</h3>
-              <button onClick={() => setModalOpen("none")} className="p-1 text-slate-400 hover:text-slate-700">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <form onSubmit={handleCreateShopSale} className="mt-4 space-y-3.5 text-xs">
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">Select Retail Outlet</label>
-                <ModernSelect
-                  value={posForm.shopId || (data.shops?.[0]?.id ? String(data.shops[0].id) : "")}
-                  onChange={(e) => setPosForm({ ...posForm, shopId: e.target.value })}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-slate-900"
-                >
-                  {(data.shops || []).map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.name} ({s.code})
-                    </option>
-                  ))}
-                </ModernSelect>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Customer / Contractor Name</label>
-                  <input
-                    type="text"
-                    placeholder="e.g. Ramesh Contractor"
-                    value={posForm.customerName}
-                    onChange={(e) => setPosForm({ ...posForm, customerName: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Customer Phone</label>
-                  <input
-                    type="text"
-                    placeholder="+91 98100 00000"
-                    value={posForm.customerPhone}
-                    onChange={(e) => setPosForm({ ...posForm, customerPhone: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-              </div>
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">Items Summary *</label>
-                <input
-                  required
-                  type="text"
-                  placeholder="e.g. 40 Bags UltraTech Cement + 200kg Binding Wire"
-                  value={posForm.itemsSummary}
-                  onChange={(e) => setPosForm({ ...posForm, itemsSummary: e.target.value })}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                />
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Payment Mode</label>
-                  <ModernSelect
-                    value={posForm.paymentMode}
-                    onChange={(e) => setPosForm({ ...posForm, paymentMode: e.target.value as "UPI" | "CASH" | "CARD" | "CREDIT" })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  >
-                    <option value="UPI">UPI (GPay / PhonePe / Paytm)</option>
-                    <option value="CASH">Cash Counter</option>
-                    <option value="CARD">Card / POS Machine</option>
-                    <option value="CREDIT">Khata / Credit Account</option>
-                  </ModernSelect>
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Total Bill Amount (Incl. 18% GST) *</label>
-                  <input
-                    required
-                    type="number"
-                    placeholder="25400"
-                    value={posForm.totalAmount}
-                    onChange={(e) => setPosForm({ ...posForm, totalAmount: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900 font-bold"
-                  />
-                </div>
-              </div>
-              <div className="pt-3 flex justify-end gap-2">
-                <button type="button" onClick={() => setModalOpen("none")} className="px-4 py-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 font-semibold">
-                  Cancel
-                </button>
-                <button type="submit" className="px-4 py-2 rounded-xl bg-emerald-600 text-white font-semibold hover:bg-emerald-700 shadow-sm">
-                  Generate POS Bill
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* MODAL: MATERIAL TRANSFER NOTE (MTN) */}
-      {modalOpen === "transfer" && (
-        <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl border border-slate-200 max-w-lg w-full p-5 sm:p-6 shadow-2xl max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-              <h3 className="font-bold text-slate-950 text-base">Create Material Transfer Note (MTN)</h3>
-              <button onClick={() => setModalOpen("none")} className="p-1 text-slate-400 hover:text-slate-700">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <form onSubmit={handleCreateTransfer} className="mt-4 space-y-3.5 text-xs">
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">From Source Hub / Store</label>
-                  <input
-                    required
-                    type="text"
-                    value={transferForm.fromLocation}
-                    onChange={(e) => setTransferForm({ ...transferForm, fromLocation: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">To Destination Site / Shop</label>
-                  <input
-                    required
-                    type="text"
-                    value={transferForm.toLocation}
-                    onChange={(e) => setTransferForm({ ...transferForm, toLocation: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-              </div>
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">Material / Item Name *</label>
-                <input
-                  required
-                  type="text"
-                  value={transferForm.itemName}
-                  onChange={(e) => setTransferForm({ ...transferForm, itemName: e.target.value })}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                />
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Quantity *</label>
-                  <input
-                    required
-                    type="number"
-                    placeholder="200"
-                    value={transferForm.quantity}
-                    onChange={(e) => setTransferForm({ ...transferForm, quantity: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Unit</label>
-                  <input
-                    type="text"
-                    value={transferForm.unit}
-                    onChange={(e) => setTransferForm({ ...transferForm, unit: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Vehicle / Truck No</label>
-                  <input
-                    type="text"
-                    value={transferForm.vehicleNo}
-                    onChange={(e) => setTransferForm({ ...transferForm, vehicleNo: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Delivery Challan (DC) No</label>
-                  <input
-                    type="text"
-                    value={transferForm.challanNo}
-                    onChange={(e) => setTransferForm({ ...transferForm, challanNo: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-              </div>
-              <div className="pt-3 flex justify-end gap-2">
-                <button type="button" onClick={() => setModalOpen("none")} className="px-4 py-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 font-semibold">
-                  Cancel
-                </button>
-                <button type="submit" className="px-4 py-2 rounded-xl bg-slate-900 text-white font-semibold hover:bg-slate-800 shadow-sm">
-                  Dispatch Transfer
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* MODAL: GOODS RECEIPT NOTE (GRN) */}
-      {modalOpen === "grn" && (
-        <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl border border-slate-200 max-w-lg w-full p-5 sm:p-6 shadow-2xl max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-              <h3 className="font-bold text-slate-950 text-base">Log Inward Goods Receipt Note (GRN)</h3>
-              <button onClick={() => setModalOpen("none")} className="p-1 text-slate-400 hover:text-slate-700">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <form onSubmit={handleCreateGRN} className="mt-4 space-y-3.5 text-xs">
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">PO Number</label>
-                  <input
-                    type="text"
-                    value={grnForm.poNumber}
-                    onChange={(e) => setGrnForm({ ...grnForm, poNumber: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Vendor / Supplier Name</label>
-                  <input
-                    required
-                    type="text"
-                    value={grnForm.vendorName}
-                    onChange={(e) => setGrnForm({ ...grnForm, vendorName: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-              </div>
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">Receiving Warehouse / Site Store</label>
-                <input
-                  required
-                  type="text"
-                  value={grnForm.destination}
-                  onChange={(e) => setGrnForm({ ...grnForm, destination: e.target.value })}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                />
-              </div>
-              <div className="grid grid-cols-3 gap-3">
-                <div className="col-span-1">
-                  <label className="block font-semibold text-slate-700 mb-1">Quantity *</label>
-                  <input
-                    required
-                    type="number"
-                    placeholder="50"
-                    value={grnForm.quantity}
-                    onChange={(e) => setGrnForm({ ...grnForm, quantity: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-                <div className="col-span-1">
-                  <label className="block font-semibold text-slate-700 mb-1">Unit</label>
-                  <input
-                    type="text"
-                    value={grnForm.unit}
-                    onChange={(e) => setGrnForm({ ...grnForm, unit: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-                <div className="col-span-1">
-                  <label className="block font-semibold text-slate-700 mb-1">QC Status</label>
-                  <ModernSelect
-                    value={grnForm.qcStatus}
-                    onChange={(e) => setGrnForm({ ...grnForm, qcStatus: e.target.value as "passed" | "rejected" | "conditional" })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  >
-                    <option value="passed">Passed</option>
-                    <option value="conditional">Conditional</option>
-                    <option value="rejected">Rejected</option>
-                  </ModernSelect>
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Material Received *</label>
-                  <input
-                    required
-                    type="text"
-                    value={grnForm.itemName}
-                    onChange={(e) => setGrnForm({ ...grnForm, itemName: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Vendor Invoice No</label>
-                  <input
-                    type="text"
-                    value={grnForm.invoiceNo}
-                    onChange={(e) => setGrnForm({ ...grnForm, invoiceNo: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-              </div>
-              <div className="pt-3 flex justify-end gap-2">
-                <button type="button" onClick={() => setModalOpen("none")} className="px-4 py-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 font-semibold">
-                  Cancel
-                </button>
-                <button type="submit" className="px-4 py-2 rounded-xl bg-slate-900 text-white font-semibold hover:bg-slate-800 shadow-sm">
-                  Save GRN
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* MODAL: MATERIAL ISSUE SLIP (MIS) */}
-      {modalOpen === "issue" && (
-        <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl border border-slate-200 max-w-lg w-full p-5 sm:p-6 shadow-2xl max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-              <h3 className="font-bold text-slate-950 text-base">Issue Material to Contractor / Gang (MIS)</h3>
-              <button onClick={() => setModalOpen("none")} className="p-1 text-slate-400 hover:text-slate-700">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <form onSubmit={handleCreateIssue} className="mt-4 space-y-3.5 text-xs">
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">Store / Yard Location</label>
-                <input
-                  required
-                  type="text"
-                  value={issueForm.location}
-                  onChange={(e) => setIssueForm({ ...issueForm, location: e.target.value })}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                />
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Contractor / Mason Gang *</label>
-                  <input
-                    required
-                    type="text"
-                    value={issueForm.contractorOrGang}
-                    onChange={(e) => setIssueForm({ ...issueForm, contractorOrGang: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Work Package / Floor</label>
-                  <input
-                    type="text"
-                    value={issueForm.workPackage}
-                    onChange={(e) => setIssueForm({ ...issueForm, workPackage: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-              </div>
-              <div className="grid grid-cols-3 gap-3">
-                <div className="col-span-2">
-                  <label className="block font-semibold text-slate-700 mb-1">Material Issued *</label>
-                  <input
-                    required
-                    type="text"
-                    value={issueForm.itemName}
-                    onChange={(e) => setIssueForm({ ...issueForm, itemName: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Quantity *</label>
-                  <input
-                    required
-                    type="number"
-                    placeholder="40"
-                    value={issueForm.quantity}
-                    onChange={(e) => setIssueForm({ ...issueForm, quantity: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-              </div>
-              <div className="pt-3 flex justify-end gap-2">
-                <button type="button" onClick={() => setModalOpen("none")} className="px-4 py-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 font-semibold">
-                  Cancel
-                </button>
-                <button type="submit" className="px-4 py-2 rounded-xl bg-slate-900 text-white font-semibold hover:bg-slate-800 shadow-sm">
-                  Issue Slip (MIS)
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* MODAL: PRINTABLE RETAIL POS GST BILL RECEIPT */}
-      {selectedShopBillForPrint && (
-        <div className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl border border-slate-200 max-w-md w-full p-6 shadow-2xl">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-200 print:hidden">
-              <h3 className="font-bold text-slate-900 text-sm">POS Counter GST Receipt</h3>
-              <button onClick={() => setSelectedShopBillForPrint(null)} className="p-1 text-slate-400 hover:text-slate-700">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <div className="mt-4 p-4 border border-dashed border-slate-300 rounded-xl bg-slate-50/50 font-mono text-xs text-slate-800 space-y-3">
-              <div className="text-center border-b border-dashed border-slate-300 pb-3">
-                <div className="font-extrabold text-sm text-slate-950 uppercase">{selectedShopBillForPrint.shopName}</div>
-                <div className="text-[11px] text-slate-500">TAX INVOICE / COUNTER POS BILL</div>
-                <div className="text-[10px] text-slate-500 mt-0.5">GSTIN: 07AABCU9603R1ZM</div>
-              </div>
-              <div className="flex justify-between text-[11px]">
-                <span>Bill No: <strong>{selectedShopBillForPrint.billNumber}</strong></span>
-                <span>Date: {selectedShopBillForPrint.date}</span>
-              </div>
-              <div className="text-[11px]">
-                <div>Customer: <strong>{selectedShopBillForPrint.customerName}</strong></div>
-                <div>Phone: {selectedShopBillForPrint.customerPhone}</div>
-              </div>
-              <div className="border-t border-b border-dashed border-slate-300 py-2.5">
-                <div className="font-bold text-slate-900 mb-1">Items Description:</div>
-                <div className="text-slate-700">{selectedShopBillForPrint.itemsSummary}</div>
-              </div>
-              <div className="space-y-1 text-[11px]">
-                <div className="flex justify-between">
-                  <span>Taxable Value:</span>
-                  <span>₹{(selectedShopBillForPrint.totalAmount - selectedShopBillForPrint.taxGst).toLocaleString("en-IN")}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span>CGST (9%) + SGST (9%):</span>
-                  <span>₹{selectedShopBillForPrint.taxGst.toLocaleString("en-IN")}</span>
-                </div>
-                <div className="flex justify-between text-sm font-extrabold text-slate-950 border-t border-slate-300 pt-1.5 mt-1">
-                  <span>NET PAYABLE:</span>
-                  <span>₹{selectedShopBillForPrint.totalAmount.toLocaleString("en-IN")}</span>
-                </div>
-                <div className="flex justify-between text-[11px] text-emerald-700 font-bold pt-1">
-                  <span>Payment Mode:</span>
-                  <span>{selectedShopBillForPrint.paymentMode} (PAID)</span>
-                </div>
-              </div>
-              <div className="text-center text-[10px] text-slate-400 pt-2 border-t border-dashed border-slate-300">
-                Thank you for doing business with Dammerz!
-              </div>
-            </div>
-            <div className="mt-4 flex flex-wrap justify-end gap-2 print:hidden">
-              <button
-                onClick={() => setSelectedShopBillForPrint(null)}
-                className="px-4 py-2 rounded-xl border border-slate-200 text-slate-600 text-xs font-semibold hover:bg-slate-50"
-              >
-                Close
-              </button>
-              <a
-                href={`https://wa.me/${(selectedShopBillForPrint.customerPhone || "").replace(/\D/g, "")}?text=${encodeURIComponent(
-                  `*${selectedShopBillForPrint.shopName}*\nBill No: ${selectedShopBillForPrint.billNumber}\nDate: ${selectedShopBillForPrint.date}\nItems: ${selectedShopBillForPrint.itemsSummary}\nGST (18%): ₹${selectedShopBillForPrint.taxGst.toLocaleString("en-IN")}\n*Total Paid (${selectedShopBillForPrint.paymentMode}): ₹${selectedShopBillForPrint.totalAmount.toLocaleString("en-IN")}*\nThank you for your business!`
-                )}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 shadow-sm"
-              >
-                <Smartphone className="w-3.5 h-3.5" />
-                <span>Send on WhatsApp</span>
-              </a>
-              <button
-                onClick={() => window.print()}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 shadow-sm"
-              >
-                <Printer className="w-3.5 h-3.5" />
-                <span>Print Receipt</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* MODAL: CREATE TEAM LOGIN (OWNER ONLY) */}
-      {modalOpen === "user_login" && userRole === "owner" && (
-        <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl border border-slate-200 max-w-lg w-full p-5 sm:p-6 shadow-2xl max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-              <h3 className="font-bold text-slate-950 text-base">Create Team Login (Owner Only)</h3>
-              <button onClick={() => setModalOpen("none")} className="p-1 text-slate-400 hover:text-slate-700">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <form onSubmit={handleCreateUser} className="mt-4 space-y-3.5 text-xs">
-              <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-medium">
-                Staff logins (Supervisor, Site Engineer, Project Manager, Manager) are automatically restricted from approving requests or creating new logins.
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Full Name *</label>
-                  <input
-                    required
-                    type="text"
-                    placeholder="e.g. Rajesh Yadav"
-                    value={userForm.name}
-                    onChange={(e) => setUserForm({ ...userForm, name: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Role *</label>
-                  <ModernSelect
-                    value={userForm.role}
-                    onChange={(e) => setUserForm({ ...userForm, role: e.target.value as UserRole })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-slate-900 font-semibold"
-                  >
-                    <option value="supervisor">Supervisor (Restricted)</option>
-                    <option value="site_engineer">Site Engineer (Restricted)</option>
-                    <option value="project_manager">Project Manager (Restricted)</option>
-                    <option value="manager">Manager (Restricted)</option>
-                    <option value="owner">Owner / Co-Admin (Full Access)</option>
-                  </ModernSelect>
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Login Username / Email *</label>
-                  <input
-                    required
-                    type="text"
-                    placeholder="e.g. supervisor2@dammerz.in"
-                    value={userForm.username}
-                    onChange={(e) => setUserForm({ ...userForm, username: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Password *</label>
-                  <input
-                    required
-                    type="text"
-                    placeholder="Set login password"
-                    value={userForm.password}
-                    onChange={(e) => setUserForm({ ...userForm, password: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Assigned Site / Shop</label>
-                  <ModernSelect
-                    value={userForm.assignedSite}
-                    onChange={(e) => setUserForm({ ...userForm, assignedSite: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-slate-900 font-medium"
-                  >
-                    <option value="">All Assigned Sites &amp; Shops</option>
-                    {data.sites.length > 0 && (
-                      <optgroup label="Projects &amp; Sites">
-                        {data.sites.map((s) => (
-                          <option key={`site-${s.id}`} value={s.name}>
-                            {s.name} ({s.code})
-                          </option>
-                        ))}
-                      </optgroup>
-                    )}
-                    {(data.shops || []).length > 0 && (
-                      <optgroup label="Retail Shops &amp; Counters">
-                        {(data.shops || []).map((sh) => (
-                          <option key={`shop-${sh.id}`} value={sh.name}>
-                            {sh.name} ({sh.code})
-                          </option>
-                        ))}
-                      </optgroup>
-                    )}
-                    {(data.warehouses || []).length > 0 && (
-                      <optgroup label="Warehouses &amp; Hubs">
-                        {(data.warehouses || []).map((wh) => (
-                          <option key={`wh-${wh.id}`} value={wh.name}>
-                            {wh.name} ({wh.code})
-                          </option>
-                        ))}
-                      </optgroup>
-                    )}
-                  </ModernSelect>
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Phone Number</label>
-                  <input
-                    type="text"
-                    placeholder="+91 98110 00000"
-                    value={userForm.phone}
-                    onChange={(e) => setUserForm({ ...userForm, phone: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-              </div>
-              <div className="pt-3 flex justify-end gap-2">
-                <button type="button" onClick={() => setModalOpen("none")} className="px-4 py-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 font-semibold">
-                  Cancel
-                </button>
-                <button type="submit" className="px-4 py-2 rounded-xl bg-slate-900 text-white font-semibold hover:bg-slate-800 shadow-sm">
-                  Create Login
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* MODAL: BUSINESS PROFILE & ACCOUNT TYPE (OWNER ONLY + PASSWORD CONFIRMATION) */}
-      {modalOpen === "business_profile" && userRole === "owner" && (
-        <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl border border-slate-200 max-w-lg w-full p-5 sm:p-6 shadow-2xl max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-              <h3 className="font-bold text-slate-950 text-base">Business Profile &amp; Account Configuration</h3>
-              <button onClick={() => setModalOpen("none")} className="p-1 text-slate-400 hover:text-slate-700">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <form
-              onSubmit={async (e) => {
-                e.preventDefault();
-                setProfileConfirmError("");
-                try {
-                  const res = await fetch("/api/auth/login", {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({
-                      username: currentUser?.username || defaultOwnerAccount.username,
-                      password: profileConfirmPassword,
-                      workspaceId,
-                      fallbackUsers: data.users || [defaultOwnerAccount],
-                    }),
-                  });
-                  const authCheck = await res.json();
-                  if (!res.ok || !authCheck.success) {
-                    setProfileConfirmError("Incorrect Owner password. Changes were not saved.");
-                    return;
-                  }
-                } catch {
-                  setProfileConfirmError("Unable to verify Owner password.");
-                  return;
-                }
-                const finalized: BusinessProfile = {
-                  ...profileDraft,
-                  onboardingCompleted: true,
-                };
-                updateStateAndPersist((prev) => ({
-                  ...prev,
-                  businessProfile: finalized,
-                }));
-                try {
-                  localStorage.setItem("dammerz_business_profile", JSON.stringify(finalized));
-                } catch { }
-                setProfileConfirmPassword("");
-                setModalOpen("none");
-                showToast("Business Profile updated & synced.");
-                triggerMotionConfirm("saved", "BUSINESS PROFILE SAVED", `${finalized.companyName} verified & synced`);
-              }}
-              className="mt-4 space-y-3.5 text-xs"
-            >
-              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between">
-                <div>
-                  <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block">
-                    Registered Business Account Type
-                  </span>
-                  <div className="text-sm font-extrabold text-slate-950 mt-0.5 flex items-center gap-1.5">
-                    {profileDraft.accountType === "product_based" ? (
-                      <>
-                        <Store className="w-4 h-4 text-emerald-600 shrink-0" />
-                        <span>Product-Based Business (Retail, POS &amp; Warehouse)</span>
-                      </>
-                    ) : (
-                      <>
-                        <HardHat className="w-4 h-4 text-blue-600 shrink-0" />
-                        <span>Service-Based Business (Projects, Sites &amp; Labor)</span>
-                      </>
-                    )}
-                  </div>
-                  <p className="text-[11px] text-slate-500 mt-0.5">
-                    {profileDraft.onboardingCompleted
-                      ? "Locked to your Business Profile Type selected during onboarding."
-                      : "Select your primary business model below to complete profile setup."}
-                  </p>
-                </div>
-                <Lock className="w-4 h-4 text-slate-400 shrink-0" />
-              </div>
-
-              {!profileDraft.onboardingCompleted && (
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1.5">Select Business Model (One-Time Setup)</label>
-                  <ModernSelect
-                    value={profileDraft.accountType || "service_based"}
-                    onChange={(e) => {
-                      const nextType = e.target.value as BusinessAccountType;
-                      setProfileDraft({
-                        ...profileDraft,
-                        accountType: nextType,
-                        industryCategory:
-                          nextType === "product_based"
-                            ? "Building Material & Hardware Retail/Wholesale"
-                            : "Civil Construction & Contracting",
-                      });
-                    }}
-                    className="w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-white font-semibold"
-                  >
-                    <option value="service_based">Service-Based (Construction, Contractors, Agencies)</option>
-                    <option value="product_based">Product-Based (Retail Shops, Material Depots, Distributors)</option>
-                  </ModernSelect>
-                </div>
-              )}
-
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1.5">Business Size &amp; App Mode</label>
-                <div className="grid grid-cols-2 gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() => setProfileDraft({ ...profileDraft, businessSize: "small_local" })}
-                    className={`p-3 rounded-xl border text-left transition ${profileDraft.businessSize === "small_local"
-                      ? "border-emerald-700 bg-emerald-700 text-white"
-                      : "border-slate-200 text-slate-700 hover:bg-slate-50"
-                      }`}
-                  >
-                    <div className="font-bold">Small Local (Easy Mode)</div>
-                    <div className="text-[10px] opacity-85 mt-0.5">Simple labels, POS, Stock &amp; Hajri</div>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setProfileDraft({ ...profileDraft, businessSize: "mid_enterprise" })}
-                    className={`p-3 rounded-xl border text-left transition ${profileDraft.businessSize !== "small_local"
-                      ? "border-slate-900 bg-slate-900 text-white"
-                      : "border-slate-200 text-slate-700 hover:bg-slate-50"
-                      }`}
-                  >
-                    <div className="font-bold">Mid-Size / Enterprise</div>
-                    <div className="text-[10px] opacity-85 mt-0.5">Tenders, AI Agents &amp; Full Suite</div>
-                  </button>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Company Name</label>
-                  <input
-                    type="text"
-                    required
-                    value={profileDraft.companyName || ""}
-                    onChange={(e) => setProfileDraft({ ...profileDraft, companyName: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">GSTIN</label>
-                  <input
-                    type="text"
-                    value={profileDraft.gstin || ""}
-                    onChange={(e) => setProfileDraft({ ...profileDraft, gstin: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 uppercase"
-                  />
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Owner Name</label>
-                  <input
-                    type="text"
-                    required
-                    value={profileDraft.ownerName || ""}
-                    onChange={(e) => setProfileDraft({ ...profileDraft, ownerName: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Owner WhatsApp Number</label>
-                  <input
-                    type="text"
-                    required
-                    value={profileDraft.phone || ""}
-                    onChange={(e) => setProfileDraft({ ...profileDraft, phone: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200"
-                  />
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">City</label>
-                  <input
-                    type="text"
-                    value={profileDraft.city || ""}
-                    onChange={(e) => setProfileDraft({ ...profileDraft, city: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">State</label>
-                  <input
-                    type="text"
-                    value={profileDraft.state || ""}
-                    onChange={(e) => setProfileDraft({ ...profileDraft, state: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200"
-                  />
-                </div>
-              </div>
-
-              {/* Owner Confirmation Password */}
-              <div className="p-3.5 rounded-xl bg-amber-50/70 border border-amber-200 space-y-2">
-                <label className="flex items-center gap-1.5 font-bold text-amber-950">
-                  <KeyRound className="w-3.5 h-3.5 text-amber-700" />
-                  <span>Owner Confirmation Password Required *</span>
-                </label>
-                <input
-                  type="password"
-                  required
-                  placeholder="Enter Owner login password to confirm changes"
-                  value={profileConfirmPassword}
-                  onChange={(e) => {
-                    setProfileConfirmPassword(e.target.value);
-                    setProfileConfirmError("");
-                  }}
-                  className="w-full px-3 py-2 rounded-xl border border-amber-300 bg-white focus:outline-none focus:ring-2 focus:ring-slate-900"
-                />
-                {profileConfirmError && (
-                  <p className="text-[11px] font-bold text-red-600">{profileConfirmError}</p>
-                )}
-              </div>
-
-              <div className="pt-2 flex justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setModalOpen("none")}
-                  className="px-4 py-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 font-semibold"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="px-4 py-2 rounded-xl bg-slate-900 text-white font-semibold hover:bg-slate-800 shadow-sm"
-                >
-                  Confirm &amp; Save Business Profile
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* MODAL: EDIT APPROVAL REQUEST (OWNER ONLY) */}
-      {modalOpen === "edit_approval" && userRole === "owner" && (
-        <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl border border-slate-200 max-w-lg w-full p-5 sm:p-6 shadow-2xl max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-              <h3 className="font-bold text-slate-950 text-base">
-                Edit Approval Request #{editingApprovalId} (Owner Only)
-              </h3>
-              <button onClick={() => setModalOpen("none")} className="p-1 text-slate-400 hover:text-slate-700">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <div className="mt-4 space-y-3.5 text-xs">
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">Summary *</label>
-                <input
-                  type="text"
-                  value={approvalEditForm.summary}
-                  onChange={(e) => setApprovalEditForm({ ...approvalEditForm, summary: e.target.value })}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                />
-              </div>
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">Site / Shop Location</label>
-                <input
-                  type="text"
-                  value={approvalEditForm.siteName}
-                  onChange={(e) => setApprovalEditForm({ ...approvalEditForm, siteName: e.target.value })}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                />
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Item / Material Name</label>
-                  <input
-                    type="text"
-                    placeholder="e.g. UltraTech Cement"
-                    value={approvalEditForm.item}
-                    onChange={(e) => setApprovalEditForm({ ...approvalEditForm, item: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Quantity / Present Count</label>
-                  <input
-                    type="number"
-                    placeholder="e.g. 50"
-                    value={approvalEditForm.quantity}
-                    onChange={(e) => setApprovalEditForm({ ...approvalEditForm, quantity: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Amount (₹)</label>
-                  <input
-                    type="number"
-                    placeholder="e.g. 22500"
-                    value={approvalEditForm.totalAmount}
-                    onChange={(e) => setApprovalEditForm({ ...approvalEditForm, totalAmount: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Party / Staff Name</label>
-                  <input
-                    type="text"
-                    placeholder="e.g. Sharma Builders or Rahul"
-                    value={approvalEditForm.partyName}
-                    onChange={(e) => setApprovalEditForm({ ...approvalEditForm, partyName: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-              </div>
-              {approvalEditError && (
-                <p className="text-[11px] font-bold text-red-600">{approvalEditError}</p>
-              )}
-              <div className="pt-2 flex flex-wrap justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setModalOpen("none")}
-                  className="px-4 py-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 font-semibold"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleSaveApprovalEdit(false)}
-                  className="px-4 py-2 rounded-xl bg-slate-900 text-white font-semibold hover:bg-slate-800 shadow-sm"
-                >
-                  Save Changes
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleSaveApprovalEdit(true)}
-                  className="px-4 py-2 rounded-xl bg-emerald-600 text-white font-semibold hover:bg-emerald-700 shadow-sm"
-                >
-                  Save &amp; Approve
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* MODAL: DETAILED HINGLISH USER GUIDE */}
-      {modalOpen === "help_guide" && (
-        <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl border border-slate-200 max-w-2xl w-full p-5 sm:p-6 shadow-2xl max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-              <h3 className="font-bold text-slate-950 text-base flex items-center gap-2">
-                <HelpCircle className="w-4 h-4 text-blue-600" />
-                <span>Dammerz CRM — Complete Hinglish User Guide</span>
-              </h3>
-              <button onClick={() => setModalOpen("none")} className="p-1 text-slate-400 hover:text-slate-700">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <div className="mt-4 space-y-3 text-xs text-slate-700 leading-relaxed">
-              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
-                <p className="font-bold text-slate-950 text-sm">1. Login aur Role Control (Owner vs. Staff)</p>
-                <p className="mt-1">
-                  • <b>Owner Login</b> (<span className="font-mono">owner@dammerz.in</span>): Full power hai — naye team logins banana (<b>Team Logins &amp; Access</b>), Business Profile edit karna (Owner password confirmation ke saath), aur har pending request ko <b>Edit / Approve / Decline</b> karna.<br />
-                  • <b>Staff Logins</b> (Supervisor, Site Engineer, Project Manager, Manager): Ye log site updates, DPR, POS bills, aur AI chat entries bhej sakte hain, lekin <b>Approvals approve nahi kar sakte</b> aur <b>naye logins create nahi kar sakte</b>.
-                </p>
-              </div>
-
-              <div className="p-3.5 rounded-xl bg-blue-50 border border-blue-200">
-                <p className="font-bold text-blue-950 text-sm">2. Service-Based vs. Product-Based Account</p>
-                <p className="mt-1 text-blue-900">
-                  • <b>Service-Based</b> (Contractors, Builders, Agencies): Isme <b>Projects &amp; Sites</b>, <b>Daily Progress (DPR)</b>, <b>Tenders &amp; EMD</b>, aur <b>Site Material</b> main focus hota hai.<br />
-                  • <b>Product-Based</b> (Hardware Shops, Material Depots, Wholesalers): Isme <b>Shops &amp; Retail POS</b> (UPI/Cash thermal GST bill), <b>Warehouse Stock</b>, aur <b>Sales &amp; Restock POs</b> main focus hota hai.<br />
-                  • Business Type onboarding ke time lock ho jata hai taaki data aur workflow hamesha clean rahe.
-                </p>
-              </div>
-
-              <div className="p-3.5 rounded-xl bg-indigo-50 border border-indigo-200">
-                <p className="font-bold text-indigo-950 text-sm">3. Site Staff AI Chatbot &amp; Voice Note</p>
-                <p className="mt-1 text-indigo-900">
-                  • <b>AI Chat</b> mein aapka staff simple Hinglish ya English mein likh ya bol (<b>Voice Note</b> button) sakta hai:<br />
-                  &nbsp;&nbsp;— <i>&quot;Aaj 200 bags UltraTech cement receive hua&quot;</i> (Inventory)<br />
-                  &nbsp;&nbsp;— <i>&quot;Today 18 masons and 24 helpers present&quot;</i> (Attendance)<br />
-                  &nbsp;&nbsp;— <i>&quot;Sold 50 bags cement to Sharma Builders for 22500&quot;</i> (Sales)<br />
-                  &nbsp;&nbsp;— <i>&quot;Purchased 10 tons steel from Jindal for 620000&quot;</i> (Purchase)<br />
-                  • Gemini AI isse automatically structured data bana kar <b>Owner Approval Queue</b> mein daal deta hai.
-                </p>
-              </div>
-
-              <div className="p-3.5 rounded-xl bg-slate-900 text-slate-200">
-                <p className="font-bold text-white text-sm">4. Agentic AI Autopilot &amp; Owner Approval Queue</p>
-                <p className="mt-1">
-                  • Home screen par <b>Run Agentic Scan</b> dabane se AI aapke low-stock items, unpaid bills, aur site budget ko khud scan karke ready-made actions banata hai (jaise Restock PO ya Payment Follow-up).<br />
-                  • <b>Owner Approval Queue</b> mein Owner kisi bhi request ko <b>Edit</b> (pencil icon) karke quantity/amount sudhaar sakta hai aur <b>Save &amp; Approve</b> kar sakta hai — approve hote hi data live database mein save ho jata hai.
-                </p>
-              </div>
-
-              <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200">
-                <p className="font-bold text-emerald-950 text-sm">5. Staff Attendance Calendar &amp; Present-Basis Salary</p>
-                <p className="mt-1 text-emerald-900">
-                  • <b>Staff &amp; Labor</b> page par har worker ke saamne aaj ka <b>Present | Half | Absent</b> toggle hai.<br />
-                  • Neeche <b>Monthly Attendance Calendar</b> mein kisi bhi date par click karke <b>P (Present)</b>, <b>H (Half Day = 0.5)</b>, ya <b>A (Absent)</b> mark karein.<br />
-                  • Salary aur <b>Printable Payslip</b> automatically actual Present Days ke hisaab se calculate hoti hai!
-                </p>
-              </div>
-
-              <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200">
-                <p className="font-bold text-amber-950 text-sm">6. Owner WhatsApp Control &amp; Multi-Device Sync</p>
-                <p className="mt-1 text-amber-900">
-                  • <b>WhatsApp AI Agent &amp; Setup</b> mein Owner apna WhatsApp number save karke direct WhatsApp ya Console Agent se sales, stock, aur approvals (<b>APPROVE ALL</b>, <b>APPROVE [ID]</b>) pooch aur control kar sakta hai.<br />
-                  • Saara data Neon PostgreSQL se sync hota hai taaki phone aur laptop dono par live updates dikhein.
-                </p>
-              </div>
-            </div>
-            <div className="mt-5 flex justify-end">
-              <button
-                type="button"
-                onClick={() => setModalOpen("none")}
-                className="px-5 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 shadow-sm"
-              >
-                Samajh Aa Gaya (Close)
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-      {/* Mobile Floating Quick-Create Action Button (FAB) */}
-      <button
-        type="button"
-        onClick={() =>
-          setModalOpen(data.businessProfile?.accountType === "product_based" ? "pos_bill" : "sale")
-        }
-        title={data.businessProfile?.accountType === "product_based" ? "New POS Bill" : "New Sale"}
-        className="md:hidden fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] right-4 z-40 w-12 h-12 rounded-2xl bg-slate-900 text-white shadow-xl border border-slate-700/60 flex items-center justify-center hover:bg-slate-800 active:scale-95 transition"
-      >
-        <Plus className="w-5 h-5" />
-      </button>
-
-      {/* Fixed Mobile App Bottom Tab Bar */}
-      <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-xl border-t border-slate-200/90 px-2 pt-1.5 pb-[calc(0.375rem+env(safe-area-inset-bottom))] flex items-center justify-around shadow-[0_-6px_24px_rgba(15,23,42,0.08)]">
-        <button
-          type="button"
-          onClick={() => setActiveView("overview")}
-          className={`flex flex-col items-center gap-0.5 px-3 py-1.5 rounded-2xl text-[10px] font-bold transition active:scale-95 ${activeView === "overview" ? "text-white bg-slate-900 shadow-xs" : "text-slate-500 hover:text-slate-900"
-            }`}
-        >
-          <LayoutDashboard className="w-4 h-4" />
-          <span>Home</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveView(data.businessProfile?.accountType === "product_based" ? "shops" : "sites")}
-          className={`flex flex-col items-center gap-0.5 px-3 py-1.5 rounded-2xl text-[10px] font-bold transition active:scale-95 ${activeView === "shops" || activeView === "sites" ? "text-white bg-slate-900 shadow-xs" : "text-slate-500 hover:text-slate-900"
-            }`}
-        >
-          {data.businessProfile?.accountType === "product_based" ? (
-            <Store className="w-4 h-4" />
-          ) : (
-            <HardHat className="w-4 h-4" />
-          )}
-          <span>{data.businessProfile?.accountType === "product_based" ? "Shops" : "Sites"}</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveView("inventory")}
-          className={`flex flex-col items-center gap-0.5 px-3 py-1.5 rounded-2xl text-[10px] font-bold transition active:scale-95 ${activeView === "inventory" ? "text-white bg-slate-900 shadow-xs" : "text-slate-500 hover:text-slate-900"
-            }`}
-        >
-          <Warehouse className="w-4 h-4" />
-          <span>Stock</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveView("ai_chat")}
-          className={`flex flex-col items-center gap-0.5 px-3 py-1.5 rounded-2xl text-[10px] font-bold transition active:scale-95 ${activeView === "ai_chat" ? "text-white bg-indigo-600 shadow-xs" : "text-slate-500 hover:text-slate-900"
-            }`}
-        >
-          <Bot className="w-4 h-4" />
-          <span>AI Chat</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveView("approvals")}
-          className={`relative flex flex-col items-center gap-0.5 px-3 py-1.5 rounded-2xl text-[10px] font-bold transition active:scale-95 ${activeView === "approvals" ? "text-white bg-amber-600 shadow-xs" : "text-slate-500 hover:text-slate-900"
-            }`}
-        >
-          <ShieldAlert className="w-4 h-4" />
-          <span>Approvals</span>
-          {pendingApprovalsCount > 0 && (
-            <span className={`absolute top-0.5 right-1.5 min-w-[16px] h-4 px-1 rounded-full text-[9px] flex items-center justify-center font-extrabold ${activeView === "approvals" ? "bg-white text-amber-700" : "bg-amber-600 text-white"
-              }`}>
-              {pendingApprovalsCount}
-            </span>
-          )}
-        </button>
-      </nav>
+      <DashboardModals
+        modalOpen={modalOpen}
+        setModalOpen={setModalOpen}
+        data={data}
+        workspaceId={workspaceId}
+        userRole={userRole}
+        currentUser={currentUser}
+        activeView={activeView}
+        setActiveView={setActiveView}
+        isSimpleMode={isSimpleMode}
+        pendingApprovalsCount={pendingApprovalsCount}
+        siteForm={siteForm}
+        setSiteForm={setSiteForm}
+        handleCreateSite={handleCreateSite}
+        warehouseForm={warehouseForm}
+        setWarehouseForm={setWarehouseForm}
+        handleCreateWarehouse={handleCreateWarehouse}
+        inventoryForm={inventoryForm}
+        setInventoryForm={setInventoryForm}
+        handleCreateInventory={handleCreateInventory}
+        saleForm={saleForm}
+        setSaleForm={setSaleForm}
+        handleCreateSale={handleCreateSale}
+        purchaseForm={purchaseForm}
+        setPurchaseForm={setPurchaseForm}
+        handleCreatePurchase={handleCreatePurchase}
+        staffForm={staffForm}
+        setStaffForm={setStaffForm}
+        handleCreateStaff={handleCreateStaff}
+        vendorForm={vendorForm}
+        setVendorForm={setVendorForm}
+        handleCreateVendor={handleCreateVendor}
+        tenderForm={tenderForm}
+        setTenderForm={setTenderForm}
+        handleCreateTender={handleCreateTender}
+        dprForm={dprForm}
+        setDprForm={setDprForm}
+        handleCreateDpr={handleCreateDpr}
+        shopForm={shopForm}
+        setShopForm={setShopForm}
+        handleCreateShop={handleCreateShop}
+        posForm={posForm}
+        setPosForm={setPosForm}
+        handleCreateShopSale={handleCreateShopSale}
+        orderForm={orderForm}
+        setOrderForm={setOrderForm}
+        handleCreateCustomerOrder={handleCreateCustomerOrder}
+        transferForm={transferForm}
+        setTransferForm={setTransferForm}
+        handleCreateTransfer={handleCreateTransfer}
+        grnForm={grnForm}
+        setGrnForm={setGrnForm}
+        handleCreateGRN={handleCreateGRN}
+        issueForm={issueForm}
+        setIssueForm={setIssueForm}
+        handleCreateIssue={handleCreateIssue}
+        selectedShopBillForPrint={selectedShopBillForPrint}
+        setSelectedShopBillForPrint={setSelectedShopBillForPrint}
+        userForm={userForm}
+        setUserForm={setUserForm}
+        handleCreateUser={handleCreateUser}
+        profileDraft={profileDraft}
+        setProfileDraft={setProfileDraft}
+        profileConfirmPassword={profileConfirmPassword}
+        setProfileConfirmPassword={setProfileConfirmPassword}
+        profileConfirmError={profileConfirmError}
+        setProfileConfirmError={setProfileConfirmError}
+        updateStateAndPersist={updateStateAndPersist}
+        showToast={showToast}
+        triggerMotionConfirm={triggerMotionConfirm}
+        editingApprovalId={editingApprovalId}
+        approvalEditForm={approvalEditForm}
+        setApprovalEditForm={setApprovalEditForm}
+        approvalEditError={approvalEditError}
+        handleSaveApprovalEdit={handleSaveApprovalEdit}
+      />
     </div>
   );
 }

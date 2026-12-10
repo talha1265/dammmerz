@@ -309,6 +309,25 @@ export interface MockState {
     totalAmount: number;
     date: string;
   }>;
+  customerOrders?: Array<{
+    id: number;
+    orderNumber: string;
+    shopId: number;
+    shopName: string;
+    customerName: string;
+    customerPhone: string;
+    deliveryAddress: string;
+    itemsSummary: string;
+    inventoryItemId?: number;
+    quantity?: number;
+    totalAmount: number;
+    paymentStatus: "paid" | "unpaid" | "cod";
+    orderStatus: "new_order" | "packed" | "dispatched" | "delivered" | "cancelled";
+    orderDate: string;
+    deliveryDate?: string;
+    channel: "Walk-In" | "WhatsApp" | "Phone Call" | "Counter";
+    convertedToInvoice?: string;
+  }>;
   users: UserAccount[];
   businessProfile: BusinessProfile;
 }
@@ -335,6 +354,7 @@ export const initialMockState: MockState = {
   tdsRecords: [],
   shops: [],
   shopSales: [],
+  customerOrders: [],
   users: [defaultOwnerAccount],
   businessProfile: defaultBusinessProfile,
 };
@@ -729,6 +749,7 @@ export const sampleTemplateState: MockState = {
       date: "2026-11-25",
     },
   ],
+  customerOrders: [],
   users: [
     defaultOwnerAccount,
     {
@@ -849,6 +870,62 @@ export const productTemplateState: MockState = {
       taxGst: 2822,
       totalAmount: 18500,
       date: "2026-12-04",
+    },
+  ],
+  customerOrders: [
+    {
+      id: 3001,
+      orderNumber: "ORD-2026-201",
+      shopId: 1,
+      shopName: "Malhotra Hardware & Cement Showroom",
+      customerName: "Gupta Builders & Interiors",
+      customerPhone: "+91 98104 55678",
+      deliveryAddress: "Plot 21, Sector 45, Gurugram",
+      itemsSummary: "80 Bags UltraTech Weather Plus Cement",
+      inventoryItemId: 101,
+      quantity: 80,
+      totalAmount: 31600,
+      paymentStatus: "cod",
+      orderStatus: "dispatched",
+      orderDate: "2026-12-09",
+      deliveryDate: "2026-12-10",
+      channel: "WhatsApp",
+    },
+    {
+      id: 3002,
+      orderNumber: "ORD-2026-202",
+      shopId: 2,
+      shopName: "Sector 18 Tiles, Paint & Sanitary Hub",
+      customerName: "Anil Kumar (Home Renovation)",
+      customerPhone: "+91 98990 12345",
+      deliveryAddress: "Flat 402, Lotus Boulevard, Sector 100, Noida",
+      itemsSummary: "12 Boxes Kajaria Vitrified Floor Tiles 2x2",
+      inventoryItemId: 103,
+      quantity: 12,
+      totalAmount: 11040,
+      paymentStatus: "paid",
+      orderStatus: "packed",
+      orderDate: "2026-12-10",
+      deliveryDate: "2026-12-10",
+      channel: "Phone Call",
+    },
+    {
+      id: 3003,
+      orderNumber: "ORD-2026-203",
+      shopId: 1,
+      shopName: "Malhotra Hardware & Cement Showroom",
+      customerName: "Mahavir Hardware Sub-Dealer",
+      customerPhone: "+91 97112 88900",
+      deliveryAddress: "Sohna Road Market Shop 9",
+      itemsSummary: "6 Buckets Asian Paints Apex Ultima 20L",
+      inventoryItemId: 102,
+      quantity: 6,
+      totalAmount: 29100,
+      paymentStatus: "unpaid",
+      orderStatus: "new_order",
+      orderDate: "2026-12-10",
+      deliveryDate: "2026-12-11",
+      channel: "Counter",
     },
   ],
   warehouses: [
