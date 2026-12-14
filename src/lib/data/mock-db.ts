@@ -2,6 +2,119 @@ export type UserRole = "owner" | "project_manager" | "manager" | "site_engineer"
 
 export type BusinessAccountType = "service_based" | "product_based";
 export type BusinessSize = "small_local" | "mid_enterprise";
+export type BusinessSubType = "retail_wholesale" | "manufacturing";
+export type ShopBranchType =
+  | "retail_shop"
+  | "showroom"
+  | "manufacturing_unit"
+  | "workshop_assembly"
+  | "wholesale_depot";
+
+export const BRANCH_TYPE_OPTIONS: Array<{
+  value: ShopBranchType;
+  label: string;
+  shortLabel: string;
+  codePrefix: string;
+  managerLabel: string;
+  statusText: string;
+  actionText: string;
+  namePlaceholder: string;
+  locationPlaceholder: string;
+  isManufacturing: boolean;
+}> = [
+  {
+    value: "retail_shop",
+    label: "Retail Shop / Counter",
+    shortLabel: "Retail Shop",
+    codePrefix: "SHP",
+    managerLabel: "Counter Manager",
+    statusText: "POS Terminal Live",
+    actionText: "+ Create Counter Bill",
+    namePlaceholder: "e.g. Dammerz Hardware & Cement Hub",
+    locationPlaceholder: "e.g. Sohna Road Main Market",
+    isManufacturing: false,
+  },
+  {
+    value: "showroom",
+    label: "Showroom / Display Center",
+    shortLabel: "Showroom",
+    codePrefix: "SHW",
+    managerLabel: "Showroom Manager",
+    statusText: "Showroom POS Live",
+    actionText: "+ Create Counter Bill",
+    namePlaceholder: "e.g. Dammerz Bath & Tile Studio",
+    locationPlaceholder: "e.g. MG Road Marble Market",
+    isManufacturing: false,
+  },
+  {
+    value: "manufacturing_unit",
+    label: "Manufacturing Unit / Factory",
+    shortLabel: "Factory / Plant",
+    codePrefix: "MFG",
+    managerLabel: "Plant / Unit Head",
+    statusText: "Production Unit Live",
+    actionText: "+ Log Dispatch / Sale",
+    namePlaceholder: "e.g. Manesar Fabrication & Steel Plant",
+    locationPlaceholder: "e.g. IMT Manesar Sector 8 Plot 42",
+    isManufacturing: true,
+  },
+  {
+    value: "workshop_assembly",
+    label: "Workshop / Assembly Unit",
+    shortLabel: "Workshop",
+    codePrefix: "WRK",
+    managerLabel: "Workshop Lead",
+    statusText: "Workshop Active",
+    actionText: "+ Log Output / Sale",
+    namePlaceholder: "e.g. Okhla Modular Wood & Grill Workshop",
+    locationPlaceholder: "e.g. Okhla Industrial Estate Phase II",
+    isManufacturing: true,
+  },
+  {
+    value: "wholesale_depot",
+    label: "Wholesale Depot / Distributor",
+    shortLabel: "Wholesale Depot",
+    codePrefix: "DEP",
+    managerLabel: "Depot Manager",
+    statusText: "Depot Dispatch Live",
+    actionText: "+ Create Dispatch Bill",
+    namePlaceholder: "e.g. Faridabad Bulk Material Depot",
+    locationPlaceholder: "e.g. Mathura Road Industrial Yard",
+    isManufacturing: false,
+  },
+];
+
+export function getBranchMeta(branchType?: ShopBranchType) {
+  return (
+    BRANCH_TYPE_OPTIONS.find((opt) => opt.value === branchType) ||
+    BRANCH_TYPE_OPTIONS[0]
+  );
+}
+
+export const STOCK_CATEGORIES = [
+  "Finished Goods",
+  "Raw Material",
+  "Packaging",
+  "Hardware & Tools",
+  "Cement",
+  "Steel",
+  "Paints & Sanitary",
+  "Electrical",
+  "Plumbing",
+  "Bricks",
+  "Aggregates",
+  "Spare Parts",
+  "General Store",
+] as const;
+
+export const EXPENSE_CATEGORIES = [
+  "Shop / Godown Rent",
+  "Electricity & Water",
+  "Transport / Freight",
+  "Staff Salary & Welfare",
+  "Repairs & Maintenance",
+  "Other Petty Expense",
+] as const;
 
 export interface BusinessProfile {
   companyName: string;
@@ -13,9 +126,14 @@ export interface BusinessProfile {
   state: string;
   accountType: BusinessAccountType;
   businessSize?: BusinessSize;
+  businessSubType?: BusinessSubType;
   industryCategory: string;
   subscriptionTier: string;
   onboardingCompleted: boolean;
+  paymentStatus?: "active" | "pending" | "trial";
+  lastPaymentTxnId?: string;
+  lastPaymentAmount?: number;
+  lastPaymentAt?: string;
 }
 
 export const defaultBusinessProfile: BusinessProfile = {
@@ -124,6 +242,7 @@ export interface MockState {
     vendorGstin: string;
     itemsSummary: string;
     totalAmount: number;
+    paidAmount?: number;
     paymentStatus: "paid" | "pending" | "advance_paid";
     deliveryStatus: "ordered" | "in_transit" | "delivered";
   }>;
@@ -289,6 +408,7 @@ export interface MockState {
     id: number;
     name: string;
     code: string;
+    branchType?: ShopBranchType;
     location: string;
     city: string;
     managerName: string;
@@ -328,6 +448,43 @@ export interface MockState {
     channel: "Walk-In" | "WhatsApp" | "Phone Call" | "Counter";
     convertedToInvoice?: string;
   }>;
+  expenses?: Array<{
+    id: number;
+    title: string;
+    category: string;
+    amount: number;
+    paymentMode: "CASH" | "UPI" | "BANK";
+    date: string;
+    branchName?: string;
+    note?: string;
+  }>;
+  quotations?: Array<{
+    id: number;
+    quoteNumber: string;
+    customerName: string;
+    customerPhone: string;
+    validUntil: string;
+    itemsSummary: string;
+    inventoryItemId?: number;
+    quantity?: number;
+    totalAmount: number;
+    status: "draft" | "sent" | "accepted" | "converted";
+    createdDate: string;
+    convertedToBill?: string;
+  }>;
+  stockReturns?: Array<{
+    id: number;
+    returnNumber: string;
+    returnType: "sales_return" | "purchase_return";
+    partyName: string;
+    itemName: string;
+    inventoryItemId?: number;
+    quantity: number;
+    unit: string;
+    refundAmount: number;
+    reason: string;
+    date: string;
+  }>;
   users: UserAccount[];
   businessProfile: BusinessProfile;
 }
@@ -355,6 +512,9 @@ export const initialMockState: MockState = {
   shops: [],
   shopSales: [],
   customerOrders: [],
+  expenses: [],
+  quotations: [],
+  stockReturns: [],
   users: [defaultOwnerAccount],
   businessProfile: defaultBusinessProfile,
 };
@@ -548,9 +708,71 @@ export const sampleTemplateState: MockState = {
       totalOrdersInr: 4500000,
     },
   ],
-  tenders: [],
-  dailyReports: [],
-  approvalQueue: [],
+  tenders: [
+    {
+      id: 1001,
+      title: "NHAI Delhi-Gurugram Elevated Corridor Civil Package IV",
+      tenderNumber: "NHAI/DEL/2026/09",
+      authority: "NHAI",
+      estimatedValue: 45000000,
+      emdAmount: 450000,
+      deadline: "2026-12-28",
+      status: "submitted",
+    },
+  ],
+  dailyReports: [
+    {
+      id: 1101,
+      siteId: 1,
+      siteName: "CyberCity Commercial Tower B",
+      date: "2026-12-10",
+      weather: "Clear / 24°C",
+      laborCount: 42,
+      machineryActive: "1 Tower Crane, 2 Concrete Mixers, 1 Bar Bending Unit",
+      workCompleted: "4th floor slab reinforcement & conduit laying 85% completed; curing ongoing on 3rd floor.",
+      blockers: "Awaiting 400 bags OPC 53 grade cement delivery tomorrow morning",
+      engineerName: "Er. Rahul Verma",
+      approvalStatus: "approved",
+    },
+  ],
+  approvalQueue: [
+    {
+      id: 2011,
+      entityType: "inventory_log",
+      siteId: 1,
+      siteName: "CyberCity Commercial Tower B",
+      submitterName: "Site Supervisor",
+      submitterRole: "SUPERVISOR",
+      rawAiInput: "Received 200 bags UltraTech Super Cement from Shree Ji Traders challan 4410",
+      summary: "Inward 200 Bags UltraTech Super Cement (53 Grade)",
+      details: {
+        item: "UltraTech Super Cement (53 Grade)",
+        quantity: 200,
+        unit: "Bags",
+        vendorName: "Shree Ji Traders",
+      },
+      aiConfidence: 0.96,
+      status: "pending",
+      timestamp: "10 mins ago",
+    },
+    {
+      id: 2012,
+      entityType: "attendance",
+      siteId: 1,
+      siteName: "CyberCity Commercial Tower B",
+      submitterName: "Er. Rahul Verma",
+      submitterRole: "PROJECT MANAGER",
+      rawAiInput: "Today 18 masons and 24 helpers present on Tower B slab work",
+      summary: "Mark Attendance: 42 Workers Present at Tower B",
+      details: {
+        presentCount: 42,
+        staffName: "Tower B Civil Gang",
+      },
+      aiConfidence: 0.94,
+      status: "pending",
+      timestamp: "25 mins ago",
+    },
+  ],
   marketingLeads: [],
   aiCalls: [],
   metaAds: [],
@@ -812,6 +1034,7 @@ export const productTemplateState: MockState = {
       id: 1,
       name: "Malhotra Hardware & Cement Showroom",
       code: "SHP-GUR-01",
+      branchType: "retail_shop",
       location: "Sohna Road Main Market",
       city: "Gurugram",
       managerName: "Anil Sharma",
@@ -822,12 +1045,25 @@ export const productTemplateState: MockState = {
     {
       id: 2,
       name: "Sector 18 Tiles, Paint & Sanitary Hub",
-      code: "SHP-NOI-02",
+      code: "SHW-NOI-02",
+      branchType: "showroom",
       location: "Plot 14, Marble & Tile Market",
       city: "Noida",
       managerName: "Deepak Verma",
       phone: "+91 98115 99887",
       monthlyTurnoverInr: 2450000,
+      status: "active",
+    },
+    {
+      id: 3,
+      name: "Manesar Fabrication & Precast Plant",
+      code: "MFG-MNS-01",
+      branchType: "manufacturing_unit",
+      location: "IMT Manesar Sector 8, Plot 42",
+      city: "Gurugram",
+      managerName: "Suresh Yadav",
+      phone: "+91 98118 77665",
+      monthlyTurnoverInr: 4200000,
       status: "active",
     },
   ],
@@ -1030,6 +1266,116 @@ export const productTemplateState: MockState = {
       paymentStatus: "partial",
       dueDate: "2026-12-10",
     },
+    {
+      id: 303,
+      siteId: 1,
+      siteName: "Malhotra Hardware & Cement Showroom",
+      invoiceNumber: "INV-RET-2026-013",
+      clientName: "Sharma Contractor (Udhar Khata)",
+      amount: 45000,
+      taxGst: 8100,
+      totalAmount: 53100,
+      paymentStatus: "unpaid",
+      dueDate: "2026-12-14",
+    },
+  ],
+  stockTransfers: [
+    {
+      id: 601,
+      transferNo: "MTN-202612-021",
+      fromLocation: "Manesar Central Distribution Godown",
+      toLocation: "Malhotra Hardware & Cement Showroom",
+      itemName: "UltraTech Weather Plus Cement",
+      quantity: 150,
+      unit: "Bags",
+      transferDate: "2026-12-10",
+      status: "in_transit",
+      vehicleNo: "HR 55 AC 9102",
+      challanNo: "DC-RET-901",
+    },
+    {
+      id: 602,
+      transferNo: "MTN-202612-018",
+      fromLocation: "Manesar Central Distribution Godown",
+      toLocation: "Sector 18 Tiles, Paint & Sanitary Hub",
+      itemName: "Asian Paints Apex Ultima 20L",
+      quantity: 20,
+      unit: "Buckets",
+      transferDate: "2026-12-08",
+      status: "received",
+      vehicleNo: "UP 16 BT 2011",
+      challanNo: "DC-RET-884",
+    },
+  ],
+  goodsReceiptNotes: [
+    {
+      id: 701,
+      grnNo: "GRN-202612-054",
+      poNumber: "PO-SUP-2026-501",
+      vendorName: "UltraTech Cement Ltd (Factory Direct)",
+      destination: "Manesar Central Distribution Godown",
+      itemName: "UltraTech Weather Plus Cement",
+      quantity: 2000,
+      unit: "Bags",
+      date: "2026-12-05",
+      qcStatus: "passed",
+      receivedBy: "Suresh Nair",
+      invoiceNo: "UT-INV-7712",
+    },
+  ],
+  materialIssues: [
+    {
+      id: 801,
+      misNo: "MIS-202612-031",
+      location: "Noida Sector 63 Stockyard",
+      contractorOrGang: "NCR Interior Dispatch Crew",
+      workPackage: "Counter Dispatch Batch #14",
+      itemName: "Kajaria Vitrified Floor Tiles 2x2",
+      quantity: 25,
+      unit: "Boxes",
+      date: "2026-12-09",
+      issuedBy: "Ramesh Kumar",
+    },
+  ],
+  approvalQueue: [
+    {
+      id: 3011,
+      entityType: "inventory_log",
+      siteId: 1,
+      siteName: "Manesar Central Distribution Godown",
+      submitterName: "Anil Sharma",
+      submitterRole: "SUPERVISOR",
+      rawAiInput: "Godown mein 100 boxes Kajaria Floor Tiles aaj receive hua",
+      summary: "Restock 100 Boxes Kajaria Vitrified Floor Tiles 2x2",
+      details: {
+        item: "Kajaria Vitrified Floor Tiles 2x2",
+        quantity: 100,
+        unit: "Boxes",
+        vendorName: "Kajaria Ceramics Depot",
+      },
+      aiConfidence: 0.97,
+      status: "pending",
+      timestamp: "12 mins ago",
+    },
+    {
+      id: 3012,
+      entityType: "sales",
+      siteId: 1,
+      siteName: "Malhotra Hardware & Cement Showroom",
+      submitterName: "Suresh Nair",
+      submitterRole: "MANAGER",
+      rawAiInput: "Sold 40 bags UltraTech cement to Verma Traders on credit for 15800",
+      summary: "Credit Sale: 40 Bags UltraTech Cement to Verma Traders (₹15,800)",
+      details: {
+        clientName: "Verma Traders",
+        item: "UltraTech Weather Plus Cement",
+        quantity: 40,
+        totalAmount: 15800,
+      },
+      aiConfidence: 0.95,
+      status: "pending",
+      timestamp: "30 mins ago",
+    },
   ],
   purchases: [
     {
@@ -1132,6 +1478,51 @@ export const productTemplateState: MockState = {
       createdAt: "2026-04-02",
     },
   ],
+  expenses: [
+    {
+      id: 9001,
+      title: "Showroom & Godown Monthly Rent",
+      category: "Shop / Godown Rent",
+      amount: 32000,
+      paymentMode: "BANK",
+      date: "2026-12-01",
+      branchName: "Malhotra Hardware & Cement Showroom",
+    },
+    {
+      id: 9002,
+      title: "Tempo Delivery Freight (Sohna Road)",
+      category: "Transport / Freight",
+      amount: 4500,
+      paymentMode: "CASH",
+      date: "2026-12-10",
+      branchName: "Manesar Central Distribution Godown",
+    },
+    {
+      id: 9003,
+      title: "Electricity & Loading Labor Tea",
+      category: "Electricity & Water",
+      amount: 6200,
+      paymentMode: "UPI",
+      date: "2026-12-11",
+      branchName: "Malhotra Hardware & Cement Showroom",
+    },
+  ],
+  quotations: [
+    {
+      id: 9501,
+      quoteNumber: "EST-2026-101",
+      customerName: "Agarwal Construction & Villas",
+      customerPhone: "+91 98180 33445",
+      validUntil: "2026-12-20",
+      itemsSummary: "200 Bags UltraTech Weather Plus Cement + 25 Boxes Kajaria Tiles",
+      inventoryItemId: 101,
+      quantity: 200,
+      totalAmount: 102000,
+      status: "sent",
+      createdDate: "2026-12-10",
+    },
+  ],
+  stockReturns: [],
   businessProfile: {
     ...defaultBusinessProfile,
     companyName: "Malhotra Building Mart & Distributors",

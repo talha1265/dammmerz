@@ -1,0 +1,1002 @@
+"use client";
+
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import {
+  AlertTriangle,
+  ArrowRight,
+  CheckCircle2,
+  ClipboardList,
+  Factory,
+  HardHat,
+  Mic,
+  Package,
+  Plus,
+  Receipt,
+  ShieldAlert,
+  ShoppingCart,
+  Smartphone,
+  Sparkles,
+  Store,
+  TrendingUp,
+  Users,
+  Volume2,
+  VolumeX,
+  Warehouse,
+  Wifi,
+  WifiOff,
+  Wrench,
+} from "lucide-react";
+import { MockState, UserRole, getBranchMeta } from "@/lib/data/mock-db";
+import { DashboardModalKey, DashboardViewKey } from "@/components/dashboard/DashboardModals";
+import { DashboardAnalyticsCharts } from "@/components/dashboard/DashboardAnalyticsCharts";
+
+export interface SmallBusinessOverviewProps {
+  data: MockState;
+  userRole: UserRole;
+  isMfgFocused: boolean;
+  totalSalesInr: number;
+  totalPurchasesInr: number;
+  totalInventoryValuationInr: number;
+  totalDebtorsReceivablesInr: number;
+  totalCreditorsPayablesInr: number;
+  totalExpensesInr?: number;
+  pendingApprovalsCount: number;
+  setActiveView: React.Dispatch<React.SetStateAction<DashboardViewKey>>;
+  setSalesTab: React.Dispatch<React.SetStateAction<"orders" | "invoices" | "pos" | "customers" | "estimates">>;
+  setModalOpen: React.Dispatch<React.SetStateAction<DashboardModalKey>>;
+  handleLoadSampleTemplate: () => void;
+  handleApprovalAction: (id: number, decision: "approve" | "reject") => void;
+  handleQuickCashOrUdhar: (payload: {
+    partyName: string;
+    amount: number;
+    entryType: "cash" | "upi" | "udhar" | "expense";
+  }) => void;
+  onOpenCreateShop: () => void;
+  showToast: (msg: string) => void;
+}
+
+export const SmallBusinessOverview: React.FC<SmallBusinessOverviewProps> = ({
+  data,
+  userRole,
+  isMfgFocused,
+  totalSalesInr,
+  totalPurchasesInr,
+  totalInventoryValuationInr,
+  totalDebtorsReceivablesInr,
+  totalCreditorsPayablesInr,
+  totalExpensesInr = 0,
+  pendingApprovalsCount,
+  setActiveView,
+  setSalesTab,
+  setModalOpen,
+  handleLoadSampleTemplate,
+  handleApprovalAction,
+  handleQuickCashOrUdhar,
+  onOpenCreateShop,
+  showToast,
+}) => {
+  const [isOnline, setIsOnline] = useState(true);
+  const [soundboxOn, setSoundboxOn] = useState(true);
+  const [greeting, setGreeting] = useState("Namaste");
+  const [quickParty, setQuickParty] = useState("");
+  const [quickAmount, setQuickAmount] = useState("");
+  const [quickType, setQuickType] = useState<"cash" | "upi" | "udhar" | "expense">("upi");
+  const [isListeningVoice, setIsListeningVoice] = useState(false);
+  const [chartLens, setChartLens] = useState<"all" | "money" | "stock">("all");
+  const quickAmountRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    setIsOnline(navigator.onLine);
+    const savedMute = localStorage.getItem("dammerz_soundbox");
+    if (savedMute === "off") setSoundboxOn(false);
+
+    const hr = new Date().getHours();
+    if (hr < 12) setGreeting("Good Morning");
+    else if (hr < 17) setGreeting("Good Afternoon");
+    else setGreeting("Good Evening");
+
+    const onOnline = () => setIsOnline(true);
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
+    return () => {
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
+    };
+  }, []);
+
+  const speakText = (text: string) => {
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+      showToast(text);
+      return;
+    }
+    try {
+      window.speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(text);
+      u.lang = "en-IN";
+      u.rate = 0.95;
+      window.speechSynthesis.speak(u);
+    } catch { }
+  };
+
+  const toggleSoundbox = () => {
+    const next = !soundboxOn;
+    setSoundboxOn(next);
+    try {
+      localStorage.setItem("dammerz_soundbox", next ? "on" : "off");
+    } catch { }
+    if (next) {
+      speakText("Soundbox chalu hai");
+      showToast("Voice Soundbox ON ✓");
+    } else {
+      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+      }
+      showToast("Voice Soundbox Muted");
+    }
+  };
+
+  const isProductAccount = data.businessProfile?.accountType === "product_based";
+  const shopSales = data.shopSales || [];
+  const posTotalInr = isProductAccount ? shopSales.reduce((acc, s) => acc + s.totalAmount, 0) : 0;
+  const totalKamaiInr = totalSalesInr + posTotalInr;
+  const netSurplusInr = totalKamaiInr - totalPurchasesInr - totalExpensesInr;
+
+  const posCreditTotal = isProductAccount
+    ? shopSales.filter((b) => b.paymentMode === "CREDIT").reduce((a, b) => a + b.totalAmount, 0)
+    : 0;
+  const totalReceivableInr = totalDebtorsReceivablesInr + posCreditTotal;
+  const collectedInr = Math.max(0, totalKamaiInr - totalReceivableInr);
+  const collectionPct = totalKamaiInr > 0 ? Math.round((collectedInr / totalKamaiInr) * 100) : 100;
+
+  const lowItems = data.inventory.filter((i) => i.currentStock <= i.minThreshold || i.status !== "healthy");
+  const outItems = data.inventory.filter((i) => i.currentStock <= 0);
+  const branches = data.shops || [];
+  const warehouses = data.warehouses || [];
+  const activeOrders = (data.customerOrders || []).filter((o) => o.orderStatus !== "cancelled");
+  const pendingQueue = data.approvalQueue.filter((q) => q.status === "pending");
+
+  const staffTotal = data.staff.length;
+  const staffPresentCount = data.staff.filter(
+    (s) => s.attendanceToday === "present" || s.attendanceToday === "half_day"
+  ).length;
+
+  const totalBillsCount = shopSales.length + data.sales.length;
+  const recentSavedEntries = shopSales.slice(-2).reverse();
+
+  // 1-Tap Repeat Customer Chips (so user doesn't have to type common names)
+  const quickPartySuggestions = useMemo(() => {
+    const names = new Set<string>();
+    const skip = /^(walk-?in|counter sale|trade party|cash customer)/i;
+    data.sales.forEach((s) => {
+      const n = (s.clientName || "").trim();
+      if (n && !skip.test(n)) names.add(n);
+    });
+    (data.customerOrders || []).forEach((o) => {
+      const n = (o.customerName || "").trim();
+      if (n && !skip.test(n)) names.add(n);
+    });
+    shopSales.forEach((b) => {
+      const n = (b.customerName || "").trim();
+      if (n && !skip.test(n)) names.add(n);
+    });
+    return Array.from(names).slice(0, 5);
+  }, [data.sales, data.customerOrders, shopSales]);
+
+  const handleListenSummary = () => {
+    const summary = `Namaste! Total sales ${totalKamaiInr} rupaye hai. Parties se lena hai ${totalReceivableInr} rupaye. Stock mein kul ${data.inventory.length} items hain aur ${lowItems.length} items kam hain.`;
+    speakText(summary);
+    showToast("Reading business summary aloud...");
+  };
+
+  const handleMicForQuickEntry = () => {
+    if (typeof window === "undefined") return;
+    const SpeechRec =
+      (window as unknown as { SpeechRecognition?: new () => unknown; webkitSpeechRecognition?: new () => unknown })
+        .SpeechRecognition ||
+      (window as unknown as { webkitSpeechRecognition?: new () => unknown }).webkitSpeechRecognition;
+
+    if (!SpeechRec) {
+      showToast("Voice typing is unavailable in this browser — tap a party + ₹ button below.");
+      return;
+    }
+    try {
+      const rec = new SpeechRec() as {
+        lang: string;
+        onstart?: () => void;
+        onend?: () => void;
+        onerror?: () => void;
+        onresult?: (ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void;
+        start: () => void;
+      };
+      rec.lang = "en-IN";
+      rec.onstart = () => setIsListeningVoice(true);
+      rec.onend = () => setIsListeningVoice(false);
+      rec.onerror = () => setIsListeningVoice(false);
+      rec.onresult = (event) => {
+        const spoken = event.results?.[0]?.[0]?.transcript || "";
+        const numMatch = spoken.match(/(\d[\d,]*)/);
+        if (numMatch) {
+          setQuickAmount(numMatch[1].replace(/,/g, ""));
+        }
+        const cleanWords = spoken
+          .replace(/\d[\d,]*/g, "")
+          .replace(/\b(rupees?|rs|ka|ko|udhar|cash|upi|mila|diya)\b/gi, "")
+          .trim();
+        if (cleanWords) setQuickParty(cleanWords);
+        if (/\b(udhar|baki|credit)\b/i.test(spoken)) setQuickType("udhar");
+        else if (/\bcash\b/i.test(spoken)) setQuickType("cash");
+        showToast(`Voice captured: "${spoken}"`);
+      };
+      rec.start();
+    } catch { }
+  };
+
+  const handleQuickEntrySubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const amt = Number(quickAmount) || 0;
+    if (amt <= 0) {
+      showToast("Tap a +₹ button or enter amount first.");
+      quickAmountRef.current?.focus();
+      return;
+    }
+    const party =
+      quickParty.trim() ||
+      (quickType === "udhar"
+        ? "Trade Party"
+        : quickType === "expense"
+          ? "Shop Expense"
+          : "Counter Sale");
+    handleQuickCashOrUdhar({
+      partyName: party,
+      amount: amt,
+      entryType: quickType,
+    });
+    if (soundboxOn) {
+      speakText(
+        quickType === "udhar"
+          ? `${party} ke naam ${amt} rupaye udhar likh diya`
+          : quickType === "expense"
+            ? `${amt} rupaye ${party} kharch likh diya`
+            : `${amt} rupaye ${quickType === "upi" ? "UPI" : "cash"} jama ho gaye`
+      );
+    }
+    setQuickParty("");
+    setQuickAmount("");
+  };
+
+  const waDailySummaryHref = `https://wa.me/?text=${encodeURIComponent(
+    `📊 *${data.businessProfile?.companyName || "Business"} — Daily Hisab*\n` +
+      `• Total Sales (Bikri): ₹${totalKamaiInr.toLocaleString("en-IN")}\n` +
+      `• Received (Jama): ₹${collectedInr.toLocaleString("en-IN")} (${collectionPct}%)\n` +
+      `• To Collect (Udhar): ₹${totalReceivableInr.toLocaleString("en-IN")}\n` +
+      `• Low Stock: ${lowItems.length} items\n` +
+      `• Net Profit (Bachat): ₹${netSurplusInr.toLocaleString("en-IN")}`
+  )}`;
+
+  const hasAlerts = lowItems.length > 0 || pendingQueue.length > 0 || totalReceivableInr > 0;
+
+  return (
+    <div className="space-y-6 max-w-6xl mx-auto">
+      {/* Empty Workspace Helper */}
+      {userRole === "owner" &&
+        data.inventory.length === 0 &&
+        data.sales.length === 0 &&
+        activeOrders.length === 0 &&
+        branches.length === 0 &&
+        data.sites.length === 0 && (
+          <div className="rounded-2xl border border-blue-200 bg-blue-50/60 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-blue-600 text-white flex items-center justify-center shrink-0">
+                <Sparkles className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">See How Everything Works with Sample Data</h3>
+                <p className="text-xs text-slate-600 mt-0.5">
+                  Load sample items, bills, and customer balances in 1 click (you can clear anytime).
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={handleLoadSampleTemplate}
+              className="shrink-0 px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition"
+            >
+              + Load Demo Data
+            </button>
+          </div>
+        )}
+
+      {/* 1. CALM, BRIGHT WELCOME CARD */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="space-y-1">
+          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 font-medium">
+            <span>
+              {greeting}, <b className="text-slate-800">{data.businessProfile?.ownerName || "Owner"}</b>
+            </span>
+            <span>•</span>
+            <span className="inline-flex items-center gap-1 text-emerald-700 font-semibold">
+              {isOnline ? <Wifi className="w-3.5 h-3.5" /> : <WifiOff className="w-3.5 h-3.5 text-amber-600" />}
+              <span>{isOnline ? "Saved & Synced" : "Saved Offline"}</span>
+            </span>
+          </div>
+          <h1 className="text-xl sm:text-2xl font-extrabold text-slate-950 tracking-tight">
+            {data.businessProfile?.companyName || "My Business Dashboard"}
+          </h1>
+          <p className="text-xs text-slate-500">
+            Simple Accounts (Hisab), Stock Control (Maal), &amp; Customer Credit (Udhar)
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={handleListenSummary}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold transition"
+          >
+            <Volume2 className="w-4 h-4 text-blue-600" />
+            <span>Listen (Suno)</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={toggleSoundbox}
+            title={soundboxOn ? "Mute voice confirmation" : "Turn on voice confirmation"}
+            className={`p-2.5 rounded-xl border transition ${
+              soundboxOn
+                ? "bg-emerald-50 border-emerald-200 text-emerald-700"
+                : "bg-slate-50 border-slate-200 text-slate-400"
+            }`}
+          >
+            {soundboxOn ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
+          </button>
+
+          <a
+            href={waDailySummaryHref}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-bold transition"
+          >
+            <Smartphone className="w-4 h-4 text-emerald-600" />
+            <span>Share Hisab</span>
+          </a>
+
+          <button
+            type="button"
+            onClick={() => setModalOpen(isProductAccount ? "pos_bill" : "sale")}
+            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs transition"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Make Bill (Bill Banao)</span>
+          </button>
+        </div>
+      </div>
+
+      {/* 2. TODAY'S SIMPLE REMINDERS (ONLY SHOWN WHEN NEEDED) */}
+      {hasAlerts && (
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xs font-bold text-slate-500 mr-1">To Check Today:</span>
+          {lowItems.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setActiveView("inventory")}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-xs font-bold transition"
+            >
+              <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
+              <span>{lowItems.length} Low Stock (Maal Kam) →</span>
+            </button>
+          )}
+          {pendingQueue.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setActiveView("approvals")}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-900 border border-blue-200 text-xs font-bold transition"
+            >
+              <ShieldAlert className="w-3.5 h-3.5 text-blue-600" />
+              <span>{pendingQueue.length} Staff Updates (Check Karein) →</span>
+            </button>
+          )}
+          {totalReceivableInr > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setSalesTab("customers");
+                setActiveView("sales");
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-800 border border-slate-200 text-xs font-bold transition tabular-nums"
+            >
+              <Users className="w-3.5 h-3.5 text-amber-600" />
+              <span>₹{totalReceivableInr.toLocaleString("en-IN")} Pending Credit (Udhar) →</span>
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* 3. FOUR BIG CLEAR NUMBER CARDS */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+        <div
+          onClick={() => setActiveView("sales")}
+          className="bg-white p-5 rounded-2xl border border-slate-200 hover:border-emerald-300 shadow-xs cursor-pointer transition space-y-2"
+        >
+          <p className="text-xs font-semibold text-slate-500">Total Sales (Bikri)</p>
+          <p className="text-2xl sm:text-3xl font-extrabold text-slate-950 tracking-tight tabular-nums truncate">
+            ₹{totalKamaiInr.toLocaleString("en-IN")}
+          </p>
+          <p className="text-xs text-emerald-700 font-semibold flex items-center justify-between">
+            <span>{totalBillsCount} Bills</span>
+            <ArrowRight className="w-3.5 h-3.5" />
+          </p>
+        </div>
+
+        <div
+          onClick={() => {
+            setSalesTab("customers");
+            setActiveView("sales");
+          }}
+          className="bg-white p-5 rounded-2xl border border-slate-200 hover:border-amber-300 shadow-xs cursor-pointer transition space-y-2"
+        >
+          <p className="text-xs font-semibold text-slate-500">To Collect (Udhar Lena)</p>
+          <p className="text-2xl sm:text-3xl font-extrabold text-amber-700 tracking-tight tabular-nums truncate">
+            ₹{totalReceivableInr.toLocaleString("en-IN")}
+          </p>
+          <p className="text-xs text-slate-500 font-medium truncate tabular-nums">
+            To Pay (Dena): ₹{totalCreditorsPayablesInr.toLocaleString("en-IN")}
+          </p>
+        </div>
+
+        <div
+          onClick={() => setActiveView("inventory")}
+          className="bg-white p-5 rounded-2xl border border-slate-200 hover:border-blue-300 shadow-xs cursor-pointer transition space-y-2"
+        >
+          <p className="text-xs font-semibold text-slate-500">Stock Value (Godown Maal)</p>
+          <p className="text-2xl sm:text-3xl font-extrabold text-slate-950 tracking-tight tabular-nums truncate">
+            ₹{totalInventoryValuationInr.toLocaleString("en-IN")}
+          </p>
+          <p className={`text-xs font-semibold truncate ${outItems.length > 0 ? "text-red-600" : "text-slate-500"}`}>
+            {data.inventory.length} Items • {lowItems.length} Low
+          </p>
+        </div>
+
+        <div
+          onClick={() => setActiveView(pendingApprovalsCount > 0 ? "approvals" : "reports")}
+          className="bg-white p-5 rounded-2xl border border-slate-200 hover:border-slate-300 shadow-xs cursor-pointer transition space-y-2"
+        >
+          <p className="text-xs font-semibold text-slate-500">Net Profit (Shudh Bachat)</p>
+          <p
+            className={`text-2xl sm:text-3xl font-extrabold tracking-tight tabular-nums truncate ${
+              netSurplusInr >= 0 ? "text-emerald-700" : "text-rose-700"
+            }`}
+          >
+            ₹{netSurplusInr.toLocaleString("en-IN")}
+          </p>
+          <p className="text-xs text-slate-500 font-medium truncate">
+            {totalExpensesInr > 0
+              ? `After ₹${totalExpensesInr.toLocaleString("en-IN")} Kharch`
+              : staffTotal > 0
+                ? `${staffPresentCount}/${staffTotal} Staff Present (Hajri)`
+                : "Open Hisab Report →"}
+          </p>
+        </div>
+      </div>
+
+      {/* 4. FIVE CLEAN ACTION BUTTONS (SOFT ICONS, PLAIN LABELS) */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+        <button
+          type="button"
+          onClick={() => setModalOpen(isProductAccount ? "pos_bill" : "sale")}
+          className="p-4 rounded-2xl bg-white border border-slate-200 hover:border-emerald-300 hover:bg-emerald-50/30 transition text-left flex items-center gap-3.5 shadow-xs"
+        >
+          <div className="w-11 h-11 rounded-2xl bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
+            <Receipt className="w-5 h-5" />
+          </div>
+          <div className="min-w-0">
+            <p className="font-bold text-slate-900 text-sm truncate">Make Bill</p>
+            <p className="text-xs text-slate-500 truncate">Bill Banao</p>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setModalOpen("sale")}
+          className="p-4 rounded-2xl bg-white border border-slate-200 hover:border-amber-300 hover:bg-amber-50/30 transition text-left flex items-center gap-3.5 shadow-xs"
+        >
+          <div className="w-11 h-11 rounded-2xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+            <Users className="w-5 h-5" />
+          </div>
+          <div className="min-w-0">
+            <p className="font-bold text-slate-900 text-sm truncate">Add Credit</p>
+            <p className="text-xs text-slate-500 truncate">Udhar Likho</p>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveView("inventory")}
+          className="p-4 rounded-2xl bg-white border border-slate-200 hover:border-blue-300 hover:bg-blue-50/30 transition text-left flex items-center gap-3.5 shadow-xs"
+        >
+          <div className="w-11 h-11 rounded-2xl bg-blue-100 text-blue-700 flex items-center justify-center shrink-0">
+            <Package className="w-5 h-5" />
+          </div>
+          <div className="min-w-0">
+            <p className="font-bold text-slate-900 text-sm truncate">Check Stock</p>
+            <p className="text-xs text-slate-500 truncate">Maal (+ / -)</p>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setModalOpen(isProductAccount ? "production" : "dpr")}
+          className="p-4 rounded-2xl bg-white border border-slate-200 hover:border-indigo-300 hover:bg-indigo-50/30 transition text-left flex items-center gap-3.5 shadow-xs"
+        >
+          <div className="w-11 h-11 rounded-2xl bg-indigo-100 text-indigo-700 flex items-center justify-center shrink-0">
+            {isProductAccount ? <Factory className="w-5 h-5" /> : <ClipboardList className="w-5 h-5" />}
+          </div>
+          <div className="min-w-0">
+            <p className="font-bold text-slate-900 text-sm truncate">
+              {isProductAccount ? "Raw → Ready" : "Daily Work"}
+            </p>
+            <p className="text-xs text-slate-500 truncate">
+              {isProductAccount ? "Bana / Production" : "Work DPR"}
+            </p>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setModalOpen("purchase")}
+          className="col-span-2 sm:col-span-1 p-4 rounded-2xl bg-white border border-slate-200 hover:border-slate-400 hover:bg-slate-50 transition text-left flex items-center gap-3.5 shadow-xs"
+        >
+          <div className="w-11 h-11 rounded-2xl bg-slate-100 text-slate-800 flex items-center justify-center shrink-0">
+            <ShoppingCart className="w-5 h-5" />
+          </div>
+          <div className="min-w-0">
+            <p className="font-bold text-slate-900 text-sm truncate">Buy Stock</p>
+            <p className="text-xs text-slate-500 truncate">Maal Kharid</p>
+          </div>
+        </button>
+      </div>
+
+      {/* 5. EASY QUICK ENTRY (JALDI PAISA LIKHO) */}
+      <form
+        onSubmit={handleQuickEntrySubmit}
+        className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base font-bold text-slate-900">Quick Cash / Credit Entry (Jaldi Paisa Likho)</h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Tap customer name, pick ₹ amount, and click Save — no long form needed
+            </p>
+          </div>
+
+          <div className="flex flex-wrap bg-slate-100 p-1 rounded-xl text-xs font-bold gap-0.5">
+            <button
+              type="button"
+              onClick={() => setQuickType("upi")}
+              className={`px-3 py-2 rounded-lg transition ${quickType === "upi" ? "bg-emerald-600 text-white shadow-xs" : "text-slate-600"}`}
+            >
+              UPI Received
+            </button>
+            <button
+              type="button"
+              onClick={() => setQuickType("cash")}
+              className={`px-3 py-2 rounded-lg transition ${quickType === "cash" ? "bg-emerald-700 text-white shadow-xs" : "text-slate-600"}`}
+            >
+              Cash Received
+            </button>
+            <button
+              type="button"
+              onClick={() => setQuickType("udhar")}
+              className={`px-3 py-2 rounded-lg transition ${quickType === "udhar" ? "bg-amber-500 text-white shadow-xs" : "text-slate-600"}`}
+            >
+              Credit (Udhar)
+            </button>
+            <button
+              type="button"
+              onClick={() => setQuickType("expense")}
+              className={`px-3 py-2 rounded-lg transition ${quickType === "expense" ? "bg-rose-600 text-white shadow-xs" : "text-slate-600"}`}
+            >
+              Expense (Kharch)
+            </button>
+          </div>
+        </div>
+
+        <div className="grid sm:grid-cols-12 gap-3 text-sm">
+          <div className="sm:col-span-5 flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleMicForQuickEntry}
+              title="Speak customer & amount"
+              className={`p-3 rounded-xl border shrink-0 transition ${
+                isListeningVoice
+                  ? "bg-red-600 text-white border-red-600 animate-pulse"
+                  : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
+              }`}
+            >
+              <Mic className="w-4 h-4" />
+            </button>
+            <input
+              type="text"
+              value={quickParty}
+              onChange={(e) => setQuickParty(e.target.value)}
+              placeholder={
+                quickType === "udhar"
+                  ? "Customer / Party Name..."
+                  : quickType === "expense"
+                    ? "Expense note (Rent, Tempo, Bijli...)"
+                    : "Customer Name (optional)..."
+              }
+              className="w-full px-3.5 py-3 rounded-xl border border-slate-200 bg-slate-50/50 text-sm font-medium focus:bg-white focus:outline-none focus:ring-2 focus:ring-slate-900"
+            />
+          </div>
+
+          <div className="sm:col-span-4 relative">
+            <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 font-bold text-base">₹</span>
+            <input
+              ref={quickAmountRef}
+              type="number"
+              min="1"
+              value={quickAmount}
+              onChange={(e) => setQuickAmount(e.target.value)}
+              placeholder="Amount..."
+              className="w-full pl-8 pr-3.5 py-3 rounded-xl border border-slate-200 bg-slate-50/50 text-base font-bold text-slate-950 focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600 tabular-nums"
+            />
+          </div>
+
+          <div className="sm:col-span-3">
+            <button
+              type="submit"
+              className={`w-full h-full min-h-[46px] px-4 rounded-xl text-white font-bold text-sm transition ${
+                quickType === "udhar"
+                  ? "bg-amber-500 hover:bg-amber-600"
+                  : quickType === "expense"
+                    ? "bg-rose-600 hover:bg-rose-700"
+                    : "bg-emerald-600 hover:bg-emerald-700"
+              }`}
+            >
+              {quickType === "udhar"
+                ? "✓ Save Udhar"
+                : quickType === "expense"
+                  ? "✓ Save Kharch"
+                  : "✓ Save Cash / UPI"}
+            </button>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+          <div className="flex flex-wrap items-center gap-1.5 text-xs">
+            <span className="font-semibold text-slate-400 mr-1">Add ₹:</span>
+            {[100, 500, 1000, 5000].map((amt) => (
+              <button
+                key={amt}
+                type="button"
+                onClick={() => setQuickAmount(String((Number(quickAmount) || 0) + amt))}
+                className="px-3 py-1.5 rounded-full bg-slate-100 hover:bg-emerald-50 text-slate-800 font-semibold transition tabular-nums"
+              >
+                +₹{amt.toLocaleString("en-IN")}
+              </button>
+            ))}
+            {quickAmount && (
+              <button
+                type="button"
+                onClick={() => setQuickAmount("")}
+                className="px-2.5 py-1.5 rounded-full text-red-600 hover:bg-red-50 font-semibold"
+              >
+                Clear
+              </button>
+            )}
+          </div>
+
+          {quickType === "expense" ? (
+            <div className="flex flex-wrap items-center gap-1.5 text-xs">
+              <span className="font-semibold text-slate-400 mr-0.5">Type:</span>
+              {["Rent", "Transport", "Electricity", "Salary & Tea", "Other"].map((tag) => (
+                <button
+                  key={tag}
+                  type="button"
+                  onClick={() => {
+                    setQuickParty(tag);
+                    quickAmountRef.current?.focus();
+                  }}
+                  className={`px-2.5 py-1 rounded-full border font-medium transition ${
+                    quickParty === tag
+                      ? "bg-rose-600 text-white border-rose-600"
+                      : "bg-white hover:bg-rose-50 text-slate-700 border-slate-200"
+                  }`}
+                >
+                  {tag}
+                </button>
+              ))}
+            </div>
+          ) : (
+            quickPartySuggestions.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                <span className="font-semibold text-slate-400 mr-0.5">Parties:</span>
+                {quickPartySuggestions.slice(0, 4).map((pName) => (
+                  <button
+                    key={pName}
+                    type="button"
+                    onClick={() => {
+                      setQuickParty(pName);
+                      quickAmountRef.current?.focus();
+                    }}
+                    className={`px-2.5 py-1 rounded-full border font-medium transition truncate max-w-[140px] ${
+                      quickParty === pName
+                        ? "bg-slate-900 text-white border-slate-900"
+                        : "bg-white hover:bg-slate-50 text-slate-700 border-slate-200"
+                    }`}
+                  >
+                    {pName}
+                  </button>
+                ))}
+              </div>
+            )
+          )}
+        </div>
+
+        {recentSavedEntries.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100 text-xs">
+            <span className="text-slate-400 font-semibold">Last Saved:</span>
+            {recentSavedEntries.map((entry) => (
+              <button
+                key={entry.id}
+                type="button"
+                onClick={() => {
+                  setSalesTab("pos");
+                  setActiveView("sales");
+                }}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-700 font-medium"
+              >
+                <span>{entry.customerName}</span>
+                <b className="text-slate-950 tabular-nums">₹{entry.totalAmount.toLocaleString("en-IN")}</b>
+              </button>
+            ))}
+          </div>
+        )}
+      </form>
+
+      {/* 6. CLEAN BUSINESS CHARTS WITH SIMPLE FOCUS PILLS */}
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+            <TrendingUp className="w-4 h-4 text-emerald-600" />
+            <span>Business Charts (Aasan Graphs)</span>
+          </h2>
+          <div className="inline-flex p-1 rounded-xl bg-white border border-slate-200 text-xs font-bold">
+            <button
+              type="button"
+              onClick={() => setChartLens("all")}
+              className={`px-3 py-1.5 rounded-lg transition ${
+                chartLens === "all" ? "bg-slate-900 text-white" : "text-slate-600"
+              }`}
+            >
+              All
+            </button>
+            <button
+              type="button"
+              onClick={() => setChartLens("money")}
+              className={`px-3 py-1.5 rounded-lg transition ${
+                chartLens === "money" ? "bg-emerald-600 text-white" : "text-slate-600"
+              }`}
+            >
+              Money &amp; Udhar
+            </button>
+            <button
+              type="button"
+              onClick={() => setChartLens("stock")}
+              className={`px-3 py-1.5 rounded-lg transition ${
+                chartLens === "stock" ? "bg-blue-600 text-white" : "text-slate-600"
+              }`}
+            >
+              Stock &amp; Branches
+            </button>
+          </div>
+        </div>
+
+        <DashboardAnalyticsCharts
+          data={data}
+          isSimpleMode={true}
+          totalSalesInr={totalSalesInr}
+          totalPurchasesInr={totalPurchasesInr}
+          totalDebtorsReceivablesInr={totalDebtorsReceivablesInr}
+          totalCreditorsPayablesInr={totalCreditorsPayablesInr}
+          totalExpensesInr={totalExpensesInr}
+          setActiveView={setActiveView}
+          setSalesTab={setSalesTab}
+          focusLens={chartLens}
+        />
+      </div>
+
+      {/* 7. CLEAN BOTTOM ACTION CARDS: LOW STOCK + STAFF & UNITS */}
+      <div className="grid md:grid-cols-2 gap-4 sm:gap-5">
+        <div className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-xs space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-base font-bold text-slate-900">
+              Low Stock to Order ({lowItems.length})
+            </h3>
+            <div className="flex items-center gap-2">
+              {lowItems.length > 0 && (
+                <a
+                  href={`https://wa.me/?text=${encodeURIComponent(
+                    `📦 *Order List (${data.businessProfile?.companyName || "Business"})*\n` +
+                      lowItems.map((i) => `• ${i.name}: ${i.currentStock} ${i.unit} bacha hai`).join("\n")
+                  )}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-xs font-bold px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100"
+                >
+                  WhatsApp List
+                </a>
+              )}
+              <button
+                type="button"
+                onClick={() => setActiveView("inventory")}
+                className="text-xs font-semibold text-blue-600 hover:underline"
+              >
+                Open Stock →
+              </button>
+            </div>
+          </div>
+
+          {lowItems.length === 0 ? (
+            <div className="py-6 text-center text-xs text-slate-500 bg-slate-50 rounded-xl border border-dashed border-slate-200">
+              <CheckCircle2 className="w-6 h-6 text-emerald-500 mx-auto mb-1" />
+              All stock is sufficient (sab maal thik hai).
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              {lowItems.slice(0, 4).map((item) => (
+                <div
+                  key={item.id}
+                  onClick={() => setActiveView("inventory")}
+                  className="p-3 rounded-xl border border-slate-200 bg-slate-50/50 flex items-center justify-between gap-2 cursor-pointer hover:bg-amber-50/40"
+                >
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-slate-900 truncate">{item.name}</p>
+                    <p className="text-[11px] text-slate-500 truncate">{item.warehouseName || item.siteName}</p>
+                  </div>
+                  <span
+                    className={`text-xs font-bold px-2.5 py-1 rounded-lg shrink-0 tabular-nums ${
+                      item.currentStock <= 0 ? "bg-red-100 text-red-700" : "bg-amber-100 text-amber-800"
+                    }`}
+                  >
+                    {item.currentStock} {item.unit}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-xs space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-base font-bold text-slate-900">
+              {pendingQueue.length > 0
+                ? `Staff Entries to Approve (${pendingQueue.length})`
+                : isProductAccount
+                  ? `Branches & Godowns (${branches.length + warehouses.length})`
+                  : `Your Sites (${data.sites.length})`}
+            </h3>
+            <div className="flex items-center gap-2">
+              {warehouses.length > 0 && (
+                <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
+                  {warehouses.length} Godown
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={() => (isProductAccount ? onOpenCreateShop() : setModalOpen("site"))}
+                className="text-xs font-semibold text-blue-600 hover:underline inline-flex items-center gap-1"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>{isProductAccount ? "Add Branch" : "Add Site"}</span>
+              </button>
+            </div>
+          </div>
+
+          {pendingQueue.length > 0 ? (
+            <div className="space-y-2.5">
+              {pendingQueue.slice(0, 3).map((q) => (
+                <div
+                  key={q.id}
+                  className="p-3 rounded-xl border border-slate-200 bg-slate-50/70 flex items-center justify-between gap-2"
+                >
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-slate-900 truncate">{q.summary}</p>
+                    <p className="text-[11px] text-slate-500 truncate">{q.submitterName}</p>
+                  </div>
+                  {userRole === "owner" && (
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => handleApprovalAction(q.id, "approve")}
+                        className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700"
+                      >
+                        ✓ Ok
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleApprovalAction(q.id, "reject")}
+                        className="px-2.5 py-1.5 rounded-lg bg-white border border-red-200 text-red-600 text-xs font-bold hover:bg-red-50"
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          ) : isProductAccount ? (
+            branches.length === 0 ? (
+              <div className="py-6 text-center rounded-xl border border-dashed border-slate-200 bg-slate-50 text-xs text-slate-500">
+                No shops or manufacturing units added yet.
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {branches.slice(0, 4).map((shp) => {
+                  const meta = getBranchMeta(shp.branchType);
+                  return (
+                    <div
+                      key={shp.id}
+                      onClick={() => setActiveView("shops")}
+                      className="p-3 rounded-xl border border-slate-200 bg-slate-50/60 hover:bg-white cursor-pointer transition flex items-center justify-between gap-2"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span className="w-8 h-8 rounded-lg bg-white border border-slate-200 flex items-center justify-center shrink-0">
+                          {shp.branchType === "manufacturing_unit" ? (
+                            <Factory className="w-4 h-4 text-indigo-600" />
+                          ) : shp.branchType === "workshop_assembly" ? (
+                            <Wrench className="w-4 h-4 text-indigo-600" />
+                          ) : shp.branchType === "wholesale_depot" ? (
+                            <Warehouse className="w-4 h-4 text-amber-600" />
+                          ) : (
+                            <Store className="w-4 h-4 text-emerald-600" />
+                          )}
+                        </span>
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-slate-900 truncate">{shp.name}</p>
+                          <p className="text-[11px] text-slate-500 truncate">
+                            {meta.shortLabel} • {shp.city}
+                          </p>
+                        </div>
+                      </div>
+                      <ArrowRight className="w-4 h-4 text-slate-400 shrink-0" />
+                    </div>
+                  );
+                })}
+              </div>
+            )
+          ) : data.sites.length === 0 ? (
+            <div className="py-6 text-center rounded-xl border border-dashed border-slate-200 bg-slate-50 text-xs text-slate-500">
+              No project sites added yet.
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {data.sites.slice(0, 4).map((site) => (
+                <div
+                  key={site.id}
+                  onClick={() => setActiveView("sites")}
+                  className="p-3 rounded-xl border border-slate-200 bg-slate-50/60 hover:bg-white cursor-pointer transition flex items-center justify-between gap-2"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span className="w-8 h-8 rounded-lg bg-white border border-slate-200 flex items-center justify-center shrink-0">
+                      <HardHat className="w-4 h-4 text-blue-600" />
+                    </span>
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-slate-900 truncate">{site.name}</p>
+                      <p className="text-[11px] text-slate-500 truncate">
+                        {site.city} • {site.progressPercent}% Done
+                      </p>
+                    </div>
+                  </div>
+                  <ArrowRight className="w-4 h-4 text-slate-400 shrink-0" />
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

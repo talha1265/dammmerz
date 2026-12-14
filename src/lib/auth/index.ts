@@ -66,3 +66,38 @@ export function verifySessionToken(token: string | undefined): SessionPayload | 
     return null;
   }
 }
+
+export interface GoogleSignupPayload {
+  email: string;
+  name: string;
+  exp: number;
+}
+
+export function signGoogleSignupToken(payload: Omit<GoogleSignupPayload, "exp">): string {
+  const full: GoogleSignupPayload = {
+    ...payload,
+    exp: Date.now() + 1000 * 60 * 15, // 15 minutes
+  };
+  const dataB64 = Buffer.from(JSON.stringify(full)).toString("base64url");
+  const sig = crypto.createHmac("sha256", SESSION_SECRET).update(`g_signup:${dataB64}`).digest("base64url");
+  return `${dataB64}.${sig}`;
+}
+
+export function verifyGoogleSignupToken(token: string | undefined): GoogleSignupPayload | null {
+  if (!token || !token.includes(".")) return null;
+  const [dataB64, sig] = token.split(".");
+  if (!dataB64 || !sig) return null;
+  const expectedSig = crypto.createHmac("sha256", SESSION_SECRET).update(`g_signup:${dataB64}`).digest("base64url");
+  const sigBuf = Buffer.from(sig);
+  const expBuf = Buffer.from(expectedSig);
+  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(Buffer.from(dataB64, "base64url").toString("utf8")) as GoogleSignupPayload;
+    if (!parsed.exp || Date.now() > parsed.exp || !parsed.email) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}

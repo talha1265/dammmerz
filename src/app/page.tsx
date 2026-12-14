@@ -376,7 +376,7 @@ export default function LandingPage() {
                   Synthesizes contact dossiers with requirement specs.
                 </p>
                 <div className="text-[11px] font-semibold text-slate-700 bg-white p-2.5 rounded border border-slate-200">
-                  Included in all plans (₹2,999+)
+                  Included in all plans (₹{SUBSCRIPTION_PLANS[0].priceInr.toLocaleString("en-IN")}+)
                 </div>
               </div>
 
@@ -391,7 +391,7 @@ export default function LandingPage() {
                   conducts calls, logs transcripts, and classifies buyer interest.
                 </p>
                 <div className="text-[11px] font-semibold text-emerald-800 bg-emerald-100/60 p-2.5 rounded border border-emerald-200">
-                  Included in Growth (₹6,999+)
+                  Included in Growth (₹{SUBSCRIPTION_PLANS[1].priceInr.toLocaleString("en-IN")}+)
                 </div>
               </div>
 
@@ -406,7 +406,7 @@ export default function LandingPage() {
                   and targets Indian builders and investors on Instagram.
                 </p>
                 <div className="text-[11px] font-semibold text-purple-800 bg-purple-100/60 p-2.5 rounded border border-purple-200">
-                  Included in Enterprise (₹9,999)
+                  Included in Enterprise (₹{SUBSCRIPTION_PLANS[2].priceInr.toLocaleString("en-IN")})
                 </div>
               </div>
             </div>

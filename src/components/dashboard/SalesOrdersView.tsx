@@ -1,21 +1,24 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import {
   CheckCircle2,
   ClipboardList,
   Download,
+  FileText,
   MapPin,
   Package,
   Phone,
   Plus,
   Printer,
   Receipt,
+  RotateCcw,
   Search,
   ShoppingBag,
   Smartphone,
   Store,
   Truck,
+  Users,
 } from "lucide-react";
 import { MockState } from "@/lib/data/mock-db";
 import { DashboardModalKey } from "@/components/dashboard/DashboardModals";
@@ -24,8 +27,8 @@ export interface SalesOrdersViewProps {
   data: MockState;
   isSimpleMode: boolean;
   isProductBased: boolean;
-  salesTab: "orders" | "invoices" | "pos";
-  setSalesTab: React.Dispatch<React.SetStateAction<"orders" | "invoices" | "pos">>;
+  salesTab: "orders" | "invoices" | "pos" | "customers" | "estimates";
+  setSalesTab: React.Dispatch<React.SetStateAction<"orders" | "invoices" | "pos" | "customers" | "estimates">>;
   setModalOpen: React.Dispatch<React.SetStateAction<DashboardModalKey>>;
   totalSalesInr: number;
   totalDebtorsReceivablesInr: number;
@@ -39,6 +42,7 @@ export interface SalesOrdersViewProps {
   ) => void;
   handleMarkOrderPaid: (orderId: number) => void;
   handleConvertOrderToSale: (orderId: number) => void;
+  handleConvertQuotation?: (quoteId: number, target: "order" | "sale") => void;
 }
 
 export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
@@ -57,15 +61,104 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
   handleAdvanceOrderStatus,
   handleMarkOrderPaid,
   handleConvertOrderToSale,
+  handleConvertQuotation,
 }) => {
   const [orderSearch, setOrderSearch] = useState("");
   const [orderStatusFilter, setOrderStatusFilter] = useState<
     "all" | "new_order" | "packed" | "dispatched" | "delivered" | "cancelled"
   >("all");
   const [posSearch, setPosSearch] = useState("");
+  const [customerSearch, setCustomerSearch] = useState("");
 
   const orders = data.customerOrders || [];
   const shopSales = data.shopSales || [];
+  const quotations = data.quotations || [];
+  const salesReturns = (data.stockReturns || []).filter((r) => r.returnType === "sales_return");
+
+  const customerKhataList = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        name: string;
+        phone: string;
+        totalSpent: number;
+        udharDue: number;
+        txCount: number;
+        lastDate: string;
+        address: string;
+      }
+    >();
+    const upsert = (
+      rawName: string,
+      phone: string,
+      amount: number,
+      udhar: number,
+      date: string,
+      address = ""
+    ) => {
+      const cleanName = (rawName || "Walk-In Customer").trim();
+      const key = cleanName.toLowerCase();
+      const prev = map.get(key) || {
+        name: cleanName,
+        phone: phone || "",
+        totalSpent: 0,
+        udharDue: 0,
+        txCount: 0,
+        lastDate: date || "",
+        address,
+      };
+      map.set(key, {
+        name: prev.name,
+        phone: prev.phone || phone || "",
+        totalSpent: prev.totalSpent + amount,
+        udharDue: prev.udharDue + udhar,
+        txCount: prev.txCount + 1,
+        lastDate: date && (!prev.lastDate || date > prev.lastDate) ? date : prev.lastDate,
+        address: prev.address || address,
+      });
+    };
+
+    orders
+      .filter((o) => o.orderStatus !== "cancelled")
+      .forEach((o) =>
+        upsert(
+          o.customerName,
+          o.customerPhone,
+          o.totalAmount,
+          o.paymentStatus !== "paid" && !o.convertedToInvoice ? o.totalAmount : 0,
+          o.orderDate,
+          o.deliveryAddress
+        )
+      );
+    data.sales.forEach((s) =>
+      upsert(
+        s.clientName,
+        "",
+        s.totalAmount,
+        s.paymentStatus !== "paid" ? s.totalAmount : 0,
+        s.dueDate
+      )
+    );
+    shopSales.forEach((p) =>
+      upsert(
+        p.customerName,
+        p.customerPhone,
+        p.totalAmount,
+        p.paymentMode === "CREDIT" ? p.totalAmount : 0,
+        p.date
+      )
+    );
+
+    const q = customerSearch.trim().toLowerCase();
+    return Array.from(map.values())
+      .filter(
+        (c) =>
+          !q ||
+          c.name.toLowerCase().includes(q) ||
+          c.phone.toLowerCase().includes(q)
+      )
+      .sort((a, b) => b.udharDue - a.udharDue || b.totalSpent - a.totalSpent);
+  }, [orders, data.sales, shopSales, customerSearch]);
 
   const activeOrdersCount = orders.filter((o) => o.orderStatus === "new_order" || o.orderStatus === "packed").length;
   const dispatchedCount = orders.filter((o) => o.orderStatus === "dispatched").length;
@@ -138,19 +231,19 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
           <h1 className="text-xl sm:text-2xl font-extrabold text-slate-950">
             {isProductBased
               ? isSimpleMode
-                ? "Bikri, Customer Orders & Udhar"
+                ? "Sales, Customer Orders & Credit (Bikri / Udhar)"
                 : "Sales, Customer Orders & POS Billing"
               : isSimpleMode
-              ? "Bikri & Udhar Khata (Sales)"
+              ? "Sales & Credit Ledger (Bikri / Udhar Khata)"
               : "Sales & Client GST Invoices"}
           </h1>
           <p className="text-xs text-slate-500 mt-1">
             {isProductBased
               ? isSimpleMode
-                ? "Take WhatsApp/phone customer orders, track packing & delivery, issue counter bills, and collect udhar."
+                ? "Take WhatsApp/phone customer orders, track packing & delivery, issue counter bills, and collect credit (udhar)."
                 : "Manage incoming retail/wholesale orders (New → Packed → Dispatched → Delivered), GST invoices, and POS receipts."
               : isSimpleMode
-              ? "Track cash bills, customer udhar (Lena Hai), and send polite WhatsApp payment reminders in 1 tap."
+              ? "Track cash bills, customer credit (Lena Hai), and send polite WhatsApp payment reminders in 1 tap."
               : "Manage project billing, running account (RA) bills, and 18% GST reconciliation."}
           </p>
         </div>
@@ -163,6 +256,22 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
           >
             <Download className="w-3.5 h-3.5 text-blue-600" />
             <span>Export CSV</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setModalOpen("quotation")}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold hover:bg-amber-100 transition"
+          >
+            <FileText className="w-3.5 h-3.5" />
+            <span>{isSimpleMode ? "+ Estimate (Quote)" : "+ Quotation"}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setModalOpen("stock_return")}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-slate-200 text-slate-800 text-xs font-semibold shadow-xs hover:bg-slate-50 transition"
+          >
+            <RotateCcw className="w-3.5 h-3.5 text-rose-600" />
+            <span>{isSimpleMode ? "Return (Wapsi)" : "Log Return"}</span>
           </button>
           <button
             type="button"
@@ -188,7 +297,7 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold shadow-sm hover:bg-slate-800 transition"
           >
             <Plus className="w-3.5 h-3.5" />
-            <span>{isSimpleMode ? "+ New Sale / Udhar" : "Generate Invoice"}</span>
+            <span>{isSimpleMode ? "+ New Sale / Credit (Udhar)" : "Generate Invoice"}</span>
           </button>
         </div>
       </div>
@@ -217,7 +326,7 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
           }`}
         >
           <span className="text-[11px] font-semibold text-slate-500">
-            {isSimpleMode ? "Total Bikri (Invoices + POS)" : "Total Billed & Orders"}
+            {isSimpleMode ? "Total Sales (Bikri: Invoices + POS)" : "Total Billed & Orders"}
           </span>
           <p className="text-base sm:text-xl font-extrabold text-slate-950 mt-0.5 truncate">
             ₹{(totalSalesInr + totalPosInr).toLocaleString("en-IN")}
@@ -229,7 +338,7 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
 
         <div className="bg-emerald-50/70 p-3.5 sm:p-4 rounded-2xl border border-emerald-200 shadow-xs">
           <span className="text-[11px] font-semibold text-emerald-800">
-            {isSimpleMode ? "Jama (Received)" : "Collected (Invoices + POS)"}
+            {isSimpleMode ? "Received (Jama)" : "Collected (Invoices + POS)"}
           </span>
           <p className="text-base sm:text-xl font-extrabold text-emerald-700 mt-0.5 truncate">
             ₹{Math.max(0, totalSalesInr + totalPosInr - totalDebtorsReceivablesInr).toLocaleString("en-IN")}
@@ -241,7 +350,9 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
           onClick={() => setSalesTab("invoices")}
           className="bg-amber-50/80 p-3.5 sm:p-4 rounded-2xl border border-amber-200 shadow-xs cursor-pointer"
         >
-          <span className="text-[11px] font-semibold text-amber-900">Lena Hai (Udhar)</span>
+          <span className="text-[11px] font-semibold text-amber-900">
+            {isSimpleMode ? "To Collect (Lena Hai / Udhar)" : "Pending Receivables"}
+          </span>
           <p className="text-base sm:text-xl font-extrabold text-amber-800 mt-0.5 truncate">
             ₹{totalDebtorsReceivablesInr.toLocaleString("en-IN")}
           </p>
@@ -269,7 +380,7 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
           }`}
         >
           <Receipt className="w-3.5 h-3.5" />
-          <span>2. {isSimpleMode ? "Invoices & Udhar Khata" : "GST Invoices & Receivables"} ({data.sales.length})</span>
+          <span>2. {isSimpleMode ? "Invoices & Credit (Udhar Khata)" : "GST Invoices & Receivables"} ({data.sales.length})</span>
         </button>
         {(isProductBased || shopSales.length > 0) && (
           <button
@@ -283,6 +394,26 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
             <span>3. Counter POS Bills ({shopSales.length})</span>
           </button>
         )}
+        <button
+          type="button"
+          onClick={() => setSalesTab("customers")}
+          className={`px-3.5 py-2 rounded-xl whitespace-nowrap flex items-center gap-1.5 transition ${
+            salesTab === "customers" ? "bg-amber-600 text-white shadow-sm" : "text-slate-600 hover:bg-slate-100"
+          }`}
+        >
+          <Users className="w-3.5 h-3.5" />
+          <span>4. {isSimpleMode ? `Customer Book (Grahak Khata) (${customerKhataList.length})` : `Customer Directory (${customerKhataList.length})`}</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setSalesTab("estimates")}
+          className={`px-3.5 py-2 rounded-xl whitespace-nowrap flex items-center gap-1.5 transition ${
+            salesTab === "estimates" ? "bg-blue-600 text-white shadow-sm" : "text-slate-600 hover:bg-slate-100"
+          }`}
+        >
+          <FileText className="w-3.5 h-3.5" />
+          <span>5. {isSimpleMode ? `Estimates & Returns (${quotations.length})` : `Quotations & Returns (${quotations.length})`}</span>
+        </button>
       </div>
 
       {/* TAB 1: CUSTOMER ORDERS & DELIVERY PIPELINE */}
@@ -347,7 +478,9 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
                 const meta = orderStatusMeta[order.orderStatus] || orderStatusMeta.new_order;
                 const cleanPhone = (order.customerPhone || "").replace(/\D/g, "");
                 const waText = encodeURIComponent(
-                  `Namaste ${order.customerName} Ji,\nOrder *${order.orderNumber}* (${order.itemsSummary}) ka status abhi *${meta.label}* hai.\nAmount: ₹${order.totalAmount.toLocaleString("en-IN")} (${order.paymentStatus.toUpperCase()}).\n- ${data.businessProfile?.companyName || "Dammerz"}`
+                  isSimpleMode
+                    ? `Namaste ${order.customerName} Ji,\nOrder *${order.orderNumber}* (${order.itemsSummary}) status: *${meta.label}*.\nAmount: ₹${order.totalAmount.toLocaleString("en-IN")} (${order.paymentStatus.toUpperCase()}).\n- ${data.businessProfile?.companyName || "Dammerz"}`
+                    : `Hello ${order.customerName},\nYour order *${order.orderNumber}* (${order.itemsSummary}) is currently *${meta.label}*.\nTotal: ₹${order.totalAmount.toLocaleString("en-IN")} (${order.paymentStatus.toUpperCase()}).\n- ${data.businessProfile?.companyName || "Dammerz"}`
                 );
                 return (
                   <div
@@ -557,7 +690,9 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
                               </button>
                               <a
                                 href={`https://wa.me/?text=${encodeURIComponent(
-                                  `Namaste ${sale.clientName} Ji, aapka ₹${sale.totalAmount.toLocaleString("en-IN")} ka baki hisab (${sale.invoiceNumber}) ${data.businessProfile?.companyName || "Dammerz"} par pending hai. Kripya payment kar dein. Shukriya!`
+                                  isSimpleMode
+                                    ? `Namaste ${sale.clientName} Ji, aapka ₹${sale.totalAmount.toLocaleString("en-IN")} ka baki hisab (${sale.invoiceNumber}) ${data.businessProfile?.companyName || "Dammerz"} par pending hai. Kripya payment kar dein. Shukriya!`
+                                    : `Hello ${sale.clientName}, this is a gentle reminder for Invoice ${sale.invoiceNumber} of ₹${sale.totalAmount.toLocaleString("en-IN")} pending with ${data.businessProfile?.companyName || "Dammerz"}. Thank you!`
                                 )}`}
                                 target="_blank"
                                 rel="noopener noreferrer"
@@ -665,6 +800,270 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
                   ))}
                 </tbody>
               </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB 4: GRAHAK KHATA & REPEAT CUSTOMER CRM */}
+      {salesTab === "customers" && (
+        <div className="space-y-4">
+          <div className="bg-white rounded-2xl border border-slate-200 p-3.5 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="relative flex-1">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={customerSearch}
+                onChange={(e) => setCustomerSearch(e.target.value)}
+                placeholder="Search customer / party name or mobile number..."
+                className="w-full pl-9 pr-3.5 py-2 rounded-xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-slate-900"
+              />
+            </div>
+            <span className="text-[11px] font-semibold text-slate-500 shrink-0">
+              {isSimpleMode ? "Auto-built from Orders, Bills & Credit (Udhar)" : "Auto-built from Orders, Bills & Invoices"}
+            </span>
+          </div>
+
+          {customerKhataList.length === 0 ? (
+            <div className="bg-white rounded-2xl border border-dashed border-slate-200 p-12 text-center space-y-2">
+              <Users className="w-10 h-10 text-amber-500 mx-auto" />
+              <h3 className="font-bold text-slate-900 text-base">
+                {isSimpleMode ? "No Customers in Book (Khata) Yet" : "No Customers Logged Yet"}
+              </h3>
+              <p className="text-xs text-slate-500 max-w-sm mx-auto">
+                Every order, POS bill, or {isSimpleMode ? "credit (udhar)" : "unpaid invoice"} entry automatically adds the party here so you can call or send WhatsApp reminders in 1 tap.
+              </p>
+            </div>
+          ) : (
+            <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {customerKhataList.map((cust) => {
+                const digits = cust.phone.replace(/\D/g, "");
+                const reminderText = encodeURIComponent(
+                  isSimpleMode
+                    ? cust.udharDue > 0
+                      ? `Namaste ${cust.name} Ji,\nAapka ₹${cust.udharDue.toLocaleString("en-IN")} ka baki hisab (${data.businessProfile?.companyName || "Dammerz"}) par pending hai.\nKripya payment clear kar dein. Dhanyawad!`
+                      : `Namaste ${cust.name} Ji,\n${data.businessProfile?.companyName || "Dammerz"} ki taraf se namaskar! Naya maal aur rate stock mein ready hai — jab bhi zaroorat ho batayein.`
+                    : cust.udharDue > 0
+                      ? `Hello ${cust.name},\nFriendly reminder: ₹${cust.udharDue.toLocaleString("en-IN")} is currently pending with ${data.businessProfile?.companyName || "Dammerz"}. Please share payment update at your convenience.`
+                      : `Hello ${cust.name},\nGreetings from ${data.businessProfile?.companyName || "Dammerz"}! Fresh inventory & latest rates are available — let us know if you need an order.`
+                );
+                return (
+                  <div
+                    key={cust.name}
+                    className={`bg-white rounded-2xl border p-4 shadow-xs flex flex-col justify-between gap-3 ${
+                      cust.udharDue > 0 ? "border-amber-300 bg-amber-50/15" : "border-slate-200"
+                    }`}
+                  >
+                    <div className="space-y-2">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <h3 className="font-extrabold text-slate-950 text-sm truncate">{cust.name}</h3>
+                          <p className="text-[11px] text-slate-500 flex items-center gap-1 mt-0.5">
+                            <Phone className="w-3 h-3 text-slate-400" />
+                            <span>{cust.phone || "No number saved"}</span>
+                          </p>
+                        </div>
+                        {cust.udharDue > 0 ? (
+                          <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200 shrink-0">
+                            {isSimpleMode ? "Credit Due (Udhar Baki)" : "Payment Due"}
+                          </span>
+                        ) : (
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0">
+                            Clear ✓
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2 p-2.5 rounded-xl bg-slate-50 border border-slate-200/80 text-xs">
+                        <div>
+                          <span className="text-[10px] text-slate-400 font-bold uppercase block">Total Business</span>
+                          <span className="font-extrabold text-slate-950">₹{cust.totalSpent.toLocaleString("en-IN")}</span>
+                          <span className="text-[10px] text-slate-500 block">{cust.txCount} Bills/Orders</span>
+                        </div>
+                        <div className="text-right">
+                          <span className="text-[10px] text-slate-400 font-bold uppercase block">
+                            {isSimpleMode ? "To Collect (Lena Hai)" : "Pending Receivable"}
+                          </span>
+                          <span className={`font-extrabold ${cust.udharDue > 0 ? "text-amber-700" : "text-emerald-700"}`}>
+                            ₹{cust.udharDue.toLocaleString("en-IN")}
+                          </span>
+                          {cust.lastDate && <span className="text-[10px] text-slate-400 block">Last: {cust.lastDate}</span>}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 pt-1 text-xs font-bold">
+                      {digits && (
+                        <a
+                          href={`tel:${digits}`}
+                          className="px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-slate-800 hover:bg-slate-100 inline-flex items-center gap-1 shrink-0"
+                        >
+                          <Phone className="w-3.5 h-3.5 text-blue-600" />
+                          <span>Call</span>
+                        </a>
+                      )}
+                      <a
+                        href={`https://wa.me/${digits}?text=${reminderText}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className={`flex-1 py-2 px-3 rounded-xl inline-flex items-center justify-center gap-1.5 text-center transition ${
+                          cust.udharDue > 0
+                            ? "bg-amber-600 hover:bg-amber-700 text-white"
+                            : "bg-emerald-600 hover:bg-emerald-700 text-white"
+                        }`}
+                      >
+                        <Smartphone className="w-3.5 h-3.5" />
+                        <span>{cust.udharDue > 0 ? "WhatsApp Reminder" : "WhatsApp Offer"}</span>
+                      </a>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB 5: ESTIMATES / QUOTATIONS & CUSTOMER RETURNS (MAAL WAPSI) */}
+      {salesTab === "estimates" && (
+        <div className="space-y-5">
+          <div className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3 shadow-xs">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900">
+                {isSimpleMode ? "Price Estimates & Quotations (Rate Quote)" : "Sales Quotations & Proforma Estimates"}
+              </h3>
+              <p className="text-xs text-slate-500">
+                Share rate quotes on WhatsApp and convert accepted quotes to Orders or Invoices in 1 click
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setModalOpen("stock_return")}
+                className="px-3 py-2 rounded-xl border border-slate-200 bg-white text-slate-800 text-xs font-bold hover:bg-slate-50 inline-flex items-center gap-1"
+              >
+                <RotateCcw className="w-3.5 h-3.5 text-rose-600" />
+                <span>{isSimpleMode ? "Customer Return (Wapsi)" : "+ Log Return"}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setModalOpen("quotation")}
+                className="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold inline-flex items-center gap-1"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>{isSimpleMode ? "New Estimate (Quote)" : "Create Quotation"}</span>
+              </button>
+            </div>
+          </div>
+
+          {quotations.length === 0 ? (
+            <div className="bg-white rounded-2xl border border-dashed border-slate-200 p-10 text-center space-y-2">
+              <FileText className="w-9 h-9 text-blue-500 mx-auto" />
+              <p className="text-sm font-bold text-slate-900">No Estimates / Quotations Yet</p>
+              <p className="text-xs text-slate-500">Create a quote first before billing a customer order.</p>
+            </div>
+          ) : (
+            <div className="grid md:grid-cols-2 gap-4">
+              {quotations.map((q) => {
+                const digits = (q.customerPhone || "").replace(/\D/g, "");
+                const waQuoteText = encodeURIComponent(
+                  `📄 *Estimate / Rate Quote ${q.quoteNumber}*\n` +
+                    `From: ${data.businessProfile?.companyName || "Dammerz"}\n` +
+                    `For: ${q.customerName}\n` +
+                    `Items: ${q.itemsSummary}\n` +
+                    `Total Estimate: *₹${q.totalAmount.toLocaleString("en-IN")}*\n` +
+                    `Valid Till: ${q.validUntil}\n` +
+                    `Reply YES to confirm your order!`
+                );
+                return (
+                  <div key={q.id} className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs space-y-3">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <span className="text-[11px] font-mono font-bold text-blue-700 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded">
+                          {q.quoteNumber}
+                        </span>
+                        <h4 className="font-bold text-slate-950 text-sm mt-1.5">{q.customerName}</h4>
+                        <p className="text-[11px] text-slate-500">
+                          {q.customerPhone || "No phone"} • Valid till {q.validUntil}
+                        </p>
+                      </div>
+                      <div className="text-right">
+                        <p className="text-base font-extrabold text-slate-950 tabular-nums">
+                          ₹{q.totalAmount.toLocaleString("en-IN")}
+                        </p>
+                        <span
+                          className={`text-[10px] font-bold px-2 py-0.5 rounded-full border capitalize ${
+                            q.status === "converted"
+                              ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                              : "bg-amber-50 text-amber-800 border-amber-200"
+                          }`}
+                        >
+                          {q.convertedToBill ? `Converted (${q.convertedToBill})` : q.status}
+                        </span>
+                      </div>
+                    </div>
+
+                    <p className="text-xs text-slate-700 bg-slate-50 border border-slate-100 rounded-xl p-2.5">
+                      {q.itemsSummary}
+                    </p>
+
+                    <div className="flex flex-wrap items-center gap-2 pt-1 text-xs font-bold">
+                      <a
+                        href={`https://wa.me/${digits}?text=${waQuoteText}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-3 py-1.5 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 inline-flex items-center gap-1"
+                      >
+                        <Smartphone className="w-3.5 h-3.5" />
+                        <span>WhatsApp Quote</span>
+                      </a>
+                      {q.status !== "converted" && handleConvertQuotation && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => handleConvertQuotation(q.id, "order")}
+                            className="px-3 py-1.5 rounded-xl bg-indigo-600 text-white hover:bg-indigo-700"
+                          >
+                            → Make Order
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleConvertQuotation(q.id, "sale")}
+                            className="px-3 py-1.5 rounded-xl bg-slate-900 text-white hover:bg-slate-800"
+                          >
+                            → Make Invoice
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {salesReturns.length > 0 && (
+            <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-xs space-y-3">
+              <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                <RotateCcw className="w-4 h-4 text-rose-600" />
+                <span>Customer Stock Returns (Maal Wapsi Log) ({salesReturns.length})</span>
+              </h3>
+              <div className="divide-y divide-slate-100 text-xs">
+                {salesReturns.map((ret) => (
+                  <div key={ret.id} className="py-2.5 flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <span className="font-mono font-bold text-slate-700 mr-2">{ret.returnNumber}</span>
+                      <span className="font-bold text-slate-900">{ret.partyName}</span>
+                      <span className="text-slate-500 ml-2">
+                        • +{ret.quantity} {ret.unit} {ret.itemName} ({ret.reason})
+                      </span>
+                    </div>
+                    <span className="font-bold text-rose-700 tabular-nums">
+                      Credit ₹{ret.refundAmount.toLocaleString("en-IN")} • {ret.date}
+                    </span>
+                  </div>
+                ))}
+              </div>
             </div>
           )}
         </div>
