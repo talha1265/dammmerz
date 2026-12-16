@@ -41,7 +41,7 @@ export async function upsertPhoneRoute(
   role: "owner" | "employee" = "owner"
 ): Promise<boolean> {
   const last10 = normalizeLast10(phone);
-  if (!last10) return false;
+  if (!last10 || last10 === "9800000000") return false;
   const ready = await ensureWorkspaceTable();
   if (!ready || !sql) return false;
   try {
@@ -59,6 +59,14 @@ export async function upsertPhoneRoute(
 }
 
 export async function syncWorkspacePhoneRoutes(workspaceId: string, state: MockState): Promise<void> {
+  const ready = await ensureWorkspaceTable();
+  if (!ready || !sql) return;
+
+  // Clean up old routes belonging to this workspace so deactivated/replaced numbers stop routing
+  try {
+    await sql`DELETE FROM whatsapp_phone_routes WHERE workspace_id = ${workspaceId}`;
+  } catch { }
+
   if (state.businessProfile?.phone) {
     await upsertPhoneRoute(state.businessProfile.phone, workspaceId, "owner");
   }
@@ -117,28 +125,28 @@ export async function findWorkspaceByPhone(
   const ready = await ensureWorkspaceTable();
   if (!ready || !sql) return null;
   const last10 = normalizeLast10(senderPhone);
+  if (!last10 || last10 === "9800000000") return null;
+
   try {
-    // 1. O(1) indexed lookup in whatsapp_phone_routes (supports thousands/millions of businesses)
-    if (last10) {
-      const routeRows = await sql`
-        SELECT workspace_id, role FROM whatsapp_phone_routes WHERE phone_last10 = ${last10} LIMIT 1
-      `;
-      if (routeRows && routeRows.length > 0) {
-        const wsId = String(routeRows[0].workspace_id);
-        const st = await loadWorkspaceState(wsId);
-        if (st) {
-          return {
-            workspaceId: wsId,
-            state: st,
-            isOwner: routeRows[0].role === "owner",
-          };
-        }
+    // 1. O(1) indexed lookup in whatsapp_phone_routes
+    const routeRows = await sql`
+      SELECT workspace_id, role FROM whatsapp_phone_routes WHERE phone_last10 = ${last10} LIMIT 1
+    `;
+    if (routeRows && routeRows.length > 0) {
+      const wsId = String(routeRows[0].workspace_id);
+      const st = await loadWorkspaceState(wsId);
+      if (st) {
+        return {
+          workspaceId: wsId,
+          state: st,
+          isOwner: routeRows[0].role === "owner",
+        };
       }
     }
 
-    // 2. Fallback scan if route wasn't indexed yet (and backfill route)
+    // 2. Fallback scan if route wasn't indexed yet (backfill route cleanly; NEVER leak into another tenant!)
     const rows = await sql`
-      SELECT workspace_id, state_json FROM crm_workspaces ORDER BY updated_at DESC LIMIT 200
+      SELECT workspace_id, state_json FROM crm_workspaces ORDER BY updated_at DESC LIMIT 1000
     `;
     if (!rows || rows.length === 0) return null;
 
@@ -159,7 +167,7 @@ export async function findWorkspaceByPhone(
       const wsId = String(row.workspace_id);
       const st = row.state_json as MockState;
       const teamMatch =
-        (st.users || []).some((u) => phoneMatches(senderPhone, u.phone)) ||
+        (st.users || []).some((u) => u.status === "active" && phoneMatches(senderPhone, u.phone)) ||
         (st.staff || []).some((s) => phoneMatches(senderPhone, s.phone));
       if (teamMatch) {
         await upsertPhoneRoute(senderPhone, wsId, "employee");
@@ -167,12 +175,8 @@ export async function findWorkspaceByPhone(
       }
     }
 
-    const defaultRow = rows.find((r) => r.workspace_id === "default") || rows[0];
-    return {
-      workspaceId: String(defaultRow.workspace_id),
-      state: defaultRow.state_json as MockState,
-      isOwner: false,
-    };
+    // Unrecognized number -> return null rather than falling back into an arbitrary merchant's workspace
+    return null;
   } catch (err) {
     console.warn("Failed to lookup workspace by phone:", err);
     return null;
@@ -188,7 +192,9 @@ export async function findWorkspaceByEmail(
   if (!target) return null;
   try {
     const rows = await sql`
-      SELECT workspace_id, state_json FROM crm_workspaces ORDER BY updated_at DESC LIMIT 500
+      SELECT workspace_id, state_json FROM crm_workspaces
+      WHERE state_json::text ILIKE ${`%${target}%`}
+      ORDER BY updated_at DESC LIMIT 1000
     `;
     if (!rows || rows.length === 0) return null;
     for (const row of rows) {

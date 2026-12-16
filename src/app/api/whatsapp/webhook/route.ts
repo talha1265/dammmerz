@@ -1,20 +1,21 @@
+import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { whatsappService } from "@/lib/whatsapp";
 import { generateGeminiJson } from "@/lib/gemini";
-import { loadWorkspaceState, saveWorkspaceState, findWorkspaceByPhone } from "@/lib/db/workspace-store";
-import { initialMockState } from "@/lib/data/mock-db";
+import { applyApprovalToState, computeStockStatus } from "@/lib/crm/approvals";
+import { saveWorkspaceState, findWorkspaceByPhone } from "@/lib/db/workspace-store";
 
 interface OwnerWhatsAppIntent {
   action:
-  | "approve_all"
-  | "approve_id"
-  | "reject_id"
-  | "add_inventory"
-  | "add_sale"
-  | "add_purchase"
-  | "mark_attendance"
-  | "query_summary"
-  | "general_command";
+    | "approve_all"
+    | "approve_id"
+    | "reject_id"
+    | "add_inventory"
+    | "add_sale"
+    | "add_purchase"
+    | "mark_attendance"
+    | "query_summary"
+    | "general_command";
   targetId?: number;
   itemName?: string;
   quantity?: number;
@@ -25,14 +26,25 @@ interface OwnerWhatsAppIntent {
   itemsSummary?: string;
   staffName?: string;
   attendanceStatus?: "present" | "half_day" | "absent";
-  replyText: string;
+  replyText?: string;
+  replyMessage?: string;
 }
 
 interface EmployeeWhatsAppIntent {
-  entityType: "inventory_log" | "attendance" | "daily_progress" | "purchase_order" | "sales";
-  summary: string;
-  extractedDetails: Record<string, unknown>;
-  confidence: number;
+  entityType?: "inventory_log" | "attendance" | "daily_progress" | "purchase_order" | "sales";
+  summary?: string;
+  extractedDetails?: Record<string, unknown>;
+  confidence?: number;
+}
+
+function verifyMetaWebhookSignature(rawBody: string, signatureHeader: string | null): boolean {
+  const appSecret = (process.env.META_APP_SECRET || process.env.WHATSAPP_APP_SECRET || "").trim();
+  if (!appSecret) return true; // Only enforce when Meta App Secret is configured
+  if (!signatureHeader || !signatureHeader.startsWith("sha256=")) return false;
+  const expected = `sha256=${crypto.createHmac("sha256", appSecret).update(rawBody).digest("hex")}`;
+  const a = Buffer.from(signatureHeader);
+  const b = Buffer.from(expected);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
 // Meta WhatsApp Webhook Verification (GET)
@@ -44,8 +56,11 @@ export async function GET(req: NextRequest) {
 
   const verifyToken = process.env.WHATSAPP_VERIFY_TOKEN || "dammerz_secure_webhook_verify_token";
 
-  if (mode === "subscribe" && token === verifyToken) {
-    return new NextResponse(challenge, { status: 200 });
+  if (mode === "subscribe") {
+    if (token === verifyToken && challenge) {
+      return new NextResponse(challenge, { status: 200 });
+    }
+    return new NextResponse("Forbidden: verify_token mismatch", { status: 403 });
   }
   return NextResponse.json({ status: "Meta WhatsApp Cloud Webhook Ready" }, { status: 200 });
 }
@@ -53,7 +68,13 @@ export async function GET(req: NextRequest) {
 // Incoming WhatsApp Messages via Meta Cloud API Webhook (POST)
 export async function POST(req: NextRequest) {
   try {
-    const body = await req.json();
+    const rawBody = await req.text();
+    const signature = req.headers.get("x-hub-signature-256");
+    if (!verifyMetaWebhookSignature(rawBody, signature)) {
+      return NextResponse.json({ success: false, error: "Invalid Meta webhook signature" }, { status: 403 });
+    }
+
+    const body = JSON.parse(rawBody);
     const entry = body.entry?.[0];
     const change = entry?.changes?.[0]?.value;
     const message = change?.messages?.[0];
@@ -71,24 +92,32 @@ export async function POST(req: NextRequest) {
     }
 
     const matchedWorkspace = await findWorkspaceByPhone(from);
-    const workspaceId = matchedWorkspace?.workspaceId || "default";
-    const state = matchedWorkspace?.state || (await loadWorkspaceState(workspaceId)) || initialMockState;
-    const isOwner = Boolean(matchedWorkspace?.isOwner) || whatsappService.isOwner(from, state.businessProfile?.phone);
+    if (!matchedWorkspace) {
+      return NextResponse.json({
+        success: true,
+        ignored: true,
+        reason: "Sender phone is not registered to any workspace.",
+      });
+    }
 
-    console.log(`[Meta WhatsApp Inbound (${workspaceId}) from ${from} (${isOwner ? "OWNER" : "EMPLOYEE"})]: "${text}"`);
+    const { workspaceId, state } = matchedWorkspace;
+    const isOwner = Boolean(matchedWorkspace.isOwner) || whatsappService.isOwner(from, state.businessProfile?.phone);
 
     if (isOwner) {
       const pendingList = state.approvalQueue.filter((q) => q.status === "pending");
       const lowStock = state.inventory
         .filter((i) => i.currentStock <= i.minThreshold)
         .map((i) => `${i.name} (${i.currentStock} ${i.unit})`);
+      const invoiceSalesSum = state.sales.reduce((a, s) => a + s.totalAmount, 0);
+      const posSalesSum = (state.shopSales || []).reduce((a, s) => a + s.totalAmount, 0);
 
       const ownerIntent = await generateGeminiJson<OwnerWhatsAppIntent>(
         `You are the Dammerz WhatsApp AI Agent talking directly to the Business Owner (${state.businessProfile?.companyName || "Dammerz CRM"}).
 Owner Message: "${text}"
 
 Live CRM Data:
-- Sales: ₹${state.sales.reduce((a, s) => a + s.totalAmount, 0).toLocaleString("en-IN")} (${state.sales.length} invoices)
+- Sales & POS: ₹${(invoiceSalesSum + posSalesSum).toLocaleString("en-IN")} (${state.sales.length} invoices, ${(state.shopSales || []).length} POS bills)
+- Active Orders: ${(state.customerOrders || []).filter((o) => o.orderStatus !== "cancelled").length}
 - Purchases: ₹${state.purchases.reduce((a, p) => a + p.totalAmount, 0).toLocaleString("en-IN")} (${state.purchases.length} POs)
 - Inventory (${state.inventory.length}): ${state.inventory.slice(0, 10).map((i) => `${i.name}: ${i.currentStock} ${i.unit}`).join(", ") || "Empty"}
 - Low Stock Alerts: ${lowStock.join(", ") || "None"}
@@ -108,61 +137,72 @@ Classify "action" as ONE of:
 Provide a crisp, friendly WhatsApp "replyText" using real numbers from Live CRM Data.`
       );
 
-      let replyMessage = ownerIntent.replyText || "Command processed by Dammerz CRM.";
+      let replyMessage = ownerIntent.replyText || ownerIntent.replyMessage || "Command processed by Dammerz CRM.";
       const loc = state.sites[0] || state.shops[0] || { id: 1, name: state.businessProfile?.companyName || "Main Location" };
+      const isSimpleMode = state.businessProfile?.businessSize === "small_local";
 
       if (ownerIntent.action === "approve_id" && ownerIntent.targetId) {
-        const updatedQueue = state.approvalQueue.map((q) =>
-          q.id === ownerIntent.targetId ? { ...q, status: "approved" as const } : q
-        );
-        await saveWorkspaceState(workspaceId, { ...state, approvalQueue: updatedQueue });
-        replyMessage = `✅ Request #${ownerIntent.targetId} APPROVED & synced to Dammerz CRM!`;
+        const exists = state.approvalQueue.some((q) => q.id === ownerIntent.targetId);
+        if (exists) {
+          const nextState = applyApprovalToState(state, ownerIntent.targetId, "approve");
+          await saveWorkspaceState(workspaceId, nextState);
+          replyMessage = `✅ Request #${ownerIntent.targetId} APPROVED & committed to Dammerz CRM!`;
+        } else {
+          replyMessage = `⚠️ Request #${ownerIntent.targetId} was not found in your approval queue.`;
+        }
       } else if (ownerIntent.action === "reject_id" && ownerIntent.targetId) {
-        const updatedQueue = state.approvalQueue.map((q) =>
-          q.id === ownerIntent.targetId ? { ...q, status: "rejected" as const } : q
-        );
-        await saveWorkspaceState(workspaceId, { ...state, approvalQueue: updatedQueue });
-        replyMessage = `❌ Request #${ownerIntent.targetId} DECLINED.`;
+        const exists = state.approvalQueue.some((q) => q.id === ownerIntent.targetId);
+        if (exists) {
+          const nextState = applyApprovalToState(state, ownerIntent.targetId, "reject");
+          await saveWorkspaceState(workspaceId, nextState);
+          replyMessage = `❌ Request #${ownerIntent.targetId} DECLINED.`;
+        } else {
+          replyMessage = `⚠️ Request #${ownerIntent.targetId} was not found in your approval queue.`;
+        }
       } else if (ownerIntent.action === "approve_all") {
-        const pendingCount = state.approvalQueue.filter((q) => q.status === "pending").length;
-        const updatedQueue = state.approvalQueue.map((q) =>
-          q.status === "pending" ? { ...q, status: "approved" as const } : q
-        );
-        await saveWorkspaceState(workspaceId, { ...state, approvalQueue: updatedQueue });
-        replyMessage = `✅ Batch Approved: ${pendingCount} pending request(s) confirmed!`;
+        const pendingIds = state.approvalQueue.filter((q) => q.status === "pending").map((q) => q.id);
+        let nextState = state;
+        for (const pid of pendingIds) {
+          nextState = applyApprovalToState(nextState, pid, "approve");
+        }
+        await saveWorkspaceState(workspaceId, nextState);
+        replyMessage = `✅ Batch Approved: ${pendingIds.length} pending request(s) committed!`;
       } else if (ownerIntent.action === "add_inventory" && ownerIntent.itemName) {
         const qty = Number(ownerIntent.quantity) || 1;
         const unitStr = ownerIntent.unit || "Units";
         const itemLower = ownerIntent.itemName.toLowerCase();
         const existingIdx = state.inventory.findIndex((i) => i.name.toLowerCase().includes(itemLower));
-        let nextInventory = [...state.inventory];
+        const nextInventory = [...state.inventory];
         let newTotal = qty;
         if (existingIdx >= 0) {
-          newTotal = nextInventory[existingIdx].currentStock + qty;
-          nextInventory[existingIdx] = { ...nextInventory[existingIdx], currentStock: newTotal };
+          const target = nextInventory[existingIdx];
+          newTotal = target.currentStock + qty;
+          nextInventory[existingIdx] = {
+            ...target,
+            currentStock: newTotal,
+            status: computeStockStatus(newTotal, target.minThreshold),
+          };
         } else {
-          nextInventory = [
-            {
-              id: Date.now(),
-              siteId: loc.id,
-              siteName: loc.name,
-              name: ownerIntent.itemName,
-              category: itemLower.includes("steel") ? "TMT Steel" : itemLower.includes("cement") ? "Cement" : "Materials",
-              unit: unitStr,
-              currentStock: qty,
-              minThreshold: Math.max(10, Math.round(qty * 0.2)),
-              unitCost: Number(ownerIntent.unitCost) || 400,
-              status: "healthy" as const,
-            },
-            ...nextInventory,
-          ];
+          const minThr = Math.max(10, Math.round(qty * 0.2));
+          nextInventory.unshift({
+            id: Date.now(),
+            siteId: loc.id,
+            siteName: loc.name,
+            name: ownerIntent.itemName,
+            category: itemLower.includes("steel") ? "Steel" : itemLower.includes("cement") ? "Cement" : "General Store",
+            unit: unitStr,
+            currentStock: qty,
+            minThreshold: minThr,
+            unitCost: Number(ownerIntent.unitCost) || 400,
+            status: computeStockStatus(qty, minThr),
+          });
         }
         await saveWorkspaceState(workspaceId, { ...state, inventory: nextInventory });
         replyMessage = `📦 *Stock Updated!*\n+${qty} ${unitStr} of *${ownerIntent.itemName}* added at ${loc.name}.\nNew Stock: *${newTotal} ${unitStr}*`;
       } else if (ownerIntent.action === "add_sale" && (ownerIntent.amount || ownerIntent.itemsSummary)) {
         const totalAmt = Number(ownerIntent.amount) || 0;
-        const baseAmt = Math.round(totalAmt / 1.18);
-        const gstAmt = totalAmt - baseAmt;
+        const gstAmt = isSimpleMode ? 0 : Math.round(totalAmt * (18 / 118));
+        const baseAmt = totalAmt - gstAmt;
         const invNum = `INV-${String(Date.now()).slice(-4)}`;
         const newSale = {
           id: Date.now(),
@@ -187,7 +227,7 @@ Provide a crisp, friendly WhatsApp "replyText" using real numbers from Live CRM 
           siteName: loc.name,
           poNumber: poNum,
           vendorName: ownerIntent.partyName || "Supplier",
-          vendorGstin: "07AAACS0000F1Z0",
+          vendorGstin: "",
           itemsSummary: ownerIntent.itemsSummary || "Materials via WhatsApp",
           totalAmount: totalAmt,
           paymentStatus: "pending" as const,
@@ -204,16 +244,16 @@ Provide a crisp, friendly WhatsApp "replyText" using real numbers from Live CRM 
           const updatedStaff = state.staff.map((s) =>
             s.id === matched.id
               ? {
-                ...s,
-                attendanceToday: status,
-                attendanceLog: { ...(s.attendanceLog || {}), [todayKey]: status },
-              }
+                  ...s,
+                  attendanceToday: status,
+                  attendanceLog: { ...(s.attendanceLog || {}), [todayKey]: status },
+                }
               : s
           );
           await saveWorkspaceState(workspaceId, { ...state, staff: updatedStaff });
           replyMessage = `👷 *Attendance Marked!*\n*${matched.name}* marked *${status.toUpperCase()}* for today (${todayKey}).`;
         } else {
-          replyMessage = `⚠️ Could not find staff named "${ownerIntent.staffName}" in your CRM. Active staff: ${state.staff.map((s) => s.name).join(", ") || "None"}.`;
+          replyMessage = `⚠️ Could not find staff named "${ownerIntent.staffName}" in your CRM.`;
         }
       }
 
@@ -221,7 +261,7 @@ Provide a crisp, friendly WhatsApp "replyText" using real numbers from Live CRM 
       return NextResponse.json({ success: true, sender: "owner", ownerIntent, replyMessage });
     } else {
       const employeeIntent = await generateGeminiJson<EmployeeWhatsAppIntent>(
-        `Analyze this WhatsApp update from an Employee/Site Staff (${contactName}): "${text}".
+        `Analyze this WhatsApp update from an Employee/Site Staff (${contactName}). Input: "${text}".
 Classify entityType as "inventory_log", "attendance", "daily_progress", "purchase_order", or "sales", extract structured details (item, quantity, totalAmount, staffName, dayOfMonth, attendanceStatus), and write a 1-line summary for Owner approval.`
       );
 

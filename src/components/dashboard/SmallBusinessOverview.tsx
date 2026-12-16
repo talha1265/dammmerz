@@ -52,6 +52,9 @@ export interface SmallBusinessOverviewProps {
     entryType: "cash" | "upi" | "udhar" | "expense";
   }) => void;
   onOpenCreateShop: () => void;
+  activeBranchLabel?: string | null;
+  onClearBranchFilter?: () => void;
+  onOpenReceiveCustomerPayment?: () => void;
   showToast: (msg: string) => void;
 }
 
@@ -73,6 +76,9 @@ export const SmallBusinessOverview: React.FC<SmallBusinessOverviewProps> = ({
   handleApprovalAction,
   handleQuickCashOrUdhar,
   onOpenCreateShop,
+  activeBranchLabel,
+  onClearBranchFilter,
+  onOpenReceiveCustomerPayment,
   showToast,
 }) => {
   const [isOnline, setIsOnline] = useState(true);
@@ -163,7 +169,7 @@ export const SmallBusinessOverview: React.FC<SmallBusinessOverviewProps> = ({
   ).length;
 
   const totalBillsCount = shopSales.length + data.sales.length;
-  const recentSavedEntries = shopSales.slice(-2).reverse();
+  const recentSavedEntries = [...shopSales].sort((a, b) => b.id - a.id).slice(0, 3);
 
   // 1-Tap Repeat Customer Chips (so user doesn't have to type common names)
   const quickPartySuggestions = useMemo(() => {
@@ -244,10 +250,16 @@ export const SmallBusinessOverview: React.FC<SmallBusinessOverviewProps> = ({
     const party =
       quickParty.trim() ||
       (quickType === "udhar"
-        ? "Trade Party"
+        ? isProductAccount
+          ? "Trade Party"
+          : "Site Client"
         : quickType === "expense"
-          ? "Shop Expense"
-          : "Counter Sale");
+          ? isProductAccount
+            ? "Shop Expense"
+            : "Site Expense"
+          : isProductAccount
+            ? "Counter Sale"
+            : "Client Payment");
     handleQuickCashOrUdhar({
       partyName: party,
       amount: amt,
@@ -327,6 +339,22 @@ export const SmallBusinessOverview: React.FC<SmallBusinessOverviewProps> = ({
           <p className="text-xs text-slate-500">
             Simple Accounts (Hisab), Stock Control (Maal), &amp; Customer Credit (Udhar)
           </p>
+          {activeBranchLabel && (
+            <div className="pt-1">
+              <span className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-indigo-50 border border-indigo-200 text-[11px] font-bold text-indigo-800">
+                <span>Filtered to: {activeBranchLabel}</span>
+                {onClearBranchFilter && (
+                  <button
+                    type="button"
+                    onClick={onClearBranchFilter}
+                    className="text-indigo-600 hover:text-indigo-950 underline"
+                  >
+                    Show All
+                  </button>
+                )}
+              </span>
+            </div>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -417,14 +445,14 @@ export const SmallBusinessOverview: React.FC<SmallBusinessOverviewProps> = ({
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <div
           onClick={() => setActiveView("sales")}
-          className="bg-white p-5 rounded-2xl border border-slate-200 hover:border-emerald-300 shadow-xs cursor-pointer transition space-y-2"
+          className="bg-white p-5 rounded-2xl border border-slate-200 border-t-4 border-t-emerald-500 hover:border-emerald-300 hover:-translate-y-0.5 hover:shadow-md shadow-xs cursor-pointer transition-all space-y-2"
         >
           <p className="text-xs font-semibold text-slate-500">Total Sales (Bikri)</p>
           <p className="text-2xl sm:text-3xl font-extrabold text-slate-950 tracking-tight tabular-nums truncate">
             ₹{totalKamaiInr.toLocaleString("en-IN")}
           </p>
           <p className="text-xs text-emerald-700 font-semibold flex items-center justify-between">
-            <span>{totalBillsCount} Bills</span>
+            <span>{totalBillsCount} Bills ({collectionPct}% Jama)</span>
             <ArrowRight className="w-3.5 h-3.5" />
           </p>
         </div>
@@ -434,33 +462,51 @@ export const SmallBusinessOverview: React.FC<SmallBusinessOverviewProps> = ({
             setSalesTab("customers");
             setActiveView("sales");
           }}
-          className="bg-white p-5 rounded-2xl border border-slate-200 hover:border-amber-300 shadow-xs cursor-pointer transition space-y-2"
+          className="bg-white p-5 rounded-2xl border border-slate-200 border-t-4 border-t-amber-500 hover:border-amber-300 hover:-translate-y-0.5 hover:shadow-md shadow-xs cursor-pointer transition-all space-y-2"
         >
           <p className="text-xs font-semibold text-slate-500">To Collect (Udhar Lena)</p>
           <p className="text-2xl sm:text-3xl font-extrabold text-amber-700 tracking-tight tabular-nums truncate">
             ₹{totalReceivableInr.toLocaleString("en-IN")}
           </p>
-          <p className="text-xs text-slate-500 font-medium truncate tabular-nums">
-            To Pay (Dena): ₹{totalCreditorsPayablesInr.toLocaleString("en-IN")}
-          </p>
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs text-slate-500 font-medium truncate tabular-nums">
+              To Pay (Dena): ₹{totalCreditorsPayablesInr.toLocaleString("en-IN")}
+            </p>
+            {totalReceivableInr > 0 && onOpenReceiveCustomerPayment && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onOpenReceiveCustomerPayment();
+                }}
+                className="shrink-0 px-2 py-0.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-700 text-[10px] font-extrabold transition"
+              >
+                + Collect
+              </button>
+            )}
+          </div>
         </div>
 
         <div
           onClick={() => setActiveView("inventory")}
-          className="bg-white p-5 rounded-2xl border border-slate-200 hover:border-blue-300 shadow-xs cursor-pointer transition space-y-2"
+          className="bg-white p-5 rounded-2xl border border-slate-200 border-t-4 border-t-blue-500 hover:border-blue-300 hover:-translate-y-0.5 hover:shadow-md shadow-xs cursor-pointer transition-all space-y-2"
         >
-          <p className="text-xs font-semibold text-slate-500">Stock Value (Godown Maal)</p>
+          <p className="text-xs font-semibold text-slate-500">
+            {isProductAccount ? "Stock Value (Godown Maal)" : "Site Materials Stock"}
+          </p>
           <p className="text-2xl sm:text-3xl font-extrabold text-slate-950 tracking-tight tabular-nums truncate">
             ₹{totalInventoryValuationInr.toLocaleString("en-IN")}
           </p>
           <p className={`text-xs font-semibold truncate ${outItems.length > 0 ? "text-red-600" : "text-slate-500"}`}>
-            {data.inventory.length} Items • {lowItems.length} Low
+            {isProductAccount
+              ? `${data.inventory.length} Products Listed • ${lowItems.length} Low`
+              : `${data.inventory.length} Materials • ${lowItems.length} Low`}
           </p>
         </div>
 
         <div
           onClick={() => setActiveView(pendingApprovalsCount > 0 ? "approvals" : "reports")}
-          className="bg-white p-5 rounded-2xl border border-slate-200 hover:border-slate-300 shadow-xs cursor-pointer transition space-y-2"
+          className="bg-white p-5 rounded-2xl border border-slate-200 border-t-4 border-t-slate-800 hover:border-slate-300 hover:-translate-y-0.5 hover:shadow-md shadow-xs cursor-pointer transition-all space-y-2"
         >
           <p className="text-xs font-semibold text-slate-500">Net Profit (Shudh Bachat)</p>
           <p
@@ -519,8 +565,12 @@ export const SmallBusinessOverview: React.FC<SmallBusinessOverviewProps> = ({
             <Package className="w-5 h-5" />
           </div>
           <div className="min-w-0">
-            <p className="font-bold text-slate-900 text-sm truncate">Check Stock</p>
-            <p className="text-xs text-slate-500 truncate">Maal (+ / -)</p>
+            <p className="font-bold text-slate-900 text-sm truncate">
+              {isProductAccount ? "Products & Stock" : "Check Stock"}
+            </p>
+            <p className="text-xs text-slate-500 truncate">
+              {isProductAccount ? "Catalog (+ / -)" : "Maal (+ / -)"}
+            </p>
           </div>
         </button>
 

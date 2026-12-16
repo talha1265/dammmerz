@@ -735,10 +735,12 @@ export const DashboardAnalyticsCharts: React.FC<DashboardAnalyticsChartsProps> =
           <div>
             <h3 className="text-sm font-extrabold text-slate-950 flex items-center gap-2">
               <BarChart3 className="w-4 h-4 text-emerald-600" />
-              <span>Cashflow, Collection Efficiency &amp; Margin</span>
+              <span>{isProduct ? "Cashflow, Collection Efficiency & Margin" : "Money Coming In vs Going Out"}</span>
             </h3>
             <p className="text-[11px] text-slate-500 mt-0.5">
-              Collected inflows vs pending receivables against paid purchases and supplier payables
+              {isProduct
+                ? "Collected inflows vs pending receivables against paid purchases and supplier payables"
+                : "Client payments received and due compared with supplier bills & spending"}
             </p>
           </div>
           <span
@@ -857,7 +859,7 @@ export const DashboardAnalyticsCharts: React.FC<DashboardAnalyticsChartsProps> =
           <div>
             <h3 className="text-sm font-extrabold text-slate-950 flex items-center gap-2">
               <PieChart className="w-4 h-4 text-indigo-600" />
-              <span>Payment Mix &amp; Credit Split</span>
+              <span>{isProduct ? "Payment Mix & Credit Split" : "How Clients Pay You"}</span>
             </h3>
             <p className="text-[11px] text-slate-500 mt-0.5">UPI, Cash, Bank vs Pending Credit</p>
           </div>
@@ -936,7 +938,7 @@ export const DashboardAnalyticsCharts: React.FC<DashboardAnalyticsChartsProps> =
           <div>
             <h3 className="text-sm font-extrabold text-slate-950 flex items-center gap-2">
               <Layers className="w-4 h-4 text-blue-600" />
-              <span>Inventory Valuation by Category</span>
+              <span>{isProduct ? "Inventory Valuation by Category" : "Material Stock Value"}</span>
             </h3>
             <p className="text-[11px] text-slate-500 mt-0.5">
               Color shows stock health: Green = Healthy • Amber = Low • Red = Out
@@ -1000,12 +1002,12 @@ export const DashboardAnalyticsCharts: React.FC<DashboardAnalyticsChartsProps> =
           <div>
             <h3 className="text-sm font-extrabold text-slate-950 flex items-center gap-2">
               <TrendingUp className="w-4 h-4 text-emerald-600" />
-              <span>{isProduct ? "Orders Pipeline & Branch Performance" : "Project Budget vs Billed Revenue"}</span>
+              <span>{isProduct ? "Orders Pipeline & Branch Performance" : "Project Budget vs Billed & Spent"}</span>
             </h3>
             <p className="text-[11px] text-slate-500 mt-0.5">
               {isProduct
                 ? "Order fulfillment stages & turnover against branch target"
-                : "Site-wise billing realization against allocated budget"}
+                : "Green bar = billed to client • Blue/Red bar = spent so far"}
             </p>
           </div>
           <button
@@ -1086,19 +1088,36 @@ export const DashboardAnalyticsCharts: React.FC<DashboardAnalyticsChartsProps> =
         ) : (
           <div className="space-y-3">
             {data.sites.slice(0, 4).map((site) => {
-              const billed = data.sales.filter((s) => s.siteId === site.id).reduce((a, s) => a + s.totalAmount, 0);
+              const billed = data.sales
+                .filter((s) => s.siteId === site.id || s.siteName === site.name)
+                .reduce((a, s) => a + s.totalAmount, 0);
+              const poBurn = data.purchases
+                .filter((p) => p.siteId === site.id || p.siteName === site.name)
+                .reduce((a, p) => a + p.totalAmount, 0);
+              const spent = Math.max(site.spent || 0, poBurn);
               const budget = Math.max(site.budget, 1);
-              const pct = Math.min(100, Math.max(billed > 0 ? 6 : 2, Math.round((billed / budget) * 100)));
+              const billedPct = Math.min(100, Math.max(billed > 0 ? 5 : 2, Math.round((billed / budget) * 100)));
+              const spentPct = Math.min(100, Math.max(spent > 0 ? 5 : 2, Math.round((spent / budget) * 100)));
+              const isOverBurn = spent > site.budget;
               return (
                 <div key={site.id} className="space-y-1">
-                  <div className="flex items-center justify-between text-xs font-bold text-slate-800">
+                  <div className="flex items-center justify-between text-xs font-bold text-slate-800 gap-2">
                     <span className="truncate">{site.name}</span>
                     <span className="font-mono text-[11px] text-slate-600 shrink-0 tabular-nums">
-                      {formatCompactInr(billed)} / {formatCompactInr(budget)}
+                      Billed <b className="text-emerald-700">{formatCompactInr(billed)}</b> • Spent{" "}
+                      <b className={isOverBurn ? "text-red-700" : "text-slate-900"}>{formatCompactInr(spent)}</b> / {formatCompactInr(budget)}
                     </span>
                   </div>
-                  <div className="w-full h-2.5 rounded-full bg-slate-100 overflow-hidden">
-                    <div style={{ width: `${pct}%` }} className="h-full rounded-full bg-blue-600" />
+                  <div className="space-y-1">
+                    <div className="w-full h-2 rounded-full bg-slate-100 overflow-hidden" title="Client Billed vs Contract Budget">
+                      <div style={{ width: `${billedPct}%` }} className="h-full rounded-full bg-emerald-600 transition-all duration-500" />
+                    </div>
+                    <div className="w-full h-1.5 rounded-full bg-slate-100 overflow-hidden" title="Actual Burn vs Contract Budget">
+                      <div
+                        style={{ width: `${spentPct}%` }}
+                        className={`h-full rounded-full transition-all duration-500 ${isOverBurn ? "bg-red-500" : "bg-blue-500"}`}
+                      />
+                    </div>
                   </div>
                 </div>
               );

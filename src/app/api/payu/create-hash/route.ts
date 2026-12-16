@@ -7,6 +7,15 @@ const CLEAN_PRODUCT_INFO: Record<string, string> = {
   tier3_9999: "Dammerz Enterprise Plan",
 };
 
+function resolveSafeOrigin(req: NextRequest): string {
+  const configured = (process.env.NEXT_PUBLIC_BASE_URL || "").trim();
+  const rawHost = req.headers.get("x-forwarded-host") || req.headers.get("host") || "";
+  const safeHost = /^[a-zA-Z0-9.-]+(:\d+)?$/.test(rawHost) ? rawHost : "";
+  const proto = req.headers.get("x-forwarded-proto") === "https" ? "https" : "http";
+  if (safeHost) return `${proto}://${safeHost}`;
+  return req.nextUrl.origin || configured || "http://localhost:3000";
+}
+
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
@@ -16,38 +25,38 @@ export async function POST(req: NextRequest) {
       email,
       phone,
       workspaceId = "default",
-      includeGst = true,
+      paymentMode = "upi",
     } = body as {
       planTierKey?: string;
       name?: string;
       email?: string;
       phone?: string;
       workspaceId?: string;
-      includeGst?: boolean;
+      paymentMode?: string;
     };
 
     const plans = getSubscriptionPlans();
-    const plan =
-      plans.find((p) => p.tierKey === planTierKey) ||
-      plans[0];
+    const plan = plans.find((p) => p.tierKey === planTierKey);
+    if (!plan) {
+      return NextResponse.json(
+        { success: false, error: "Invalid subscription tier selected." },
+        { status: 400 }
+      );
+    }
+
     const txnid = `TXN${Date.now()}${Math.floor(100 + Math.random() * 900)}`;
-    const totalInr = includeGst
-      ? Math.round(plan.priceInr * 1.18)
-      : plan.priceInr;
+    const totalInr = Math.round(plan.priceInr * 1.18); // Always enforce 18% GST server-side
     const amount = totalInr.toFixed(2);
     const productinfo =
       CLEAN_PRODUCT_INFO[plan.tierKey] || "Dammerz CRM Subscription";
 
-    const forwardedHost = req.headers.get("x-forwarded-host");
-    const forwardedProto = req.headers.get("x-forwarded-proto") || "https";
-    const baseUrl = forwardedHost
-      ? `${forwardedProto}://${forwardedHost}`
-      : req.nextUrl.origin || process.env.NEXT_PUBLIC_BASE_URL || "http://localhost:3000";
+    const baseUrl = resolveSafeOrigin(req);
 
     const cleanFirstName =
       (name || "Customer").replace(/[^a-zA-Z0-9 ]/g, "").trim() || "Customer";
     const cleanPhone =
       (phone || "9876543210").replace(/\D/g, "").slice(-10) || "9876543210";
+    const safeMode = ["upi", "card", "netbanking"].includes(paymentMode) ? paymentMode : "upi";
 
     const params = {
       txnid,
@@ -61,7 +70,7 @@ export async function POST(req: NextRequest) {
       udf1: plan.tierKey,
       udf2: workspaceId || "default",
       udf3: String(plan.priceInr),
-      udf4: "",
+      udf4: safeMode,
       udf5: "",
     };
 

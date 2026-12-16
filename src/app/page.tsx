@@ -21,7 +21,7 @@ import {
   Globe2,
   ChevronRight,
 } from "lucide-react";
-import { SUBSCRIPTION_PLANS } from "@/lib/payu";
+import { SUBSCRIPTION_PLANS } from "@/lib/payu/plans";
 
 export default function LandingPage() {
   const [activeTab, setActiveTab] = useState<"operations" | "whatsapp" | "approval" | "agents">("operations");
@@ -44,10 +44,10 @@ export default function LandingPage() {
           </div>
 
           <nav className="hidden md:flex items-center gap-8 text-sm font-medium text-slate-600">
-            <a href="#features" className="hover:text-slate-900 transition">Features</a>
-            <a href="#workflow" className="hover:text-slate-900 transition">AI Human-in-Loop</a>
-            <a href="#whatsapp" className="hover:text-slate-900 transition">WhatsApp Sync</a>
-            <a href="#ai-workspace" className="hover:text-slate-900 transition">AI Agents</a>
+            <a href="#features" onClick={() => setActiveTab("operations")} className="hover:text-slate-900 transition">Features</a>
+            <a href="#features" onClick={() => setActiveTab("approval")} className="hover:text-slate-900 transition">AI Human-in-Loop</a>
+            <a href="#features" onClick={() => setActiveTab("whatsapp")} className="hover:text-slate-900 transition">WhatsApp Sync</a>
+            <a href="#features" onClick={() => setActiveTab("agents")} className="hover:text-slate-900 transition">AI Agents</a>
             <a href="#pricing" className="hover:text-slate-900 transition">Pricing Plans</a>
           </nav>
 
@@ -515,7 +515,7 @@ export default function LandingPage() {
           </div>
 
           <p className="text-xs text-slate-400">
-            © {new Date().getFullYear()} Dammerz Technologies Pvt Ltd. All rights reserved.
+            © 2026 Dammerz Technologies Pvt Ltd. All rights reserved.
           </p>
         </div>
       </footer>

@@ -19,6 +19,7 @@ import {
   Warehouse,
   Wrench,
   X,
+  Receipt,
 } from "lucide-react";
 import {
   BRANCH_TYPE_OPTIONS,
@@ -32,6 +33,7 @@ import {
   UserRole,
   defaultOwnerAccount,
   getBranchMeta,
+  getSaleCollectibleDue,
 } from "@/lib/data/mock-db";
 import { CustomSelect, ModernSelect } from "@/components/ui/select";
 
@@ -61,6 +63,7 @@ export type DashboardModalKey =
   | "quotation"
   | "stock_return"
   | "supplier_payment"
+  | "customer_payment"
   | "help_guide";
 
 export type DashboardViewKey =
@@ -81,6 +84,32 @@ export type DashboardViewKey =
   | "reports"
   | "team_logins";
 
+export interface StaffOnboardingSubmitOpts {
+  employeeCode?: string;
+  joiningDate?: string;
+  email?: string;
+  emergencyPhone?: string;
+  department?: string;
+  reportingTo?: string;
+  idProofType?: "Aadhaar" | "PAN" | "Voter ID" | "Driving License";
+  idProofLast4?: string;
+  panNumber?: string;
+  bankAccount?: string;
+  ifscCode?: string;
+  pfUan?: string;
+  onboardingChecklist?: {
+    idVerified: boolean;
+    bankKycAdded: boolean;
+    siteInductionDone: boolean;
+    safetyGearIssued: boolean;
+    crmLoginGranted: boolean;
+  };
+  grantCrmLogin?: boolean;
+  loginUsername?: string;
+  loginPassword?: string;
+  loginRole?: UserRole;
+}
+
 export interface DashboardModalsProps {
   modalOpen: DashboardModalKey;
   setModalOpen: React.Dispatch<React.SetStateAction<DashboardModalKey>>;
@@ -88,6 +117,7 @@ export interface DashboardModalsProps {
   workspaceId: string;
   userRole: UserRole;
   currentUser: UserAccount | null;
+  authMethod?: "password" | "google" | "payu";
   activeView: DashboardViewKey;
   setActiveView: React.Dispatch<React.SetStateAction<DashboardViewKey>>;
   isSimpleMode: boolean;
@@ -136,7 +166,15 @@ export interface DashboardModalsProps {
     dueDate: string;
   };
   setSaleForm: React.Dispatch<React.SetStateAction<DashboardModalsProps["saleForm"]>>;
-  handleCreateSale: (e: React.FormEvent) => void;
+  handleCreateSale: (
+    e: React.FormEvent,
+    raOpts?: {
+      billType?: "tax_invoice" | "ra_bill" | "milestone" | "amc";
+      workDescription?: string;
+      retentionPct?: number;
+      tdsPct?: number;
+    }
+  ) => void;
   purchaseForm: {
     siteId: string;
     poNumber: string;
@@ -148,7 +186,10 @@ export interface DashboardModalsProps {
     deliveryStatus: "ordered" | "in_transit" | "delivered";
   };
   setPurchaseForm: React.Dispatch<React.SetStateAction<DashboardModalsProps["purchaseForm"]>>;
-  handleCreatePurchase: (e: React.FormEvent) => void;
+  handleCreatePurchase: (
+    e: React.FormEvent,
+    restockOpts?: { itemId?: number; qty?: number; autoRestock?: boolean }
+  ) => void;
   staffForm: {
     siteId: string;
     name: string;
@@ -159,7 +200,7 @@ export interface DashboardModalsProps {
     monthlySalary: string;
   };
   setStaffForm: React.Dispatch<React.SetStateAction<DashboardModalsProps["staffForm"]>>;
-  handleCreateStaff: (e: React.FormEvent) => void;
+  handleCreateStaff: (e: React.FormEvent, onboardingOpts?: StaffOnboardingSubmitOpts) => void;
   vendorForm: {
     name: string;
     contactPerson: string;
@@ -219,7 +260,10 @@ export interface DashboardModalsProps {
     totalAmount: string;
   };
   setPosForm: React.Dispatch<React.SetStateAction<DashboardModalsProps["posForm"]>>;
-  handleCreateShopSale: (e: React.FormEvent) => void;
+  handleCreateShopSale: (
+    e: React.FormEvent,
+    lineItems?: Array<{ inventoryItemId: number; name: string; quantity: number; unit: string; unitPrice: number }>
+  ) => void;
   orderForm: {
     shopId: string;
     customerName: string;
@@ -235,7 +279,10 @@ export interface DashboardModalsProps {
     deductStock: boolean;
   };
   setOrderForm: React.Dispatch<React.SetStateAction<DashboardModalsProps["orderForm"]>>;
-  handleCreateCustomerOrder: (e: React.FormEvent) => void;
+  handleCreateCustomerOrder: (
+    e: React.FormEvent,
+    lineItems?: Array<{ inventoryItemId: number; name: string; quantity: number; unit: string; unitPrice: number }>
+  ) => void;
   transferForm: {
     fromLocation: string;
     toLocation: string;
@@ -303,6 +350,19 @@ export interface DashboardModalsProps {
   approvalEditError: string;
   handleSaveApprovalEdit: (andApprove?: boolean) => Promise<void>;
   selectedPoForPayId?: number | null;
+  selectedCustomerForPay?: { name: string; phone?: string; dueAmount?: number } | null;
+  handleReceiveCustomerPayment?: (payload: {
+    customerName: string;
+    amount: number;
+    paymentMode: "UPI" | "CASH" | "BANK";
+  }) => void;
+  handleQuickAddProduct?: (payload: {
+    name: string;
+    category?: string;
+    unit: string;
+    unitCost: number;
+    currentStock: number;
+  }) => MockState["inventory"][number] | null;
 }
 
 export const DashboardModals: React.FC<DashboardModalsProps> = ({
@@ -312,6 +372,7 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
   workspaceId,
   userRole,
   currentUser,
+  authMethod,
   activeView,
   setActiveView,
   isSimpleMode,
@@ -381,6 +442,9 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
   approvalEditError,
   handleSaveApprovalEdit,
   selectedPoForPayId,
+  selectedCustomerForPay,
+  handleReceiveCustomerPayment,
+  handleQuickAddProduct,
 }) => {
   const [prodTargetMode, setProdTargetMode] = React.useState<"existing" | "new">("existing");
   const [prodFinishedId, setProdFinishedId] = React.useState("");
@@ -424,6 +488,105 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
   const [supPoId, setSupPoId] = React.useState("");
   const [supPayAmt, setSupPayAmt] = React.useState("");
 
+  // Multi-item POS & Order Cart + Purchase Restock + Customer Udhar Collection
+  type ModalCartLine = { inventoryItemId: number; name: string; quantity: number; unit: string; unitPrice: number };
+  const [posCart, setPosCart] = React.useState<ModalCartLine[]>([]);
+  const [orderCart, setOrderCart] = React.useState<ModalCartLine[]>([]);
+  const [poRestockItemId, setPoRestockItemId] = React.useState("");
+  const [poRestockQty, setPoRestockQty] = React.useState("");
+  const [poAutoRestock, setPoAutoRestock] = React.useState(true);
+  const [custPayName, setCustPayName] = React.useState("");
+  const [custPayAmt, setCustPayAmt] = React.useState("");
+  const [custPayMode, setCustPayMode] = React.useState<"UPI" | "CASH" | "BANK">("UPI");
+  const [quickListOpen, setQuickListOpen] = React.useState(false);
+  const [quickProdName, setQuickProdName] = React.useState("");
+  const [quickProdUnit, setQuickProdUnit] = React.useState("Pcs");
+  const [quickProdPrice, setQuickProdPrice] = React.useState("");
+  const [quickProdStock, setQuickProdStock] = React.useState("20");
+  const [raBillType, setRaBillType] = React.useState<"tax_invoice" | "ra_bill" | "milestone" | "amc">("tax_invoice");
+  const [raWorkDesc, setRaWorkDesc] = React.useState("");
+  const [raRetentionPct, setRaRetentionPct] = React.useState("0");
+  const [raTdsPct, setRaTdsPct] = React.useState("0");
+  const [showAdvServiceBilling, setShowAdvServiceBilling] = React.useState(false);
+
+  // Employee 3-Step Onboarding Wizard state
+  const [staffStep, setStaffStep] = React.useState<1 | 2 | 3>(1);
+  const [empCode, setEmpCode] = React.useState("");
+  const [empJoinDate, setEmpJoinDate] = React.useState(() => new Date().toISOString().split("T")[0]);
+  const [empEmail, setEmpEmail] = React.useState("");
+  const [empEmergency, setEmpEmergency] = React.useState("");
+  const [empDept, setEmpDept] = React.useState("Site Execution");
+  const [empManager, setEmpManager] = React.useState("");
+  const [empIdType, setEmpIdType] = React.useState<"Aadhaar" | "PAN" | "Voter ID" | "Driving License">("Aadhaar");
+  const [empIdLast4, setEmpIdLast4] = React.useState("");
+  const [empPan, setEmpPan] = React.useState("");
+  const [empBank, setEmpBank] = React.useState("");
+  const [empIfsc, setEmpIfsc] = React.useState("");
+  const [empUan, setEmpUan] = React.useState("");
+  const [empCheckId, setEmpCheckId] = React.useState(false);
+  const [empCheckInduction, setEmpCheckInduction] = React.useState(false);
+  const [empCheckSafety, setEmpCheckSafety] = React.useState(false);
+  const [empGrantLogin, setEmpGrantLogin] = React.useState(false);
+  const [empLoginRole, setEmpLoginRole] = React.useState<UserRole>("site_engineer");
+  const [empLoginUser, setEmpLoginUser] = React.useState("");
+  const [empLoginPass, setEmpLoginPass] = React.useState("");
+  const [userStaffPickId, setUserStaffPickId] = React.useState("");
+
+  const customerUdharParties = React.useMemo(() => {
+    const map = new Map<string, { name: string; phone: string; dueAmount: number }>();
+    for (const s of data.sales || []) {
+      const k = s.clientName.trim().toLowerCase();
+      if (!k) continue;
+      const due = getSaleCollectibleDue(s);
+      const ex = map.get(k);
+      if (ex) ex.dueAmount += due;
+      else map.set(k, { name: s.clientName.trim(), phone: "", dueAmount: due });
+    }
+    for (const b of data.shopSales || []) {
+      const k = (b.customerName || "").trim().toLowerCase();
+      if (!k) continue;
+      const due = b.paymentMode === "CREDIT" ? b.totalAmount : 0;
+      const ex = map.get(k);
+      if (ex) {
+        ex.dueAmount += due;
+        if (!ex.phone && b.customerPhone) ex.phone = b.customerPhone;
+      } else {
+        map.set(k, { name: b.customerName.trim(), phone: b.customerPhone || "", dueAmount: due });
+      }
+    }
+    for (const o of data.customerOrders || []) {
+      const k = (o.customerName || "").trim().toLowerCase();
+      if (!k) continue;
+      if (!map.has(k)) {
+        map.set(k, { name: o.customerName.trim(), phone: o.customerPhone || "", dueAmount: 0 });
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => b.dueAmount - a.dueAmount);
+  }, [data.sales, data.shopSales, data.customerOrders]);
+
+  React.useEffect(() => {
+    if (modalOpen === "production" && data.inventory.length === 0) {
+      setProdTargetMode("new");
+    }
+  }, [modalOpen, data.inventory.length]);
+
+  React.useEffect(() => {
+    if (
+      modalOpen === "inventory" &&
+      data.businessProfile?.accountType === "product_based" &&
+      !inventoryForm.name &&
+      inventoryForm.category === "Cement" &&
+      inventoryForm.unit === "Bags"
+    ) {
+      setInventoryForm((prev) => ({
+        ...prev,
+        category: "General Store",
+        unit: "Pcs",
+        minThreshold: prev.minThreshold === "50" ? "10" : prev.minThreshold,
+      }));
+    }
+  }, [modalOpen, data.businessProfile?.accountType, inventoryForm.name, inventoryForm.category, inventoryForm.unit, setInventoryForm]);
+
   React.useEffect(() => {
     if (modalOpen === "supplier_payment") {
       const unpaid = data.purchases.filter((p) => p.paymentStatus !== "paid");
@@ -435,7 +598,77 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
         setSupPayAmt(String(rem));
       }
     }
-  }, [modalOpen, selectedPoForPayId, data.purchases]);
+    if (modalOpen === "pos_bill") {
+      setPosCart([]);
+      setQuickListOpen(false);
+      setQuickProdName("");
+      setQuickProdPrice("");
+    }
+    if (modalOpen === "customer_order") {
+      setOrderCart([]);
+      setQuickListOpen(false);
+      setQuickProdName("");
+      setQuickProdPrice("");
+    }
+    if (modalOpen === "purchase") {
+      setPoRestockItemId("");
+      setPoRestockQty("");
+      setPoAutoRestock(true);
+    }
+    if (modalOpen === "sale") {
+      setRaBillType("tax_invoice");
+      setRaWorkDesc("");
+      setRaRetentionPct("0");
+      setRaTdsPct("0");
+      setShowAdvServiceBilling(false);
+    }
+    if (modalOpen === "staff") {
+      setStaffStep(1);
+      setEmpCode(`EMP-${101 + (data.staff?.length || 0)}`);
+      setEmpJoinDate(new Date().toISOString().split("T")[0]);
+      setEmpEmail("");
+      setEmpEmergency("");
+      setEmpDept(data.businessProfile?.accountType === "product_based" ? "Store & Sales Operations" : "Site Execution");
+      setEmpManager(data.businessProfile?.ownerName || "");
+      setEmpIdType("Aadhaar");
+      setEmpIdLast4("");
+      setEmpPan("");
+      setEmpBank("");
+      setEmpIfsc("");
+      setEmpUan("");
+      setEmpCheckId(false);
+      setEmpCheckInduction(false);
+      setEmpCheckSafety(false);
+      setEmpGrantLogin(false);
+      setEmpLoginRole("site_engineer");
+      setEmpLoginUser("");
+      setEmpLoginPass(`Dmr@${Math.floor(1000 + Math.random() * 9000)}`);
+    }
+    if (modalOpen === "user_login") {
+      setUserStaffPickId("");
+    }
+    if (modalOpen === "customer_payment") {
+      const withDue = customerUdharParties.filter((c) => c.dueAmount > 0);
+      const picked =
+        (selectedCustomerForPay?.name
+          ? customerUdharParties.find(
+              (c) => c.name.toLowerCase() === selectedCustomerForPay.name.toLowerCase()
+            ) || {
+              name: selectedCustomerForPay.name,
+              phone: selectedCustomerForPay.phone || "",
+              dueAmount: selectedCustomerForPay.dueAmount || 0,
+            }
+          : null) || withDue[0];
+      if (picked) {
+        setCustPayName(picked.name);
+        setCustPayAmt(String(Math.max(0, Math.round(picked.dueAmount))));
+      } else {
+        setCustPayName("");
+        setCustPayAmt("");
+      }
+      setCustPayMode("UPI");
+    }
+  }, [modalOpen, selectedPoForPayId, selectedCustomerForPay, customerUdharParties, data.purchases]);
 
   const handleSaveExpense = (e: React.FormEvent) => {
     e.preventDefault();
@@ -445,6 +678,10 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
       return;
     }
     const cleanTitle = expTitle.trim() || expCategory;
+    const defaultLocationName =
+      data.businessProfile?.accountType === "product_based"
+        ? (data.shops || [])[0]?.name
+        : data.sites[0]?.name;
     const newExp = {
       id: Date.now(),
       title: cleanTitle,
@@ -452,7 +689,7 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
       amount: amt,
       paymentMode: expPayMode,
       date: expDate || new Date().toISOString().split("T")[0],
-      branchName: expBranchName || (data.shops || [])[0]?.name || data.businessProfile?.companyName || "Main",
+      branchName: expBranchName || defaultLocationName || data.businessProfile?.companyName || "Main",
     };
     updateStateAndPersist((prev) => ({
       ...prev,
@@ -607,15 +844,15 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
       return;
     }
 
-    const finishedItem =
-      prodTargetMode === "existing"
-        ? data.inventory.find((i) => String(i.id) === prodFinishedId) || data.inventory[0]
-        : null;
-    if (prodTargetMode === "existing" && !finishedItem) {
+    const isCreatingNew = prodTargetMode === "new" || data.inventory.length === 0;
+    const finishedItem = !isCreatingNew
+      ? data.inventory.find((i) => String(i.id) === prodFinishedId) || data.inventory[0]
+      : null;
+    if (!isCreatingNew && !finishedItem) {
       showToast("Select a Ready Product or switch to New Item.");
       return;
     }
-    if (prodTargetMode === "new" && !prodNewName.trim()) {
+    if (isCreatingNew && !prodNewName.trim()) {
       showToast("Please enter Ready Product name.");
       return;
     }
@@ -653,7 +890,7 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
         return item;
       });
 
-      if (prodTargetMode === "new") {
+      if (isCreatingNew) {
         const minThr = Math.max(5, Math.round(qtyMade * 0.2));
         nextInv = [
           {
@@ -853,6 +1090,24 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
         ))}
       </datalist>
 
+      {/* Shared Datalist of Materials & SKUs for Transfers / GRN / Issue */}
+      <datalist id="dammerz-inventory-datalist">
+        {Array.from(new Map((data.inventory || []).map((item) => [item.name, item])).values()).map((item) => (
+          <option key={`dl-inv-${item.id}`} value={item.name}>
+            {item.category} • {item.unit}
+          </option>
+        ))}
+      </datalist>
+
+      {/* Shared Datalist of Vendors for PO Creation */}
+      <datalist id="dammerz-vendors-datalist">
+        {data.vendors.map((v) => (
+          <option key={`dl-ven-${v.id}`} value={v.name}>
+            {v.category} • {v.gstin}
+          </option>
+        ))}
+      </datalist>
+
       {/* Add Warehouse / Godown Modal */}
       {modalOpen === "warehouse" && (
         <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-sm flex items-center justify-center p-4">
@@ -864,10 +1119,16 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                 </div>
                 <div>
                   <h3 className="font-bold text-slate-950 text-base">
-                    {isSimpleMode ? "Add New Godown / Warehouse" : "Add Central Warehouse / Site Store"}
+                    {isSimpleMode
+                      ? "Add New Godown / Warehouse"
+                      : data.businessProfile?.accountType !== "product_based"
+                        ? "Add Central Stockyard / Site Storehouse"
+                        : "Add Central Warehouse / Site Store"}
                   </h3>
                   <p className="text-[11px] text-slate-500">
-                    Store stock separately from sites/shops &amp; track transfers
+                    {isSimpleMode || data.businessProfile?.accountType === "product_based"
+                      ? "Store stock separately from sites/shops & track transfers"
+                      : "Set up a central yard or project site store to control stock & site issues"}
                   </p>
                 </div>
               </div>
@@ -911,8 +1172,8 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                   }
                   className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-slate-900 font-medium"
                 >
-                  <option value="central_hub">Central Warehouse / Main Godown (Hub)</option>
-                  <option value="site_store">Site Store / Branch Godown (Spoke)</option>
+                  <option value="central_hub">{!isSimpleMode && data.businessProfile?.accountType !== "product_based" ? "Central Warehouse / Stockyard (Hub)" : "Central Warehouse / Main Godown (Hub)"}</option>
+                  <option value="site_store">{!isSimpleMode && data.businessProfile?.accountType !== "product_based" ? "Site Store / Project Storehouse (Spoke)" : "Site Store / Branch Godown (Spoke)"}</option>
                 </ModernSelect>
               </div>
 
@@ -984,7 +1245,11 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                   type="submit"
                   className="px-4 py-2 rounded-xl bg-slate-900 text-white font-semibold hover:bg-slate-800 shadow-sm"
                 >
-                  {isSimpleMode ? "Save Godown" : "Create Warehouse"}
+                  {isSimpleMode
+                    ? "Save Godown"
+                    : data.businessProfile?.accountType !== "product_based"
+                      ? "Save Storehouse"
+                      : "Create Warehouse"}
                 </button>
               </div>
             </form>
@@ -993,11 +1258,19 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
       )}
 
       {/* Add Inventory Modal */}
-      {modalOpen === "inventory" && (
+      {modalOpen === "inventory" && (() => {
+        const isProductAcc = data.businessProfile?.accountType === "product_based";
+        return (
         <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-xl border border-slate-200">
+          <div className="bg-white rounded-2xl max-w-lg w-full p-5 sm:p-6 shadow-xl border border-slate-200 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-              <h3 className="font-bold text-slate-950 text-base">Add Material / Inventory Stock</h3>
+              <h3 className="font-bold text-slate-950 text-base">
+                {isProductAcc
+                  ? isSimpleMode
+                    ? "Add Product to Catalog (Naya Product)"
+                    : "Add Product & Opening Stock"
+                  : "Add Material / Inventory Stock"}
+              </h3>
               <button onClick={() => setModalOpen("none")} className="text-slate-400 hover:text-slate-700">
                 <X className="w-5 h-5" />
               </button>
@@ -1006,9 +1279,11 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
               <div>
                 <div className="flex items-center justify-between mb-1.5">
                   <label className="block font-semibold text-slate-700 tracking-tight">
-                    {data.businessProfile?.accountType === "product_based"
+                    {isProductAcc
                       ? "Assign to Warehouse / Godown / Shop *"
-                      : "Assign to Warehouse / Site *"}
+                      : !isSimpleMode
+                        ? "Assign to Storehouse / Project Site *"
+                        : "Assign to Warehouse / Site *"}
                   </label>
                   <button
                     type="button"
@@ -1016,7 +1291,7 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                     className="text-[11px] font-bold text-amber-700 hover:underline flex items-center gap-1"
                   >
                     <Plus className="w-3 h-3" />
-                    <span>New Warehouse</span>
+                    <span>{!isSimpleMode && !isProductAcc ? "New Storehouse" : "New Warehouse"}</span>
                   </button>
                 </div>
                 <ModernSelect
@@ -1026,7 +1301,7 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                 >
                   <option value="">Auto-select Default Location</option>
                   {(data.warehouses || []).length > 0 && (
-                    <optgroup label="Warehouses & Godowns">
+                    <optgroup label={!isSimpleMode && !isProductAcc ? "Storehouses & Central Yards" : "Warehouses & Godowns"}>
                       {(data.warehouses || []).map((wh) => (
                         <option key={`wh-${wh.id}`} value={`wh:${wh.id}`}>
                           {wh.name} ({wh.code})
@@ -1034,7 +1309,7 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                       ))}
                     </optgroup>
                   )}
-                  {data.businessProfile?.accountType === "product_based" ? (
+                  {isProductAcc ? (
                     <optgroup label="Branches, Shops & Manufacturing Units">
                       {(data.shops || []).length === 0 ? (
                         <option value="loc:1">Main Branch / Shop</option>
@@ -1065,12 +1340,16 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1.5">
-                    {isSimpleMode ? "Item Name *" : "Material Name *"}
+                    {isProductAcc ? "Product Name *" : isSimpleMode ? "Item Name *" : "Material Name *"}
                   </label>
                   <input
                     type="text"
                     required
-                    placeholder="e.g. UltraTech Super Cement 53"
+                    placeholder={
+                      isProductAcc
+                        ? "e.g. LED Bulb 9W / Garam Masala 100g"
+                        : "e.g. UltraTech Super Cement 53"
+                    }
                     value={inventoryForm.name}
                     onChange={(e) => setInventoryForm({ ...inventoryForm, name: e.target.value })}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
@@ -1089,7 +1368,7 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                   <label className="block font-semibold text-slate-700 mb-1.5">Unit</label>
                   <input
                     type="text"
-                    placeholder="Bags, Tons, Brass"
+                    placeholder={isProductAcc ? "Pcs, Kg, Box, Bag, Ltr" : "Bags, Tons, Brass"}
                     value={inventoryForm.unit}
                     onChange={(e) => setInventoryForm({ ...inventoryForm, unit: e.target.value })}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
@@ -1100,7 +1379,7 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                   <input
                     type="number"
                     required
-                    placeholder="500"
+                    placeholder="50"
                     value={inventoryForm.currentStock}
                     onChange={(e) => setInventoryForm({ ...inventoryForm, currentStock: e.target.value })}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
@@ -1110,7 +1389,7 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                   <label className="block font-semibold text-slate-700 mb-1.5">Min Alert Level</label>
                   <input
                     type="number"
-                    placeholder="100"
+                    placeholder="10"
                     value={inventoryForm.minThreshold}
                     onChange={(e) => setInventoryForm({ ...inventoryForm, minThreshold: e.target.value })}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
@@ -1119,10 +1398,12 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
               </div>
 
               <div>
-                <label className="block font-semibold text-slate-700 mb-1.5">Unit Cost (INR)</label>
+                <label className="block font-semibold text-slate-700 mb-1.5">
+                  {isProductAcc ? "Selling Price / Rate (INR)" : "Unit Cost (INR)"}
+                </label>
                 <input
                   type="number"
-                  placeholder="e.g. 385"
+                  placeholder={isProductAcc ? "e.g. 150" : "e.g. 385"}
                   value={inventoryForm.unitCost}
                   onChange={(e) => setInventoryForm({ ...inventoryForm, unitCost: e.target.value })}
                   className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
@@ -1141,40 +1422,70 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                   type="submit"
                   className="px-4 py-2 rounded-xl bg-slate-900 text-white font-semibold hover:bg-slate-800 shadow-sm"
                 >
-                  Save Material
+                  {isProductAcc ? "Save Product" : "Save Material"}
                 </button>
               </div>
             </form>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* Add Sale Invoice Modal */}
+      <datalist id="dammerz-customer-list">
+        {customerUdharParties.map((c) => (
+          <option key={c.name} value={c.name} />
+        ))}
+      </datalist>
+
       {modalOpen === "sale" && (
         <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-xl border border-slate-200">
+          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-xl border border-slate-200 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-              <h3 className="font-bold text-slate-950 text-base">Generate Client GST Sale Invoice</h3>
+              <h3 className="font-bold text-slate-950 text-base">
+                {data.businessProfile?.accountType === "product_based"
+                  ? isSimpleMode
+                    ? "New Customer Bill (Bikri Bill)"
+                    : "Create Customer Tax Invoice"
+                  : isSimpleMode
+                    ? "New Client / RA Bill (Bikri)"
+                    : "Generate Client / RA GST Invoice"}
+              </h3>
               <button onClick={() => setModalOpen("none")} className="text-slate-400 hover:text-slate-700">
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <form onSubmit={handleCreateSale} className="mt-4 space-y-3.5 text-xs">
+            <form
+              onSubmit={(e) =>
+                handleCreateSale(
+                  e,
+                  !isSimpleMode && data.businessProfile?.accountType !== "product_based"
+                    ? {
+                        billType: raBillType,
+                        workDescription: raWorkDesc.trim() || undefined,
+                        retentionPct: Number(raRetentionPct) || 0,
+                        tdsPct: Number(raTdsPct) || 0,
+                      }
+                    : undefined
+                )
+              }
+              className="mt-4 space-y-3.5 text-xs"
+            >
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1.5">
-                    {isSimpleMode ? "Bill # (Auto if blank)" : "Invoice #"}
+                    {isSimpleMode ? "Bill # (Auto if blank)" : "Invoice / RA Bill #"}
                   </label>
                   <input
                     type="text"
-                    placeholder="Auto: INV-1001"
+                    placeholder={data.businessProfile?.accountType === "product_based" ? "Auto: INV-1001" : "Auto: RA-01 / INV-1001"}
                     value={saleForm.invoiceNumber}
                     onChange={(e) => setSaleForm({ ...saleForm, invoiceNumber: e.target.value })}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 uppercase font-mono focus:outline-none focus:ring-2 focus:ring-slate-900"
                   />
                 </div>
                 <CustomSelect
-                  label={data.businessProfile?.accountType === "product_based" ? "Shop / Counter" : "Assign to Site"}
+                  label={data.businessProfile?.accountType === "product_based" ? "Shop / Branch" : "Assign to Site"}
                   value={saleForm.siteId}
                   onChange={(e) => setSaleForm({ ...saleForm, siteId: e.target.value })}
                   options={
@@ -1193,12 +1504,23 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
 
               <div>
                 <label className="block font-semibold text-slate-700 mb-1.5">
-                  {isSimpleMode ? "Customer Name (Leave blank for Walk-In)" : "Client Name *"}
+                  {isSimpleMode
+                    ? "Customer Name (Leave blank for Walk-In)"
+                    : data.businessProfile?.accountType === "product_based"
+                    ? "Customer / Buyer Name *"
+                    : "Client Name *"}
                 </label>
                 <input
                   type="text"
+                  list="dammerz-customer-list"
                   required={!isSimpleMode}
-                  placeholder={isSimpleMode ? "Walk-In Customer (or enter name)" : "e.g. Apex Infratech Group"}
+                  placeholder={
+                    isSimpleMode
+                      ? "Walk-In Customer (or enter name)"
+                      : data.businessProfile?.accountType === "product_based"
+                      ? "e.g. Sharma Hardware & Traders"
+                      : "e.g. Apex Infratech Group"
+                  }
                   value={saleForm.clientName}
                   onChange={(e) => setSaleForm({ ...saleForm, clientName: e.target.value })}
                   className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
@@ -1247,6 +1569,103 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                 />
               </div>
 
+              {!isSimpleMode && data.businessProfile?.accountType !== "product_based" && (
+                <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-3 space-y-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setShowAdvServiceBilling((v) => !v)}
+                    className="w-full flex items-center justify-between text-left text-[11px] font-bold text-slate-700 hover:text-slate-950 transition"
+                  >
+                    <span>
+                      + Optional: Bill Type (RA / AMC), Security Holdback or Client Tax (TDS)
+                    </span>
+                    <span className="text-indigo-700 shrink-0 ml-2">
+                      {showAdvServiceBilling ? "Hide" : "Customize"}
+                    </span>
+                  </button>
+                  {showAdvServiceBilling && (
+                    <div className="pt-2 border-t border-slate-200/80 space-y-3">
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                        <div>
+                          <label className="block font-semibold text-slate-700 mb-1">Bill Type</label>
+                          <ModernSelect
+                            value={raBillType}
+                            onChange={(e) =>
+                              setRaBillType(e.target.value as "tax_invoice" | "ra_bill" | "milestone" | "amc")
+                            }
+                            className="w-full px-2.5 py-2 rounded-xl border border-slate-200 bg-white font-semibold"
+                          >
+                            <option value="tax_invoice">Standard Client Bill</option>
+                            <option value="ra_bill">Progress Bill (RA)</option>
+                            <option value="milestone">Stage / Milestone Bill</option>
+                            <option value="amc">Monthly Maintenance (AMC)</option>
+                          </ModernSelect>
+                        </div>
+                        <div>
+                          <label className="block font-semibold text-slate-700 mb-1">Security Holdback</label>
+                          <ModernSelect
+                            value={raRetentionPct}
+                            onChange={(e) => setRaRetentionPct(e.target.value)}
+                            className="w-full px-2.5 py-2 rounded-xl border border-slate-200 bg-white font-semibold"
+                          >
+                            <option value="0">0% No Holdback</option>
+                            <option value="5">5% Retention Holdback</option>
+                            <option value="10">10% Retention Holdback</option>
+                          </ModernSelect>
+                        </div>
+                        <div>
+                          <label className="block font-semibold text-slate-700 mb-1">Client Tax Cut (TDS)</label>
+                          <ModernSelect
+                            value={raTdsPct}
+                            onChange={(e) => setRaTdsPct(e.target.value)}
+                            className="w-full px-2.5 py-2 rounded-xl border border-slate-200 bg-white font-semibold"
+                          >
+                            <option value="0">0% None</option>
+                            <option value="1">1% Individual (194C)</option>
+                            <option value="2">2% Contractor (194C)</option>
+                            <option value="10">10% Fees (194J)</option>
+                          </ModernSelect>
+                        </div>
+                      </div>
+                      <div>
+                        <label className="block font-semibold text-slate-700 mb-1">Work Details / Note (Optional)</label>
+                        <input
+                          type="text"
+                          placeholder="e.g. Monthly Maintenance, Interior Finishing Stage 2"
+                          value={raWorkDesc}
+                          onChange={(e) => setRaWorkDesc(e.target.value)}
+                          className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-slate-900"
+                        />
+                      </div>
+                      {Number(saleForm.amount) > 0 && (() => {
+                        const base = Number(saleForm.amount) || 0;
+                        const gst = Math.round(base * 0.18);
+                        const gross = base + gst;
+                        const retAmt = Math.round((base * (Number(raRetentionPct) || 0)) / 100);
+                        const tdsAmt = Math.round((base * (Number(raTdsPct) || 0)) / 100);
+                        const netRec = Math.max(0, gross - retAmt - tdsAmt);
+                        return (
+                          <div className="pt-2 border-t border-slate-200 grid grid-cols-3 gap-2 text-[11px]">
+                            <div>
+                              <span className="text-slate-500 block">Holdback</span>
+                              <b className="text-amber-700">-₹{retAmt.toLocaleString("en-IN")}</b>
+                            </div>
+                            <div>
+                              <span className="text-slate-500 block">Tax Cut (TDS)</span>
+                              <b className="text-slate-700">-₹{tdsAmt.toLocaleString("en-IN")}</b>
+                            </div>
+                            <div className="text-right">
+                              <span className="text-slate-500 block">You Receive</span>
+                              <b className="text-emerald-700">₹{netRec.toLocaleString("en-IN")}</b>
+                            </div>
+                          </div>
+                        );
+                      })()}
+                    </div>
+                  )}
+                </div>
+              )}
+
               <div className="pt-3 flex justify-end gap-2">
                 <button
                   type="button"
@@ -1268,16 +1687,33 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
       )}
 
       {/* Add Purchase Order Modal */}
-      {modalOpen === "purchase" && (
+      {modalOpen === "purchase" && (() => {
+        const isProductAcc = data.businessProfile?.accountType === "product_based";
+        return (
         <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-xl border border-slate-200">
+          <div className="bg-white rounded-2xl max-w-lg w-full p-5 sm:p-6 shadow-xl border border-slate-200 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-              <h3 className="font-bold text-slate-950 text-base">Create Purchase Order (PO)</h3>
+              <h3 className="font-bold text-slate-950 text-base">
+                {isProductAcc
+                  ? isSimpleMode
+                    ? "New Stock Purchase (Maal Kharid Bill)"
+                    : "Create Stock Purchase Order (PO)"
+                  : "Create Purchase Order (PO)"}
+              </h3>
               <button onClick={() => setModalOpen("none")} className="text-slate-400 hover:text-slate-700">
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <form onSubmit={handleCreatePurchase} className="mt-4 space-y-3.5 text-xs">
+            <form
+              onSubmit={(e) =>
+                handleCreatePurchase(e, {
+                  itemId: poRestockItemId ? Number(poRestockItemId) : undefined,
+                  qty: poRestockQty ? Number(poRestockQty) : undefined,
+                  autoRestock: poAutoRestock && Boolean(poRestockItemId),
+                })
+              }
+              className="mt-4 space-y-3.5 text-xs"
+            >
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1.5">PO Number *</label>
@@ -1291,15 +1727,11 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                   />
                 </div>
                 <CustomSelect
-                  label={
-                    data.businessProfile?.accountType === "product_based"
-                      ? "Receiving Shop / Warehouse"
-                      : "Assign to Site"
-                  }
+                  label={isProductAcc ? "Receiving Shop / Warehouse" : !isSimpleMode ? "Receiving Site / Storehouse" : "Assign to Site"}
                   value={purchaseForm.siteId}
                   onChange={(e) => setPurchaseForm({ ...purchaseForm, siteId: e.target.value })}
                   options={
-                    data.businessProfile?.accountType === "product_based"
+                    isProductAcc
                       ? [
                           ...((data.shops || []).length === 0 && (data.warehouses || []).length === 0
                             ? [{ value: "1", label: "Main Shop / Godown" }]
@@ -1308,8 +1740,16 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                           ...(data.warehouses || []).map((w) => ({ value: w.id, label: `Warehouse: ${w.name}` })),
                         ]
                       : [
-                          ...(data.sites.length === 0 ? [{ value: "1", label: "Main Site" }] : []),
-                          ...data.sites.map((s) => ({ value: s.id, label: s.name })),
+                          ...(data.sites.length === 0 && (data.warehouses || []).length === 0
+                            ? [{ value: "1", label: "Main Site" }]
+                            : []),
+                          ...data.sites.map((s) => ({ value: s.id, label: `Site: ${s.name}` })),
+                          ...(!isSimpleMode
+                            ? (data.warehouses || []).map((w) => ({
+                                value: `wh:${w.id}`,
+                                label: `Storehouse: ${w.name}`,
+                              }))
+                            : []),
                         ]
                   }
                 />
@@ -1317,18 +1757,33 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1.5">Vendor Name *</label>
+                  <label className="block font-semibold text-slate-700 mb-1.5">
+                    {isProductAcc ? "Supplier Name *" : "Vendor Name *"}
+                  </label>
                   <input
                     type="text"
                     required
-                    placeholder="e.g. Shree Ji Steel Corp"
+                    list="dammerz-vendors-datalist"
+                    placeholder={isProductAcc ? "e.g. Balaji Wholesale Traders" : "e.g. Shree Ji Steel Corp"}
                     value={purchaseForm.vendorName}
-                    onChange={(e) => setPurchaseForm({ ...purchaseForm, vendorName: e.target.value })}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      const matched = data.vendors.find(
+                        (v) => v.name.toLowerCase() === val.trim().toLowerCase()
+                      );
+                      setPurchaseForm({
+                        ...purchaseForm,
+                        vendorName: val,
+                        ...(matched?.gstin ? { vendorGstin: matched.gstin } : {}),
+                      });
+                    }}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1.5">Vendor GSTIN</label>
+                  <label className="block font-semibold text-slate-700 mb-1.5">
+                    {isProductAcc ? "Supplier GSTIN" : "Vendor GSTIN"}
+                  </label>
                   <input
                     type="text"
                     placeholder="07AAACS1234F1Z5"
@@ -1339,12 +1794,82 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                 </div>
               </div>
 
+              {data.inventory.length > 0 && (
+                <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-200 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-amber-900">
+                      Link Stock Item (Auto-Restock Inventory)
+                    </span>
+                    <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-amber-900 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={poAutoRestock}
+                        onChange={(e) => setPoAutoRestock(e.target.checked)}
+                        className="rounded border-amber-300"
+                      />
+                      <span>Auto-add on Delivery</span>
+                    </label>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    <div className="col-span-2">
+                      <ModernSelect
+                        value={poRestockItemId}
+                        onChange={(e) => {
+                          const id = e.target.value;
+                          setPoRestockItemId(id);
+                          const picked = data.inventory.find((i) => String(i.id) === id);
+                          const q = Number(poRestockQty) || 10;
+                          if (picked) {
+                            if (!poRestockQty) setPoRestockQty(String(q));
+                            setPurchaseForm((prev) => ({
+                              ...prev,
+                              itemsSummary: prev.itemsSummary || `${q} ${picked.unit} ${picked.name}`,
+                              totalAmount: prev.totalAmount || String(Math.round(q * picked.unitCost)),
+                            }));
+                          }
+                        }}
+                        className="w-full px-3 py-2 rounded-xl border border-amber-200 bg-white text-xs font-semibold focus:outline-none"
+                      >
+                        <option value="">-- Optional: Pick Stock Item to Restock --</option>
+                        {data.inventory.map((item) => (
+                          <option key={item.id} value={String(item.id)}>
+                            {item.name} ({item.currentStock} {item.unit} in stock)
+                          </option>
+                        ))}
+                      </ModernSelect>
+                    </div>
+                    <input
+                      type="number"
+                      min="1"
+                      placeholder="Qty"
+                      value={poRestockQty}
+                      onChange={(e) => {
+                        const qStr = e.target.value;
+                        setPoRestockQty(qStr);
+                        const q = Number(qStr) || 0;
+                        const picked = data.inventory.find((i) => String(i.id) === poRestockItemId);
+                        if (picked && q > 0) {
+                          setPurchaseForm((prev) => ({
+                            ...prev,
+                            itemsSummary: `${q} ${picked.unit} ${picked.name}`,
+                            totalAmount: String(Math.round(q * picked.unitCost)),
+                          }));
+                        }
+                      }}
+                      className="px-3 py-2 rounded-xl border border-amber-200 bg-white text-xs font-bold focus:outline-none"
+                    />
+                  </div>
+                </div>
+              )}
+
               <div>
-                <label className="block font-semibold text-slate-700 mb-1.5">Items / Materials Summary *</label>
+                <label className="block font-semibold text-slate-700 mb-1.5">
+                  {isProductAcc ? "Items Purchased *" : "Items / Materials Summary *"}
+                </label>
                 <input
                   type="text"
                   required
-                  placeholder="e.g. 25 Tons Fe550D TMT Steel 16mm"
+                  placeholder={isProductAcc ? "e.g. 50 Bags Cement + 20 Boxes Nails" : "e.g. 25 Tons Fe550D TMT Steel 16mm"}
                   value={purchaseForm.itemsSummary}
                   onChange={(e) => setPurchaseForm({ ...purchaseForm, itemsSummary: e.target.value })}
                   className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
@@ -1357,7 +1882,7 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                   <input
                     type="number"
                     required
-                    placeholder="1650000"
+                    placeholder={isProductAcc ? "45000" : "1650000"}
                     value={purchaseForm.totalAmount}
                     onChange={(e) => setPurchaseForm({ ...purchaseForm, totalAmount: e.target.value })}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
@@ -1370,7 +1895,7 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                   options={[
                     { value: "ordered", label: "Ordered" },
                     { value: "in_transit", label: "In Transit" },
-                    { value: "delivered", label: "Delivered to Site" },
+                    { value: "delivered", label: isProductAcc ? "Delivered (Add to Stock)" : "Delivered to Site" },
                   ]}
                 />
                 <CustomSelect
@@ -1397,131 +1922,573 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                   type="submit"
                   className="px-4 py-2 rounded-xl bg-slate-900 text-white font-semibold hover:bg-slate-800 shadow-sm"
                 >
-                  Issue PO
+                  {isProductAcc && isSimpleMode ? "Save Purchase Bill" : "Issue PO"}
                 </button>
               </div>
             </form>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* Add Staff / Worker Modal */}
-      {modalOpen === "staff" && (
+      {modalOpen === "staff" && (() => {
+        const isProductAcc = data.businessProfile?.accountType === "product_based";
+        const staffLocations = isProductAcc
+          ? [
+              ...(data.shops || []).map((s) => ({ value: s.id, label: `${s.name} (Branch)` })),
+              ...(data.warehouses || []).map((w) => ({
+                value: w.id,
+                label: `${w.name} (${isSimpleMode ? "Godown" : "Warehouse"})`,
+              })),
+            ]
+          : data.sites.map((s) => ({ value: s.id, label: s.name }));
+
+        const buildOnboardingOpts = (): StaffOnboardingSubmitOpts => ({
+          employeeCode: empCode.trim() || undefined,
+          joiningDate: empJoinDate || undefined,
+          email: empEmail.trim() || undefined,
+          emergencyPhone: empEmergency.trim() || undefined,
+          department: empDept.trim() || undefined,
+          reportingTo: empManager.trim() || undefined,
+          idProofType: empIdType,
+          idProofLast4: empIdLast4.trim() || undefined,
+          panNumber: empPan.trim().toUpperCase() || undefined,
+          bankAccount: empBank.trim() || undefined,
+          ifscCode: empIfsc.trim().toUpperCase() || undefined,
+          pfUan: empUan.trim() || undefined,
+          onboardingChecklist: {
+            idVerified: empCheckId || Boolean(empIdLast4.trim()),
+            bankKycAdded: Boolean(empBank.trim() || empPan.trim()),
+            siteInductionDone: empCheckInduction,
+            safetyGearIssued: empCheckSafety,
+            crmLoginGranted: Boolean(empGrantLogin && empLoginUser.trim() && empLoginPass.trim()),
+          },
+          grantCrmLogin: empGrantLogin && userRole === "owner",
+          loginUsername: empLoginUser.trim() || undefined,
+          loginPassword: empLoginPass.trim() || undefined,
+          loginRole: empLoginRole,
+        });
+
+        const suggestEmailSlug = (raw: string) =>
+          raw
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, ".")
+            .replace(/(^\.|\.$)/g, "");
+
+        return (
         <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-xl border border-slate-200">
+          <div className="bg-white rounded-2xl max-w-xl w-full p-5 sm:p-6 shadow-xl border border-slate-200 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-              <h3 className="font-bold text-slate-950 text-base">Add Staff Member / Labor Team</h3>
+              <div>
+                <h3 className="font-bold text-slate-950 text-base">
+                  {isSimpleMode
+                    ? "Onboard Staff / Worker (Kaamgar)"
+                    : "Employee Onboarding Wizard"}
+                </h3>
+                <p className="text-[11px] text-slate-500">
+                  {staffStep === 1
+                    ? "Step 1 of 3 — Role, Assignment & Compensation"
+                    : staffStep === 2
+                      ? "Step 2 of 3 — Contact, KYC, Bank & Readiness Checklist"
+                      : "Step 3 of 3 — CRM Portal Access & Welcome Credentials"}
+                </p>
+              </div>
               <button onClick={() => setModalOpen("none")} className="text-slate-400 hover:text-slate-700">
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <form onSubmit={handleCreateStaff} className="mt-4 space-y-3.5 text-xs">
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1.5">Full Name / Gang Name *</label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="e.g. Rameshwar Masons Gang (8 workers)"
-                    value={staffForm.name}
-                    onChange={(e) => setStaffForm({ ...staffForm, name: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-                <CustomSelect
-                  label="Assigned Site"
-                  value={staffForm.siteId}
-                  onChange={(e) => setStaffForm({ ...staffForm, siteId: e.target.value })}
-                  options={[
-                    ...(data.sites.length === 0 ? [{ value: "1", label: "Main Site" }] : []),
-                    ...data.sites.map((s) => ({ value: s.id, label: s.name })),
-                  ]}
-                />
-              </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <CustomSelect
-                  label="Category"
-                  value={staffForm.roleType}
-                  onChange={(e) => setStaffForm({ ...staffForm, roleType: e.target.value as "monthly_staff" | "daily_labor" | "contractor_team" })}
-                  options={[
-                    { value: "daily_labor", label: "Daily Wage Labor" },
-                    { value: "monthly_staff", label: "Monthly Engineer / Staff" },
-                    { value: "contractor_team", label: "Subcontractor Gang" },
-                  ]}
-                />
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1.5">Trade / Designation</label>
-                  <input
-                    type="text"
-                    placeholder="Mason, Carpenter, Bar-bender, Site Engineer"
-                    value={staffForm.trade}
-                    onChange={(e) => setStaffForm({ ...staffForm, trade: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1.5">Daily Wage (INR)</label>
-                  <input
-                    type="number"
-                    placeholder="e.g. 750"
-                    value={staffForm.dailyWage}
-                    onChange={(e) => setStaffForm({ ...staffForm, dailyWage: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1.5">Monthly Salary (INR)</label>
-                  <input
-                    type="number"
-                    placeholder="e.g. 65000"
-                    value={staffForm.monthlySalary}
-                    onChange={(e) => setStaffForm({ ...staffForm, monthlySalary: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1.5">Phone Number</label>
-                <input
-                  type="text"
-                  placeholder="+91 98110 00000"
-                  value={staffForm.phone}
-                  onChange={(e) => setStaffForm({ ...staffForm, phone: e.target.value })}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                />
-              </div>
-
-              <div className="pt-3 flex justify-end gap-2">
+            {/* 3-Step Interactive Progress Bar */}
+            <div className="grid grid-cols-3 gap-1.5 mt-3 text-[11px] font-bold">
+              {(
+                [
+                  [1, "1. Role & Pay"],
+                  [2, "2. KYC & Bank"],
+                  [3, "3. Portal Access"],
+                ] as const
+              ).map(([stepNum, stepLbl]) => (
                 <button
+                  key={stepNum}
                   type="button"
-                  onClick={() => setModalOpen("none")}
-                  className="px-4 py-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 font-semibold"
+                  onClick={() => setStaffStep(stepNum)}
+                  className={`py-1.5 px-2 rounded-xl border transition text-center cursor-pointer ${
+                    staffStep === stepNum
+                      ? "bg-slate-900 text-white border-slate-900"
+                      : staffStep > stepNum
+                        ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+                        : "bg-slate-50 text-slate-500 border-slate-200"
+                  }`}
                 >
-                  Cancel
+                  {stepLbl}
                 </button>
-                <button
-                  type="submit"
-                  className="px-4 py-2 rounded-xl bg-slate-900 text-white font-semibold hover:bg-slate-800 shadow-sm"
-                >
-                  Register Staff
-                </button>
+              ))}
+            </div>
+
+            <form
+              onSubmit={(e) => handleCreateStaff(e, buildOnboardingOpts())}
+              className="mt-4 space-y-3.5 text-xs"
+            >
+              {staffStep === 1 && (
+                <>
+                  <div className="grid grid-cols-3 gap-3">
+                    <div className="col-span-2">
+                      <label className="block font-semibold text-slate-700 mb-1.5">
+                        {isProductAcc ? "Employee Full Name *" : "Employee / Crew Name *"}
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        placeholder={
+                          isProductAcc
+                            ? "e.g. Suresh Verma"
+                            : "e.g. Rohit Kumar / Rameshwar Masons Gang"
+                        }
+                        value={staffForm.name}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setStaffForm({ ...staffForm, name: val });
+                          if (!empLoginUser) {
+                            const slug = suggestEmailSlug(val);
+                            if (slug) setEmpLoginUser(`${slug}@dammerz.in`);
+                          }
+                        }}
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1.5">Employee ID</label>
+                      <input
+                        type="text"
+                        value={empCode}
+                        onChange={(e) => setEmpCode(e.target.value.toUpperCase())}
+                        placeholder="EMP-101"
+                        className="w-full px-3 py-2.5 rounded-xl border border-slate-200 font-mono uppercase focus:outline-none focus:ring-2 focus:ring-slate-900"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <CustomSelect
+                      label={isProductAcc ? (isSimpleMode ? "Assigned Branch / Godown" : "Assigned Branch / Warehouse") : "Assigned Project Site"}
+                      value={staffForm.siteId}
+                      onChange={(e) => setStaffForm({ ...staffForm, siteId: e.target.value })}
+                      options={[
+                        ...(staffLocations.length === 0
+                          ? [{ value: "1", label: data.businessProfile?.companyName || (isProductAcc ? "Main Branch" : "Main Site") }]
+                          : []),
+                        ...staffLocations,
+                      ]}
+                    />
+                    <CustomSelect
+                      label="Employment Type"
+                      value={staffForm.roleType}
+                      onChange={(e) => {
+                        const nextRole = e.target.value as "monthly_staff" | "daily_labor" | "contractor_team";
+                        setStaffForm({
+                          ...staffForm,
+                          roleType: nextRole,
+                          dailyWage: nextRole === "monthly_staff" ? "" : staffForm.dailyWage,
+                          monthlySalary: nextRole === "monthly_staff" ? staffForm.monthlySalary : "",
+                        });
+                      }}
+                      options={
+                        isProductAcc
+                          ? [
+                              { value: "monthly_staff", label: isSimpleMode ? "Monthly Staff / Counter" : "Monthly Salaried Staff" },
+                              { value: "daily_labor", label: isSimpleMode ? "Daily Wage / Helper (Dihadi)" : "Daily Wage Helper / Loader" },
+                              { value: "contractor_team", label: "Factory / Delivery Team" },
+                            ]
+                          : [
+                              { value: "monthly_staff", label: "Monthly Engineer / Salaried Staff" },
+                              { value: "daily_labor", label: "Daily Wage Labor" },
+                              { value: "contractor_team", label: "Subcontractor Gang" },
+                            ]
+                      }
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-3">
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1.5">
+                        {isProductAcc ? "Role / Work" : "Trade / Designation"}
+                      </label>
+                      <input
+                        type="text"
+                        placeholder={isProductAcc ? "Salesman, Storekeeper" : "Site Engineer, Mason"}
+                        value={staffForm.trade}
+                        onChange={(e) => setStaffForm({ ...staffForm, trade: e.target.value })}
+                        className="w-full px-3 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1.5">Department</label>
+                      <input
+                        type="text"
+                        value={empDept}
+                        onChange={(e) => setEmpDept(e.target.value)}
+                        placeholder="Site Execution"
+                        className="w-full px-3 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1.5">Joining Date</label>
+                      <input
+                        type="date"
+                        value={empJoinDate}
+                        onChange={(e) => setEmpJoinDate(e.target.value)}
+                        className="w-full px-3 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/90 space-y-2">
+                    {staffForm.roleType === "monthly_staff" ? (
+                      <div>
+                        <div className="flex items-center justify-between gap-2 mb-1.5">
+                          <label className="font-semibold text-slate-700">Monthly Salary (INR) *</label>
+                          {Number(staffForm.monthlySalary) > 0 && (
+                            <span className="text-[11px] font-bold text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded-md border border-indigo-200">
+                              ≈ ₹{Math.round(Number(staffForm.monthlySalary) / 30).toLocaleString("en-IN")}/day · 12% PF auto-applied
+                            </span>
+                          )}
+                        </div>
+                        <input
+                          type="number"
+                          min="1"
+                          required
+                          placeholder={isProductAcc ? "e.g. 22000" : "e.g. 45000"}
+                          value={staffForm.monthlySalary}
+                          onChange={(e) => setStaffForm({ ...staffForm, monthlySalary: e.target.value, dailyWage: "" })}
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-slate-900"
+                        />
+                      </div>
+                    ) : (
+                      <div>
+                        <div className="flex items-center justify-between gap-2 mb-1.5">
+                          <label className="font-semibold text-slate-700">Daily Wage Rate (INR) *</label>
+                          {Number(staffForm.dailyWage) > 0 && (
+                            <span className="text-[11px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200">
+                              ≈ ₹{(Number(staffForm.dailyWage) * 26).toLocaleString("en-IN")} / 26 days
+                            </span>
+                          )}
+                        </div>
+                        <input
+                          type="number"
+                          min="1"
+                          required
+                          placeholder={isProductAcc ? "e.g. 550" : "e.g. 750"}
+                          value={staffForm.dailyWage}
+                          onChange={(e) => setStaffForm({ ...staffForm, dailyWage: e.target.value, monthlySalary: "" })}
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-slate-900"
+                        />
+                      </div>
+                    )}
+                  </div>
+                </>
+              )}
+
+              {staffStep === 2 && (
+                <>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1">Phone / WhatsApp Number</label>
+                      <input
+                        type="text"
+                        placeholder="+91 98110 00000"
+                        value={staffForm.phone}
+                        onChange={(e) => setStaffForm({ ...staffForm, phone: e.target.value })}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1">Work Email (Optional)</label>
+                      <input
+                        type="email"
+                        placeholder="employee@company.in"
+                        value={empEmail}
+                        onChange={(e) => {
+                          setEmpEmail(e.target.value);
+                          if (e.target.value.includes("@")) setEmpLoginUser(e.target.value);
+                        }}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1">Emergency Contact</label>
+                      <input
+                        type="text"
+                        placeholder="Name & Phone"
+                        value={empEmergency}
+                        onChange={(e) => setEmpEmergency(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1">Reporting Manager</label>
+                      <input
+                        type="text"
+                        placeholder="e.g. Vikram Malhotra"
+                        value={empManager}
+                        onChange={(e) => setEmpManager(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2.5">
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1">ID Proof Type</label>
+                      <ModernSelect
+                        value={empIdType}
+                        onChange={(e) => setEmpIdType(e.target.value as typeof empIdType)}
+                        className="px-2.5 py-2 rounded-xl border border-slate-200 bg-white font-semibold"
+                      >
+                        <option value="Aadhaar">Aadhaar Card</option>
+                        <option value="PAN">PAN Card</option>
+                        <option value="Voter ID">Voter ID</option>
+                        <option value="Driving License">Driving License</option>
+                      </ModernSelect>
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1">ID Last 4 / Ref</label>
+                      <input
+                        type="text"
+                        maxLength={12}
+                        placeholder="e.g. 4829"
+                        value={empIdLast4}
+                        onChange={(e) => setEmpIdLast4(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200 font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1">PAN Number</label>
+                      <input
+                        type="text"
+                        placeholder="ABCDE1234F"
+                        value={empPan}
+                        onChange={(e) => setEmpPan(e.target.value.toUpperCase())}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200 font-mono uppercase"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2.5">
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1">Bank A/C / UPI</label>
+                      <input
+                        type="text"
+                        placeholder="A/C or UPI ID"
+                        value={empBank}
+                        onChange={(e) => setEmpBank(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1">IFSC Code</label>
+                      <input
+                        type="text"
+                        placeholder="HDFC0001234"
+                        value={empIfsc}
+                        onChange={(e) => setEmpIfsc(e.target.value.toUpperCase())}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200 font-mono uppercase"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1">PF UAN (Opt.)</label>
+                      <input
+                        type="text"
+                        placeholder="1009XXXX"
+                        value={empUan}
+                        onChange={(e) => setEmpUan(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200 font-mono"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                    <span className="text-[11px] font-bold text-slate-700 block">Onboarding Checklist</span>
+                    <div className="flex flex-wrap gap-3 text-[11px] font-semibold text-slate-700">
+                      <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={empCheckId}
+                          onChange={(e) => setEmpCheckId(e.target.checked)}
+                          className="rounded"
+                        />
+                        <span>ID Proof Verified</span>
+                      </label>
+                      <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={empCheckInduction}
+                          onChange={(e) => setEmpCheckInduction(e.target.checked)}
+                          className="rounded"
+                        />
+                        <span>Site / Role Induction Done</span>
+                      </label>
+                      <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={empCheckSafety}
+                          onChange={(e) => setEmpCheckSafety(e.target.checked)}
+                          className="rounded"
+                        />
+                        <span>Safety PPE / Toolkit Issued</span>
+                      </label>
+                    </div>
+                  </div>
+                </>
+              )}
+
+              {staffStep === 3 && (
+                <div className="space-y-3">
+                  {userRole !== "owner" ? (
+                    <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs">
+                      Only the workspace <b>Owner</b> can grant CRM portal logins. You can still save the employee&apos;s onboarding record now, and the Owner can enable portal access anytime from <b>Team Logins</b>.
+                    </div>
+                  ) : (
+                    <>
+                      <label className="flex items-center justify-between p-3.5 rounded-xl bg-indigo-50/70 border border-indigo-200 cursor-pointer">
+                        <div>
+                          <span className="font-bold text-indigo-950 block">
+                            Also create CRM Login for {staffForm.name || "this employee"}
+                          </span>
+                          <span className="text-[11px] text-indigo-700">
+                            Lets engineers, managers, or supervisors sign in to submit DPRs, attendance &amp; site updates.
+                          </span>
+                        </div>
+                        <input
+                          type="checkbox"
+                          checked={empGrantLogin}
+                          onChange={(e) => setEmpGrantLogin(e.target.checked)}
+                          className="w-4 h-4 rounded"
+                        />
+                      </label>
+
+                      {empGrantLogin && (
+                        <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
+                          <div className="grid grid-cols-2 gap-3">
+                            <div>
+                              <label className="block font-semibold text-slate-700 mb-1">CRM Portal Role</label>
+                              <ModernSelect
+                                value={empLoginRole}
+                                onChange={(e) => setEmpLoginRole(e.target.value as UserRole)}
+                                className="px-3 py-2 rounded-xl border border-slate-200 bg-white font-semibold"
+                              >
+                                <option value="site_engineer">Site Engineer (Restricted)</option>
+                                <option value="supervisor">Supervisor (Restricted)</option>
+                                <option value="project_manager">Project Manager (Restricted)</option>
+                                <option value="manager">Manager (Restricted)</option>
+                              </ModernSelect>
+                            </div>
+                            <div>
+                              <label className="block font-semibold text-slate-700 mb-1">Username / Email *</label>
+                              <input
+                                type="text"
+                                required={empGrantLogin}
+                                value={empLoginUser}
+                                onChange={(e) => setEmpLoginUser(e.target.value)}
+                                placeholder="name@company.in"
+                                className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white font-mono"
+                              />
+                            </div>
+                          </div>
+
+                          <div>
+                            <div className="flex items-center justify-between mb-1">
+                              <label className="font-semibold text-slate-700">Temporary Password *</label>
+                              <button
+                                type="button"
+                                onClick={() => setEmpLoginPass(`Dmr@${Math.floor(1000 + Math.random() * 9000)}`)}
+                                className="text-[11px] font-bold text-indigo-700 hover:underline cursor-pointer"
+                              >
+                                Generate New
+                              </button>
+                            </div>
+                            <input
+                              type="text"
+                              required={empGrantLogin}
+                              value={empLoginPass}
+                              onChange={(e) => setEmpLoginPass(e.target.value)}
+                              className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white font-mono"
+                            />
+                          </div>
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
+
+              <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  {staffStep > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => setStaffStep((s) => (s === 3 ? 2 : 1))}
+                      className="px-3.5 py-2 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 font-semibold cursor-pointer"
+                    >
+                      ← Back
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setModalOpen("none")}
+                    className="px-3.5 py-2 rounded-xl text-slate-500 hover:bg-slate-50 font-semibold cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  {staffStep < 3 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!staffForm.name.trim()) return;
+                        setStaffStep((s) => (s === 1 ? 2 : 3));
+                      }}
+                      className="px-3.5 py-2 rounded-xl border border-slate-900 text-slate-900 hover:bg-slate-50 font-bold cursor-pointer"
+                    >
+                      Next Step →
+                    </button>
+                  )}
+                  <button
+                    type="submit"
+                    className="px-4 py-2 rounded-xl bg-slate-900 text-white font-bold hover:bg-slate-800 shadow-sm cursor-pointer"
+                  >
+                    {staffStep === 1
+                      ? "Quick Save Employee"
+                      : empGrantLogin && userRole === "owner"
+                        ? "Complete Onboarding + Create Login"
+                        : "Complete Onboarding"}
+                  </button>
+                </div>
               </div>
             </form>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* Add Vendor Modal */}
-      {modalOpen === "vendor" && (
+      {modalOpen === "vendor" && (() => {
+        const isProductAcc = data.businessProfile?.accountType === "product_based";
+        return (
         <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-xl border border-slate-200">
+          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-xl border border-slate-200 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-              <h3 className="font-bold text-slate-950 text-base">Add Material Vendor / Supplier</h3>
+              <h3 className="font-bold text-slate-950 text-base">
+                {isProductAcc
+                  ? isSimpleMode
+                    ? "Add Supplier / Wholesaler (Party)"
+                    : "Add Product Supplier / Distributor"
+                  : "Add Material Vendor / Supplier"}
+              </h3>
               <button onClick={() => setModalOpen("none")} className="text-slate-400 hover:text-slate-700">
                 <X className="w-5 h-5" />
               </button>
@@ -1533,7 +2500,7 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                   <input
                     type="text"
                     required
-                    placeholder="e.g. ACC ReadyMix Concrete Hub"
+                    placeholder={isProductAcc ? "e.g. Agarwal Wholesale Distributors" : "e.g. ACC ReadyMix Concrete Hub"}
                     value={vendorForm.name}
                     onChange={(e) => setVendorForm({ ...vendorForm, name: e.target.value })}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
@@ -1580,20 +2547,32 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                   label="Category"
                   value={vendorForm.category}
                   onChange={(e) => setVendorForm({ ...vendorForm, category: e.target.value })}
-                  options={[
-                    { value: "TMT Steel & Iron", label: "TMT Steel & Iron" },
-                    { value: "Cement & Clinker", label: "Cement & Clinker" },
-                    { value: "Ready Mix Concrete (RMC)", label: "Ready Mix Concrete (RMC)" },
-                    { value: "Aggregates, Sand & Stone", label: "Aggregates, Sand & Stone" },
-                    { value: "Scaffolding & Shuttering", label: "Scaffolding & Shuttering" },
-                    { value: "Heavy Machinery & Cranes", label: "Heavy Machinery & Cranes" },
-                  ]}
+                  options={
+                    isProductAcc
+                      ? [
+                          { value: "General Wholesale & Distributors", label: "General Wholesale & Distributors" },
+                          { value: "FMCG & Kirana Wholesale", label: "FMCG & Kirana Wholesale" },
+                          { value: "Hardware, Tools & Supplies", label: "Hardware, Tools & Supplies" },
+                          { value: "Electronics & Electricals", label: "Electronics & Electricals" },
+                          { value: "Raw Materials & Packaging", label: "Raw Materials & Packaging" },
+                          { value: "Textiles & Apparels", label: "Textiles & Apparels" },
+                          { value: "Pharma & Chemicals", label: "Pharma & Chemicals" },
+                        ]
+                      : [
+                          { value: "TMT Steel & Iron", label: "TMT Steel & Iron" },
+                          { value: "Cement & Clinker", label: "Cement & Clinker" },
+                          { value: "Ready Mix Concrete (RMC)", label: "Ready Mix Concrete (RMC)" },
+                          { value: "Aggregates, Sand & Stone", label: "Aggregates, Sand & Stone" },
+                          { value: "Scaffolding & Shuttering", label: "Scaffolding & Shuttering" },
+                          { value: "Heavy Machinery & Cranes", label: "Heavy Machinery & Cranes" },
+                        ]
+                  }
                 />
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1.5">City / Region</label>
                   <input
                     type="text"
-                    placeholder="e.g. Noida / Ghaziabad"
+                    placeholder="e.g. Delhi / Jaipur"
                     value={vendorForm.city}
                     onChange={(e) => setVendorForm({ ...vendorForm, city: e.target.value })}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
@@ -1613,13 +2592,14 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                   type="submit"
                   className="px-4 py-2 rounded-xl bg-slate-900 text-white font-semibold hover:bg-slate-800 shadow-sm"
                 >
-                  Save Vendor
+                  {isProductAcc ? "Save Supplier" : "Save Vendor"}
                 </button>
               </div>
             </form>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* Add Tender Modal */}
       {modalOpen === "tender" && (
@@ -1773,6 +2753,7 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                   <label className="block font-semibold text-slate-700 mb-1.5">Active Labor Count</label>
                   <input
                     type="number"
+                    min="0"
                     placeholder="e.g. 45"
                     value={dprForm.laborCount}
                     onChange={(e) => setDprForm({ ...dprForm, laborCount: e.target.value })}
@@ -1790,6 +2771,36 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                   />
                 </div>
               </div>
+
+              {!isSimpleMode && data.businessProfile?.accountType !== "product_based" && (
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1.5">Weather / Shift</label>
+                    <select
+                      value={dprForm.weather}
+                      onChange={(e) => setDprForm({ ...dprForm, weather: e.target.value })}
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-slate-900"
+                    >
+                      <option value="Clear / 28°C">Clear / 28°C</option>
+                      <option value="Sunny / Hot (36°C)">Sunny / Hot (36°C)</option>
+                      <option value="Cloudy / Humid">Cloudy / Humid</option>
+                      <option value="Light Rain / Wet">Light Rain / Wet</option>
+                      <option value="Heavy Rain / Halted">Heavy Rain / Halted</option>
+                      <option value="Night Shift">Night Shift</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1.5">Logged By (Engineer)</label>
+                    <input
+                      type="text"
+                      placeholder="e.g. Er. Rahul Verma"
+                      value={dprForm.engineerName}
+                      onChange={(e) => setDprForm({ ...dprForm, engineerName: e.target.value })}
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
+                    />
+                  </div>
+                </div>
+              )}
 
               <div>
                 <label className="block font-semibold text-slate-700 mb-1.5">Work Completed Today *</label>
@@ -2034,7 +3045,10 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <form onSubmit={handleCreateCustomerOrder} className="mt-4 space-y-3.5 text-xs">
+            <form
+              onSubmit={(e) => handleCreateCustomerOrder(e, orderCart.length > 0 ? orderCart : undefined)}
+              className="mt-4 space-y-3.5 text-xs"
+            >
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">Fulfilling Shop / Warehouse</label>
@@ -2091,7 +3105,8 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                   <input
                     required
                     type="text"
-                    placeholder="e.g. Gupta Builders"
+                    list="dammerz-customer-list"
+                    placeholder="e.g. Gupta Traders / Walk-in"
                     value={orderForm.customerName}
                     onChange={(e) => setOrderForm({ ...orderForm, customerName: e.target.value })}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
@@ -2120,67 +3135,240 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                 />
               </div>
 
-              {data.inventory.length > 0 && (
+              {(data.inventory.length > 0 || (Boolean(handleQuickAddProduct) && data.businessProfile?.accountType === "product_based")) && (
                 <div className="p-3 rounded-xl bg-indigo-50/60 border border-indigo-200 space-y-2">
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
                     <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-800">
-                      Quick Pick from Stock (Auto-calculates amount)
+                      {data.inventory.length > 0
+                        ? "Add Products from Listing (Multi-Item Cart)"
+                        : "Product Listing (Optional — Add New Product)"}
                     </span>
-                    <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-indigo-900 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={orderForm.deductStock}
-                        onChange={(e) => setOrderForm({ ...orderForm, deductStock: e.target.checked })}
-                        className="rounded border-indigo-300"
-                      />
-                      <span>Reserve &amp; deduct stock</span>
-                    </label>
+                    <div className="flex items-center gap-2.5">
+                      {handleQuickAddProduct && (
+                        <button
+                          type="button"
+                          onClick={() => setQuickListOpen((v) => !v)}
+                          className="text-[11px] font-bold text-indigo-700 hover:underline"
+                        >
+                          {quickListOpen ? "Close Quick Add" : "+ Quick List Product"}
+                        </button>
+                      )}
+                      {data.inventory.length > 0 && (
+                        <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-indigo-900 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={orderForm.deductStock}
+                            onChange={(e) => setOrderForm({ ...orderForm, deductStock: e.target.checked })}
+                            className="rounded border-indigo-300"
+                          />
+                          <span>Deduct stock</span>
+                        </label>
+                      )}
+                    </div>
                   </div>
-                  <div className="grid grid-cols-3 gap-2">
-                    <div className="col-span-2">
-                      <ModernSelect
-                        value={orderForm.inventoryItemId}
+                  {quickListOpen && handleQuickAddProduct && (
+                    <div className="p-2.5 rounded-lg bg-white border border-indigo-200 grid grid-cols-12 gap-1.5 items-center">
+                      <input
+                        type="text"
+                        placeholder="New Product Name *"
+                        value={quickProdName}
+                        onChange={(e) => setQuickProdName(e.target.value)}
+                        className="col-span-5 px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-medium"
+                      />
+                      <input
+                        type="text"
+                        placeholder="Unit"
+                        value={quickProdUnit}
+                        onChange={(e) => setQuickProdUnit(e.target.value)}
+                        className="col-span-2 px-2 py-1.5 rounded-lg border border-slate-200 text-xs"
+                      />
+                      <input
+                        type="number"
+                        placeholder="Rate ₹"
+                        value={quickProdPrice}
+                        onChange={(e) => setQuickProdPrice(e.target.value)}
+                        className="col-span-2 px-2 py-1.5 rounded-lg border border-slate-200 text-xs font-bold"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!quickProdName.trim()) {
+                            showToast("Enter new product name first.");
+                            return;
+                          }
+                          const created = handleQuickAddProduct({
+                            name: quickProdName.trim(),
+                            category: "General Store",
+                            unit: quickProdUnit.trim() || "Pcs",
+                            unitCost: Number(quickProdPrice) || 0,
+                            currentStock: Number(quickProdStock) || 20,
+                          });
+                          if (created) {
+                            setOrderCart((prev) => {
+                              const nextCart = [
+                                ...prev,
+                                {
+                                  inventoryItemId: created.id,
+                                  name: created.name,
+                                  quantity: 1,
+                                  unit: created.unit,
+                                  unitPrice: created.unitCost,
+                                },
+                              ];
+                              setOrderForm((f) => ({
+                                ...f,
+                                inventoryItemId: "",
+                                quantity: "",
+                                itemsSummary: nextCart.map((c) => `${c.quantity} ${c.unit} ${c.name}`).join(" + "),
+                                totalAmount: String(Math.round(nextCart.reduce((s, c) => s + c.quantity * c.unitPrice, 0))),
+                              }));
+                              return nextCart;
+                            });
+                            setQuickProdName("");
+                            setQuickProdPrice("");
+                            setQuickListOpen(false);
+                          }
+                        }}
+                        className="col-span-3 px-2 py-1.5 rounded-lg bg-indigo-600 text-white font-bold text-[11px] hover:bg-indigo-700"
+                      >
+                        + Save &amp; Add
+                      </button>
+                    </div>
+                  )}
+                  {data.inventory.length > 0 && (
+                    <div className="grid grid-cols-12 gap-2">
+                      <div className="col-span-7">
+                        <ModernSelect
+                          value={orderForm.inventoryItemId}
+                          onChange={(e) => {
+                            const itemId = e.target.value;
+                            const picked = data.inventory.find((i) => String(i.id) === itemId);
+                            const q = Number(orderForm.quantity) || 1;
+                            setOrderForm((prev) => ({
+                              ...prev,
+                              inventoryItemId: itemId,
+                              quantity: picked ? String(q) : "",
+                              itemsSummary:
+                                orderCart.length === 0 && picked
+                                  ? `${q} ${picked.unit} ${picked.name}`
+                                  : prev.itemsSummary,
+                              totalAmount:
+                                orderCart.length === 0 && picked
+                                  ? String(Math.round(q * picked.unitCost))
+                                  : prev.totalAmount,
+                            }));
+                          }}
+                          className="w-full px-3 py-2 rounded-xl border border-indigo-200 bg-white text-xs font-semibold focus:outline-none"
+                        >
+                          <option value="">-- Pick Product from Catalog --</option>
+                          {data.inventory.map((item) => (
+                            <option key={item.id} value={String(item.id)}>
+                              {item.name} ({item.currentStock} {item.unit} • ₹{item.unitCost})
+                            </option>
+                          ))}
+                        </ModernSelect>
+                      </div>
+                      <input
+                        type="number"
+                        min="1"
+                        placeholder="Qty"
+                        value={orderForm.quantity}
                         onChange={(e) => {
-                          const itemId = e.target.value;
-                          const picked = data.inventory.find((i) => String(i.id) === itemId);
-                          const q = Number(orderForm.quantity) || 1;
+                          const qStr = e.target.value;
+                          const q = Number(qStr) || 0;
+                          const picked = data.inventory.find((i) => String(i.id) === orderForm.inventoryItemId);
                           setOrderForm((prev) => ({
                             ...prev,
-                            inventoryItemId: itemId,
-                            quantity: picked ? String(q) : "",
-                            itemsSummary: picked ? `${q} ${picked.unit} ${picked.name}` : prev.itemsSummary,
-                            totalAmount: picked ? String(q * picked.unitCost) : prev.totalAmount,
+                            quantity: qStr,
+                            itemsSummary:
+                              orderCart.length === 0 && picked && q > 0
+                                ? `${q} ${picked.unit} ${picked.name}`
+                                : prev.itemsSummary,
+                            totalAmount:
+                              orderCart.length === 0 && picked && q > 0
+                                ? String(Math.round(q * picked.unitCost))
+                                : prev.totalAmount,
                           }));
                         }}
-                        className="w-full px-3 py-2 rounded-xl border border-indigo-200 bg-white text-xs font-semibold focus:outline-none"
+                        className="col-span-2 px-2.5 py-2 rounded-xl border border-indigo-200 bg-white text-xs font-bold focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const picked = data.inventory.find((i) => String(i.id) === orderForm.inventoryItemId);
+                          const q = Math.max(1, Number(orderForm.quantity) || 1);
+                          if (!picked) {
+                            showToast("Select a product first.");
+                            return;
+                          }
+                          setOrderCart((prev) => {
+                            const existing = prev.find((c) => c.inventoryItemId === picked.id);
+                            const nextCart = existing
+                              ? prev.map((c) =>
+                                  c.inventoryItemId === picked.id ? { ...c, quantity: c.quantity + q } : c
+                                )
+                              : [
+                                  ...prev,
+                                  {
+                                    inventoryItemId: picked.id,
+                                    name: picked.name,
+                                    quantity: q,
+                                    unit: picked.unit,
+                                    unitPrice: picked.unitCost,
+                                  },
+                                ];
+                            setOrderForm((f) => ({
+                              ...f,
+                              inventoryItemId: "",
+                              quantity: "",
+                              itemsSummary: nextCart.map((c) => `${c.quantity} ${c.unit} ${c.name}`).join(" + "),
+                              totalAmount: String(Math.round(nextCart.reduce((s, c) => s + c.quantity * c.unitPrice, 0))),
+                            }));
+                            return nextCart;
+                          });
+                        }}
+                        className="col-span-3 px-2.5 py-2 rounded-xl bg-indigo-600 text-white font-bold hover:bg-indigo-700 flex items-center justify-center gap-1"
                       >
-                        <option value="">-- Optional: Pick Stock Item --</option>
-                        {data.inventory.map((item) => (
-                          <option key={item.id} value={String(item.id)}>
-                            {item.name} ({item.currentStock} {item.unit} • ₹{item.unitCost})
-                          </option>
-                        ))}
-                      </ModernSelect>
+                        <Plus className="w-3.5 h-3.5" /> Add
+                      </button>
                     </div>
-                    <input
-                      type="number"
-                      min="1"
-                      placeholder="Qty"
-                      value={orderForm.quantity}
-                      onChange={(e) => {
-                        const qStr = e.target.value;
-                        const q = Number(qStr) || 0;
-                        const picked = data.inventory.find((i) => String(i.id) === orderForm.inventoryItemId);
-                        setOrderForm((prev) => ({
-                          ...prev,
-                          quantity: qStr,
-                          itemsSummary: picked && q > 0 ? `${q} ${picked.unit} ${picked.name}` : prev.itemsSummary,
-                          totalAmount: picked && q > 0 ? String(q * picked.unitCost) : prev.totalAmount,
-                        }));
-                      }}
-                      className="px-3 py-2 rounded-xl border border-indigo-200 bg-white text-xs font-bold focus:outline-none"
-                    />
-                  </div>
+                  )}
+                  {orderCart.length > 0 && (
+                    <div className="space-y-1.5 pt-1">
+                      {orderCart.map((c) => (
+                        <div
+                          key={c.inventoryItemId}
+                          className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-white border border-indigo-100 text-[11px]"
+                        >
+                          <span className="font-semibold text-slate-800 truncate pr-2">
+                            {c.quantity} {c.unit} × {c.name}
+                          </span>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span className="font-bold text-indigo-700">
+                              ₹{Math.round(c.quantity * c.unitPrice).toLocaleString("en-IN")}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const next = orderCart.filter((x) => x.inventoryItemId !== c.inventoryItemId);
+                                setOrderCart(next);
+                                setOrderForm((f) => ({
+                                  ...f,
+                                  itemsSummary: next.map((x) => `${x.quantity} ${x.unit} ${x.name}`).join(" + "),
+                                  totalAmount: next.length
+                                    ? String(Math.round(next.reduce((s, x) => s + x.quantity * x.unitPrice, 0)))
+                                    : "",
+                                }));
+                              }}
+                              className="text-slate-400 hover:text-red-600"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -2258,32 +3446,54 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
         <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl border border-slate-200 max-w-lg w-full p-5 sm:p-6 shadow-2xl max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-              <h3 className="font-bold text-slate-950 text-base">New Counter POS Sale (GST Bill)</h3>
+              <h3 className="font-bold text-slate-950 text-base">
+                {isSimpleMode ? "New Counter Bill (Bikri Bill)" : "New Counter POS Sale (GST Bill)"}
+              </h3>
               <button onClick={() => setModalOpen("none")} className="p-1 text-slate-400 hover:text-slate-700">
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <form onSubmit={handleCreateShopSale} className="mt-4 space-y-3.5 text-xs">
+            <form
+              onSubmit={(e) => handleCreateShopSale(e, posCart.length > 0 ? posCart : undefined)}
+              className="mt-4 space-y-3.5 text-xs"
+            >
               <div>
-                <label className="block font-semibold text-slate-700 mb-1">Select Retail Outlet</label>
+                <label className="block font-semibold text-slate-700 mb-1">Select Outlet / Branch</label>
                 <ModernSelect
-                  value={posForm.shopId || (data.shops?.[0]?.id ? String(data.shops[0].id) : "")}
+                  value={
+                    posForm.shopId ||
+                    (data.shops?.[0]?.id
+                      ? String(data.shops[0].id)
+                      : data.warehouses?.[0]?.id
+                      ? String(data.warehouses[0].id)
+                      : "1")
+                  }
                   onChange={(e) => setPosForm({ ...posForm, shopId: e.target.value })}
                   className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-slate-900"
                 >
                   {(data.shops || []).map((s) => (
-                    <option key={s.id} value={s.id}>
+                    <option key={`pos-sh-${s.id}`} value={s.id}>
                       {s.name} ({s.code})
                     </option>
                   ))}
+                  {(data.shops || []).length === 0 &&
+                    (data.warehouses || []).map((w) => (
+                      <option key={`pos-wh-${w.id}`} value={w.id}>
+                        {w.name} ({w.code})
+                      </option>
+                    ))}
+                  {(data.shops || []).length === 0 && (data.warehouses || []).length === 0 && (
+                    <option value="1">Main Shop / Counter</option>
+                  )}
                 </ModernSelect>
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Customer / Contractor Name</label>
+                  <label className="block font-semibold text-slate-700 mb-1">Customer Name</label>
                   <input
                     type="text"
-                    placeholder="e.g. Ramesh Contractor"
+                    list="dammerz-customer-list"
+                    placeholder="e.g. Walk-In / Rajesh Kumar"
                     value={posForm.customerName}
                     onChange={(e) => setPosForm({ ...posForm, customerName: e.target.value })}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
@@ -2300,57 +3510,228 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                   />
                 </div>
               </div>
-              {/* Stock-Linked Auto-Price & Auto-Deduct Row */}
-              {data.inventory.length > 0 && (
+              {/* Multi-Item Stock-Linked POS Cart + Inline Quick Product Listing */}
+              {(data.inventory.length > 0 || (Boolean(handleQuickAddProduct) && data.businessProfile?.accountType === "product_based")) && (
                 <div className="p-3 rounded-xl bg-emerald-50/60 border border-emerald-200 space-y-2">
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-800 block">
-                    Quick Pick from Stock (Auto-calculates bill &amp; deducts stock)
-                  </span>
-                  <div className="grid grid-cols-3 gap-2">
-                    <div className="col-span-2">
-                      <ModernSelect
-                        value={posForm.inventoryItemId}
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-800">
+                      {data.inventory.length > 0
+                        ? "Pick Products from Listing (Auto-calculates & deducts)"
+                        : "Product Listing (Optional — Quick Add Product)"}
+                    </span>
+                    {handleQuickAddProduct && (
+                      <button
+                        type="button"
+                        onClick={() => setQuickListOpen((v) => !v)}
+                        className="text-[11px] font-bold text-emerald-700 hover:underline"
+                      >
+                        {quickListOpen ? "Close Quick Add" : "+ Quick List Product"}
+                      </button>
+                    )}
+                  </div>
+                  {quickListOpen && handleQuickAddProduct && (
+                    <div className="p-2.5 rounded-lg bg-white border border-emerald-200 grid grid-cols-12 gap-1.5 items-center">
+                      <input
+                        type="text"
+                        placeholder="New Product Name *"
+                        value={quickProdName}
+                        onChange={(e) => setQuickProdName(e.target.value)}
+                        className="col-span-5 px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-medium"
+                      />
+                      <input
+                        type="text"
+                        placeholder="Unit"
+                        value={quickProdUnit}
+                        onChange={(e) => setQuickProdUnit(e.target.value)}
+                        className="col-span-2 px-2 py-1.5 rounded-lg border border-slate-200 text-xs"
+                      />
+                      <input
+                        type="number"
+                        placeholder="Rate ₹"
+                        value={quickProdPrice}
+                        onChange={(e) => setQuickProdPrice(e.target.value)}
+                        className="col-span-2 px-2 py-1.5 rounded-lg border border-slate-200 text-xs font-bold"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!quickProdName.trim()) {
+                            showToast("Enter new product name first.");
+                            return;
+                          }
+                          const created = handleQuickAddProduct({
+                            name: quickProdName.trim(),
+                            category: "General Store",
+                            unit: quickProdUnit.trim() || "Pcs",
+                            unitCost: Number(quickProdPrice) || 0,
+                            currentStock: Number(quickProdStock) || 20,
+                          });
+                          if (created) {
+                            setPosCart((prev) => {
+                              const nextCart = [
+                                ...prev,
+                                {
+                                  inventoryItemId: created.id,
+                                  name: created.name,
+                                  quantity: 1,
+                                  unit: created.unit,
+                                  unitPrice: created.unitCost,
+                                },
+                              ];
+                              setPosForm((f) => ({
+                                ...f,
+                                inventoryItemId: "",
+                                quantity: "",
+                                itemsSummary: nextCart.map((c) => `${c.quantity} ${c.unit} ${c.name}`).join(" + "),
+                                totalAmount: String(Math.round(nextCart.reduce((s, c) => s + c.quantity * c.unitPrice, 0))),
+                              }));
+                              return nextCart;
+                            });
+                            setQuickProdName("");
+                            setQuickProdPrice("");
+                            setQuickListOpen(false);
+                          }
+                        }}
+                        className="col-span-3 px-2 py-1.5 rounded-lg bg-emerald-600 text-white font-bold text-[11px] hover:bg-emerald-700"
+                      >
+                        + Save &amp; Add
+                      </button>
+                    </div>
+                  )}
+                  {data.inventory.length > 0 && (
+                    <div className="grid grid-cols-12 gap-2">
+                      <div className="col-span-7">
+                        <ModernSelect
+                          value={posForm.inventoryItemId}
+                          onChange={(e) => {
+                            const itemId = e.target.value;
+                            const picked = data.inventory.find((i) => String(i.id) === itemId);
+                            const q = Number(posForm.quantity) || 1;
+                            setPosForm((prev) => ({
+                              ...prev,
+                              inventoryItemId: itemId,
+                              quantity: picked ? String(q) : "",
+                              itemsSummary:
+                                posCart.length === 0 && picked
+                                  ? `${q} ${picked.unit} ${picked.name}`
+                                  : prev.itemsSummary,
+                              totalAmount:
+                                posCart.length === 0 && picked
+                                  ? String(Math.round(q * picked.unitCost))
+                                  : prev.totalAmount,
+                            }));
+                          }}
+                          className="w-full px-3 py-2 rounded-xl border border-emerald-200 bg-white text-xs font-semibold focus:outline-none"
+                        >
+                          <option value="">-- Pick Product from Catalog --</option>
+                          {data.inventory.map((item) => (
+                            <option key={item.id} value={String(item.id)}>
+                              {item.name} ({item.currentStock} {item.unit} • ₹{item.unitCost})
+                            </option>
+                          ))}
+                        </ModernSelect>
+                      </div>
+                      <input
+                        type="number"
+                        min="1"
+                        placeholder="Qty"
+                        value={posForm.quantity}
                         onChange={(e) => {
-                          const itemId = e.target.value;
-                          const picked = data.inventory.find((i) => String(i.id) === itemId);
-                          const q = Number(posForm.quantity) || 1;
+                          const qStr = e.target.value;
+                          const q = Number(qStr) || 0;
+                          const picked = data.inventory.find((i) => String(i.id) === posForm.inventoryItemId);
                           setPosForm((prev) => ({
                             ...prev,
-                            inventoryItemId: itemId,
-                            quantity: picked ? String(q) : "",
-                            itemsSummary: picked ? `${q} ${picked.unit} ${picked.name}` : prev.itemsSummary,
-                            totalAmount: picked ? String(q * picked.unitCost) : prev.totalAmount,
+                            quantity: qStr,
+                            itemsSummary:
+                              posCart.length === 0 && picked && q > 0
+                                ? `${q} ${picked.unit} ${picked.name}`
+                                : prev.itemsSummary,
+                            totalAmount:
+                              posCart.length === 0 && picked && q > 0
+                                ? String(Math.round(q * picked.unitCost))
+                                : prev.totalAmount,
                           }));
                         }}
-                        className="w-full px-3 py-2 rounded-xl border border-emerald-200 bg-white text-xs font-semibold focus:outline-none"
+                        className="col-span-2 px-2.5 py-2 rounded-xl border border-emerald-200 bg-white text-xs font-bold focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const picked = data.inventory.find((i) => String(i.id) === posForm.inventoryItemId);
+                          const q = Math.max(1, Number(posForm.quantity) || 1);
+                          if (!picked) {
+                            showToast("Select a product first.");
+                            return;
+                          }
+                          setPosCart((prev) => {
+                            const existing = prev.find((c) => c.inventoryItemId === picked.id);
+                            const nextCart = existing
+                              ? prev.map((c) =>
+                                  c.inventoryItemId === picked.id ? { ...c, quantity: c.quantity + q } : c
+                                )
+                              : [
+                                  ...prev,
+                                  {
+                                    inventoryItemId: picked.id,
+                                    name: picked.name,
+                                    quantity: q,
+                                    unit: picked.unit,
+                                    unitPrice: picked.unitCost,
+                                  },
+                                ];
+                            setPosForm((f) => ({
+                              ...f,
+                              inventoryItemId: "",
+                              quantity: "",
+                              itemsSummary: nextCart.map((c) => `${c.quantity} ${c.unit} ${c.name}`).join(" + "),
+                              totalAmount: String(Math.round(nextCart.reduce((s, c) => s + c.quantity * c.unitPrice, 0))),
+                            }));
+                            return nextCart;
+                          });
+                        }}
+                        className="col-span-3 px-2.5 py-2 rounded-xl bg-emerald-600 text-white font-bold hover:bg-emerald-700 flex items-center justify-center gap-1"
                       >
-                        <option value="">-- Optional: Pick Stock Item --</option>
-                        {data.inventory.map((item) => (
-                          <option key={item.id} value={String(item.id)}>
-                            {item.name} ({item.currentStock} {item.unit} • ₹{item.unitCost})
-                          </option>
-                        ))}
-                      </ModernSelect>
+                        <Plus className="w-3.5 h-3.5" /> Add
+                      </button>
                     </div>
-                    <input
-                      type="number"
-                      min="1"
-                      placeholder="Qty"
-                      value={posForm.quantity}
-                      onChange={(e) => {
-                        const qStr = e.target.value;
-                        const q = Number(qStr) || 0;
-                        const picked = data.inventory.find((i) => String(i.id) === posForm.inventoryItemId);
-                        setPosForm((prev) => ({
-                          ...prev,
-                          quantity: qStr,
-                          itemsSummary: picked && q > 0 ? `${q} ${picked.unit} ${picked.name}` : prev.itemsSummary,
-                          totalAmount: picked && q > 0 ? String(q * picked.unitCost) : prev.totalAmount,
-                        }));
-                      }}
-                      className="px-3 py-2 rounded-xl border border-emerald-200 bg-white text-xs font-bold focus:outline-none"
-                    />
-                  </div>
+                  )}
+                  {posCart.length > 0 && (
+                    <div className="space-y-1.5 pt-1">
+                      {posCart.map((c) => (
+                        <div
+                          key={c.inventoryItemId}
+                          className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-white border border-emerald-100 text-[11px]"
+                        >
+                          <span className="font-semibold text-slate-800 truncate pr-2">
+                            {c.quantity} {c.unit} × {c.name}
+                          </span>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span className="font-bold text-emerald-700">
+                              ₹{Math.round(c.quantity * c.unitPrice).toLocaleString("en-IN")}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const next = posCart.filter((x) => x.inventoryItemId !== c.inventoryItemId);
+                                setPosCart(next);
+                                setPosForm((f) => ({
+                                  ...f,
+                                  itemsSummary: next.map((x) => `${x.quantity} ${x.unit} ${x.name}`).join(" + "),
+                                  totalAmount: next.length
+                                    ? String(Math.round(next.reduce((s, x) => s + x.quantity * x.unitPrice, 0)))
+                                    : "",
+                                }));
+                              }}
+                              className="text-slate-400 hover:text-red-600"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
               <div>
@@ -2358,7 +3739,7 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                 <input
                   required
                   type="text"
-                  placeholder="e.g. 40 Bags UltraTech Cement + 200kg Binding Wire"
+                  placeholder="e.g. 5 Pcs LED Bulbs + 2 Packets Cables"
                   value={posForm.itemsSummary}
                   onChange={(e) => setPosForm({ ...posForm, itemsSummary: e.target.value })}
                   className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
@@ -2429,7 +3810,11 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">To Destination Site / Shop</label>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    {!isSimpleMode && data.businessProfile?.accountType !== "product_based"
+                      ? "To Destination Site / Storehouse"
+                      : "To Destination Site / Shop"}
+                  </label>
                   <input
                     required
                     type="text"
@@ -2445,10 +3830,37 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                 <input
                   required
                   type="text"
+                  list="dammerz-inventory-datalist"
                   value={transferForm.itemName}
-                  onChange={(e) => setTransferForm({ ...transferForm, itemName: e.target.value })}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    const matched = (data.inventory || []).find(
+                      (i) => i.name.toLowerCase() === val.trim().toLowerCase()
+                    );
+                    setTransferForm({
+                      ...transferForm,
+                      itemName: val,
+                      ...(matched ? { unit: matched.unit } : {}),
+                    });
+                  }}
                   className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
                 />
+                {(() => {
+                  const srcMatch = (data.inventory || []).find(
+                    (i) =>
+                      i.name.toLowerCase() === transferForm.itemName.trim().toLowerCase() &&
+                      (i.warehouseName || i.siteName || "").toLowerCase() === transferForm.fromLocation.trim().toLowerCase()
+                  );
+                  if (!srcMatch) return null;
+                  const reqQty = Number(transferForm.quantity) || 0;
+                  const over = reqQty > srcMatch.currentStock;
+                  return (
+                    <p className={`mt-1 text-[11px] font-semibold ${over ? "text-rose-600" : "text-emerald-700"}`}>
+                      Available at {srcMatch.warehouseName || srcMatch.siteName}: {srcMatch.currentStock} {srcMatch.unit}
+                      {over ? " (Exceeds source balance!)" : ""}
+                    </p>
+                  );
+                })()}
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
@@ -2588,8 +4000,19 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                   <input
                     required
                     type="text"
+                    list="dammerz-inventory-datalist"
                     value={grnForm.itemName}
-                    onChange={(e) => setGrnForm({ ...grnForm, itemName: e.target.value })}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      const matched = (data.inventory || []).find(
+                        (i) => i.name.toLowerCase() === val.trim().toLowerCase()
+                      );
+                      setGrnForm({
+                        ...grnForm,
+                        itemName: val,
+                        ...(matched ? { unit: matched.unit } : {}),
+                      });
+                    }}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
                   />
                 </div>
@@ -2665,13 +4088,26 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                   <input
                     required
                     type="text"
+                    list="dammerz-inventory-datalist"
                     value={issueForm.itemName}
-                    onChange={(e) => setIssueForm({ ...issueForm, itemName: e.target.value })}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      const matched = (data.inventory || []).find(
+                        (i) => i.name.toLowerCase() === val.trim().toLowerCase()
+                      );
+                      setIssueForm({
+                        ...issueForm,
+                        itemName: val,
+                        ...(matched ? { unit: matched.unit } : {}),
+                      });
+                    }}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Quantity *</label>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    Quantity ({issueForm.unit || "Units"}) *
+                  </label>
                   <input
                     required
                     type="number"
@@ -2682,6 +4118,22 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                   />
                 </div>
               </div>
+              {(() => {
+                const srcMatch = (data.inventory || []).find(
+                  (i) =>
+                    i.name.toLowerCase() === issueForm.itemName.trim().toLowerCase() &&
+                    (i.warehouseName || i.siteName || "").toLowerCase() === issueForm.location.trim().toLowerCase()
+                );
+                if (!srcMatch) return null;
+                const reqQty = Number(issueForm.quantity) || 0;
+                const over = reqQty > srcMatch.currentStock;
+                return (
+                  <p className={`text-[11px] font-semibold ${over ? "text-rose-600" : "text-emerald-700"}`}>
+                    In stock at {srcMatch.warehouseName || srcMatch.siteName}: {srcMatch.currentStock} {srcMatch.unit}
+                    {over ? " (Exceeds available stock!)" : ""}
+                  </p>
+                );
+              })()}
               <div className="pt-3 flex justify-end gap-2">
                 <button type="button" onClick={() => setModalOpen("none")} className="px-4 py-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 font-semibold">
                   Cancel
@@ -2698,9 +4150,9 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
       {/* MODAL: PRINTABLE RETAIL POS GST BILL RECEIPT */}
       {selectedShopBillForPrint && (
         <div className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl border border-slate-200 max-w-md w-full p-6 shadow-2xl">
+          <div className="bg-white rounded-2xl border border-slate-200 max-w-md w-full p-5 sm:p-6 shadow-2xl max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-3 border-b border-slate-200 print:hidden">
-              <h3 className="font-bold text-slate-900 text-sm">POS Counter GST Receipt</h3>
+              <h3 className="font-bold text-slate-900 text-sm">POS Counter {isSimpleMode ? "Receipt" : "GST Receipt"}</h3>
               <button onClick={() => setSelectedShopBillForPrint(null)} className="p-1 text-slate-400 hover:text-slate-700">
                 <X className="w-5 h-5" />
               </button>
@@ -2708,8 +4160,12 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
             <div className="mt-4 p-4 border border-dashed border-slate-300 rounded-xl bg-slate-50/50 font-mono text-xs text-slate-800 space-y-3">
               <div className="text-center border-b border-dashed border-slate-300 pb-3">
                 <div className="font-extrabold text-sm text-slate-950 uppercase">{selectedShopBillForPrint.shopName}</div>
-                <div className="text-[11px] text-slate-500">TAX INVOICE / COUNTER POS BILL</div>
-                <div className="text-[10px] text-slate-500 mt-0.5">GSTIN: 07AABCU9603R1ZM</div>
+                <div className="text-[11px] text-slate-500">
+                  {selectedShopBillForPrint.taxGst > 0 ? "TAX INVOICE / COUNTER POS BILL" : "COUNTER POS BILL / CASH MEMO"}
+                </div>
+                {data.businessProfile?.gstin && (
+                  <div className="text-[10px] text-slate-500 mt-0.5">GSTIN: {data.businessProfile.gstin}</div>
+                )}
               </div>
               <div className="flex justify-between text-[11px]">
                 <span>Bill No: <strong>{selectedShopBillForPrint.billNumber}</strong></span>
@@ -2721,28 +4177,55 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
               </div>
               <div className="border-t border-b border-dashed border-slate-300 py-2.5">
                 <div className="font-bold text-slate-900 mb-1">Items Description:</div>
-                <div className="text-slate-700">{selectedShopBillForPrint.itemsSummary}</div>
+                {selectedShopBillForPrint.lineItems && selectedShopBillForPrint.lineItems.length > 0 ? (
+                  <div className="space-y-1 text-[11px]">
+                    {selectedShopBillForPrint.lineItems.map((li, idx) => (
+                      <div key={idx} className="flex justify-between gap-2 text-slate-700">
+                        <span>
+                          {li.quantity} {li.unit} × {li.name}
+                        </span>
+                        <span className="font-semibold text-slate-900 shrink-0">
+                          ₹{Math.round(li.quantity * li.unitPrice).toLocaleString("en-IN")}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="text-slate-700">{selectedShopBillForPrint.itemsSummary}</div>
+                )}
               </div>
               <div className="space-y-1 text-[11px]">
-                <div className="flex justify-between">
-                  <span>Taxable Value:</span>
-                  <span>₹{(selectedShopBillForPrint.totalAmount - selectedShopBillForPrint.taxGst).toLocaleString("en-IN")}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span>CGST (9%) + SGST (9%):</span>
-                  <span>₹{selectedShopBillForPrint.taxGst.toLocaleString("en-IN")}</span>
-                </div>
+                {selectedShopBillForPrint.taxGst > 0 && (
+                  <>
+                    <div className="flex justify-between">
+                      <span>Taxable Value:</span>
+                      <span>₹{(selectedShopBillForPrint.totalAmount - selectedShopBillForPrint.taxGst).toLocaleString("en-IN")}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span>CGST (9%) + SGST (9%):</span>
+                      <span>₹{selectedShopBillForPrint.taxGst.toLocaleString("en-IN")}</span>
+                    </div>
+                  </>
+                )}
                 <div className="flex justify-between text-sm font-extrabold text-slate-950 border-t border-slate-300 pt-1.5 mt-1">
                   <span>NET PAYABLE:</span>
                   <span>₹{selectedShopBillForPrint.totalAmount.toLocaleString("en-IN")}</span>
                 </div>
-                <div className="flex justify-between text-[11px] text-emerald-700 font-bold pt-1">
+                <div
+                  className={`flex justify-between text-[11px] font-bold pt-1 ${
+                    selectedShopBillForPrint.paymentMode === "CREDIT" ? "text-amber-700" : "text-emerald-700"
+                  }`}
+                >
                   <span>Payment Mode:</span>
-                  <span>{selectedShopBillForPrint.paymentMode} (PAID)</span>
+                  <span>
+                    {selectedShopBillForPrint.paymentMode === "CREDIT"
+                      ? "CREDIT (UDHAR / UNPAID)"
+                      : `${selectedShopBillForPrint.paymentMode} (PAID)`}
+                  </span>
                 </div>
               </div>
               <div className="text-center text-[10px] text-slate-400 pt-2 border-t border-dashed border-slate-300">
-                Thank you for doing business with Dammerz!
+                Thank you for doing business with {data.businessProfile?.companyName || selectedShopBillForPrint.shopName}!
               </div>
             </div>
             <div className="mt-4 flex flex-wrap justify-end gap-2 print:hidden">
@@ -2752,17 +4235,28 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
               >
                 Close
               </button>
-              <a
-                href={`https://wa.me/${(selectedShopBillForPrint.customerPhone || "").replace(/\D/g, "")}?text=${encodeURIComponent(
-                  `*${selectedShopBillForPrint.shopName}*\nBill No: ${selectedShopBillForPrint.billNumber}\nDate: ${selectedShopBillForPrint.date}\nItems: ${selectedShopBillForPrint.itemsSummary}\nGST (18%): ₹${selectedShopBillForPrint.taxGst.toLocaleString("en-IN")}\n*Total Paid (${selectedShopBillForPrint.paymentMode}): ₹${selectedShopBillForPrint.totalAmount.toLocaleString("en-IN")}*\nThank you for your business!`
-                )}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 shadow-sm"
-              >
-                <Smartphone className="w-3.5 h-3.5" />
-                <span>Send on WhatsApp</span>
-              </a>
+              {(() => {
+                const rawDigits = (selectedShopBillForPrint.customerPhone || "").replace(/\D/g, "");
+                const waPhone = rawDigits.length === 10 ? `91${rawDigits}` : rawDigits;
+                const statusWord = selectedShopBillForPrint.paymentMode === "CREDIT" ? "Credit / Udhar" : `Paid (${selectedShopBillForPrint.paymentMode})`;
+                const gstLine =
+                  selectedShopBillForPrint.taxGst > 0
+                    ? `\nGST (18%): ₹${selectedShopBillForPrint.taxGst.toLocaleString("en-IN")}`
+                    : "";
+                return (
+                  <a
+                    href={`https://wa.me/${waPhone}?text=${encodeURIComponent(
+                      `*${selectedShopBillForPrint.shopName}*\nBill No: ${selectedShopBillForPrint.billNumber}\nDate: ${selectedShopBillForPrint.date}\nItems: ${selectedShopBillForPrint.itemsSummary}${gstLine}\n*Total (${statusWord}): ₹${selectedShopBillForPrint.totalAmount.toLocaleString("en-IN")}*\nThank you for your business!`
+                    )}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 shadow-sm"
+                  >
+                    <Smartphone className="w-3.5 h-3.5" />
+                    <span>Send on WhatsApp</span>
+                  </a>
+                );
+              })()}
               <button
                 onClick={() => window.print()}
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 shadow-sm"
@@ -2786,6 +4280,48 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
               </button>
             </div>
             <form onSubmit={handleCreateUser} className="mt-4 space-y-3.5 text-xs">
+              {data.staff.length > 0 && (
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    Prefill from Onboarded Employee (Optional)
+                  </label>
+                  <select
+                    value={userStaffPickId}
+                    onChange={(e) => {
+                      const id = e.target.value;
+                      setUserStaffPickId(id);
+                      const picked = data.staff.find((st) => String(st.id) === id);
+                      if (picked) {
+                        const slug = picked.name
+                          .toLowerCase()
+                          .replace(/[^a-z0-9]+/g, ".")
+                          .replace(/(^\.|\.$)/g, "");
+                        setUserForm((prev) => ({
+                          ...prev,
+                          name: picked.name,
+                          phone: picked.phone || prev.phone,
+                          assignedSite: picked.siteName || prev.assignedSite,
+                          username: picked.email || (slug ? `${slug}@dammerz.in` : prev.username),
+                          password: prev.password || `Dmr@${Math.floor(1000 + Math.random() * 9000)}`,
+                          role: picked.trade.toLowerCase().includes("manager")
+                            ? "project_manager"
+                            : picked.trade.toLowerCase().includes("engineer")
+                              ? "site_engineer"
+                              : "supervisor",
+                        }));
+                      }
+                    }}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white font-semibold"
+                  >
+                    <option value="">-- Select Employee to Auto-Fill --</option>
+                    {data.staff.map((st) => (
+                      <option key={st.id} value={String(st.id)}>
+                        {st.name} ({st.trade} · {st.siteName})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
               <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-medium">
                 Staff logins (Supervisor, Site Engineer, Project Manager, Manager) are automatically restricted from approving requests or creating new logins.
               </div>
@@ -2829,14 +4365,25 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Password *</label>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="font-semibold text-slate-700">Password *</label>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setUserForm({ ...userForm, password: `Dmr@${Math.floor(1000 + Math.random() * 9000)}` })
+                      }
+                      className="text-[11px] font-bold text-indigo-700 hover:underline cursor-pointer"
+                    >
+                      Generate
+                    </button>
+                  </div>
                   <input
                     required
                     type="text"
                     placeholder="Set login password"
                     value={userForm.password}
                     onChange={(e) => setUserForm({ ...userForm, password: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900 font-mono"
                   />
                 </div>
               </div>
@@ -2916,25 +4463,44 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
               onSubmit={async (e) => {
                 e.preventDefault();
                 setProfileConfirmError("");
-                try {
-                  const res = await fetch("/api/auth/login", {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({
-                      username: currentUser?.username || defaultOwnerAccount.username,
-                      password: profileConfirmPassword,
-                      workspaceId,
-                      fallbackUsers: data.users || [defaultOwnerAccount],
-                    }),
-                  });
-                  const authCheck = await res.json();
-                  if (!res.ok || !authCheck.success) {
-                    setProfileConfirmError("Incorrect Owner password. Changes were not saved.");
+                const isFederatedSession = authMethod === "google" || authMethod === "payu";
+                if (isFederatedSession) {
+                  const expectedEmail = (currentUser?.username || "").trim().toLowerCase();
+                  if (!expectedEmail || profileConfirmPassword.trim().toLowerCase() !== expectedEmail) {
+                    setProfileConfirmError(`Please type your signed-in Owner email (${expectedEmail}) to confirm changes.`);
                     return;
                   }
-                } catch {
-                  setProfileConfirmError("Unable to verify Owner password.");
-                  return;
+                  try {
+                    const sessRes = await fetch("/api/auth/session", { cache: "no-store", credentials: "include" });
+                    if (sessRes.ok) {
+                      const sessJson = await sessRes.json();
+                      if (!sessJson.authenticated || sessJson.user?.role !== "owner") {
+                        setProfileConfirmError("Owner session expired. Please sign in again.");
+                        return;
+                      }
+                    }
+                  } catch { }
+                } else {
+                  try {
+                    const res = await fetch("/api/auth/login", {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({
+                        username: currentUser?.username || defaultOwnerAccount.username,
+                        password: profileConfirmPassword,
+                        workspaceId,
+                        fallbackUsers: data.users || [defaultOwnerAccount],
+                      }),
+                    });
+                    const authCheck = await res.json();
+                    if (!res.ok || !authCheck.success) {
+                      setProfileConfirmError("Incorrect Owner password. Changes were not saved.");
+                      return;
+                    }
+                  } catch {
+                    setProfileConfirmError("Unable to verify Owner password.");
+                    return;
+                  }
                 }
                 const finalized: BusinessProfile = {
                   ...profileDraft,
@@ -3129,16 +4695,24 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                 </div>
               </div>
 
-              {/* Owner Confirmation Password */}
+              {/* Owner Confirmation (Password or Email for Google/PayU sessions) */}
               <div className="p-3.5 rounded-xl bg-amber-50/70 border border-amber-200 space-y-2">
                 <label className="flex items-center gap-1.5 font-bold text-amber-950">
                   <KeyRound className="w-3.5 h-3.5 text-amber-700" />
-                  <span>Owner Confirmation Password Required *</span>
+                  <span>
+                    {authMethod === "google" || authMethod === "payu"
+                      ? `Type Owner Email (${currentUser?.username}) to Confirm *`
+                      : "Owner Confirmation Password Required *"}
+                  </span>
                 </label>
                 <input
-                  type="password"
+                  type={authMethod === "google" || authMethod === "payu" ? "email" : "password"}
                   required
-                  placeholder="Enter Owner login password to confirm changes"
+                  placeholder={
+                    authMethod === "google" || authMethod === "payu"
+                      ? currentUser?.username || "Enter Owner email to confirm"
+                      : "Enter Owner login password to confirm changes"
+                  }
                   value={profileConfirmPassword}
                   onChange={(e) => {
                     setProfileConfirmPassword(e.target.value);
@@ -3631,14 +5205,48 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Branch / Location</label>
-                  <input
-                    type="text"
-                    placeholder="Main Shop / Godown"
-                    value={expBranchName}
-                    onChange={(e) => setExpBranchName(e.target.value)}
-                    className="w-full px-3 py-2.5 rounded-xl border border-slate-200"
-                  />
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    {data.businessProfile?.accountType === "product_based" ? "Branch / Shop" : "Assign to Site / Project"}
+                  </label>
+                  {data.businessProfile?.accountType !== "product_based" && data.sites.length > 0 ? (
+                    <select
+                      value={expBranchName}
+                      onChange={(e) => setExpBranchName(e.target.value)}
+                      className="w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-white font-semibold"
+                    >
+                      <option value="">General / Head Office</option>
+                      {data.sites.map((s) => (
+                        <option key={s.id} value={s.name}>
+                          {s.name} ({s.code})
+                        </option>
+                      ))}
+                    </select>
+                  ) : data.businessProfile?.accountType === "product_based" && (data.shops || []).length > 0 ? (
+                    <select
+                      value={expBranchName}
+                      onChange={(e) => setExpBranchName(e.target.value)}
+                      className="w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-white font-semibold"
+                    >
+                      <option value="">Main Business / General</option>
+                      {(data.shops || []).map((sh) => (
+                        <option key={sh.id} value={sh.name}>
+                          {sh.name} ({sh.code})
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <input
+                      type="text"
+                      placeholder={
+                        data.businessProfile?.accountType === "product_based"
+                          ? "Main Shop / Godown"
+                          : "Main Site / Office"
+                      }
+                      value={expBranchName}
+                      onChange={(e) => setExpBranchName(e.target.value)}
+                      className="w-full px-3 py-2.5 rounded-xl border border-slate-200"
+                    />
+                  )}
                 </div>
               </div>
               <div className="pt-2 flex justify-end gap-2">
@@ -3664,7 +5272,7 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
       {/* MODAL: QUOTATION / PRICE ESTIMATE */}
       {modalOpen === "quotation" && (
         <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl border border-slate-200 max-w-lg w-full p-6 shadow-2xl">
+          <div className="bg-white rounded-2xl border border-slate-200 max-w-lg w-full p-5 sm:p-6 shadow-2xl max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <div>
                 <h3 className="font-bold text-slate-950 text-base">
@@ -4070,24 +5678,159 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
         </div>
       )}
 
-      {/* Mobile Floating Quick-Create Action Button (FAB) */}
-      <button
-        type="button"
-        onClick={() =>
-          setModalOpen(data.businessProfile?.accountType === "product_based" ? "pos_bill" : "sale")
-        }
-        title={data.businessProfile?.accountType === "product_based" ? "New POS Bill" : "New Sale"}
-        className="md:hidden fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] right-4 z-40 w-12 h-12 rounded-2xl bg-slate-900 text-white shadow-xl border border-slate-700/60 flex items-center justify-center hover:bg-slate-800 active:scale-95 transition"
-      >
-        <Plus className="w-5 h-5" />
-      </button>
+      {/* MODAL: RECEIVE CUSTOMER UDHAR PAYMENT (JAMA) */}
+      {modalOpen === "customer_payment" && (
+        <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-slate-200 max-w-md w-full p-5 sm:p-6 shadow-2xl max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+              <div>
+                <h3 className="font-bold text-slate-950 text-base">
+                  {isSimpleMode ? "Receive Customer Payment (Udhar Jama)" : "Record Customer Payment"}
+                </h3>
+                <p className="text-[11px] text-slate-500">
+                  Settle partial installment or full due balance against pending invoices &amp; Khata bills
+                </p>
+              </div>
+              <button onClick={() => setModalOpen("none")} className="p-1 text-slate-400 hover:text-slate-700">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const amt = Math.abs(Number(custPayAmt) || 0);
+                if (!custPayName.trim() || amt <= 0) {
+                  showToast("Select a customer and enter payment amount.");
+                  return;
+                }
+                handleReceiveCustomerPayment?.({
+                  customerName: custPayName.trim(),
+                  amount: amt,
+                  paymentMode: custPayMode,
+                });
+              }}
+              className="mt-4 space-y-3.5 text-xs"
+            >
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Customer with Pending Due *</label>
+                <select
+                  required
+                  value={custPayName}
+                  onChange={(e) => {
+                    const name = e.target.value;
+                    setCustPayName(name);
+                    const matched = customerUdharParties.find((c) => c.name === name);
+                    if (matched) setCustPayAmt(String(Math.max(0, Math.round(matched.dueAmount))));
+                  }}
+                  className="w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-white font-semibold"
+                >
+                  {customerUdharParties.filter((c) => c.dueAmount > 0).length === 0 && !selectedCustomerForPay?.name ? (
+                    <option value="">All customers are settled!</option>
+                  ) : (
+                    <>
+                      <option value="">-- Select Customer --</option>
+                      {customerUdharParties
+                        .filter((c) => c.dueAmount > 0 || c.name === custPayName)
+                        .map((c) => (
+                          <option key={c.name} value={c.name}>
+                            {c.name} (Due: ₹{c.dueAmount.toLocaleString("en-IN")})
+                          </option>
+                        ))}
+                    </>
+                  )}
+                </select>
+              </div>
+
+              {(() => {
+                const picked = customerUdharParties.find(
+                  (c) => c.name.toLowerCase() === custPayName.trim().toLowerCase()
+                );
+                if (!picked) return null;
+                return (
+                  <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-between">
+                    <div>
+                      <span className="text-[10px] text-amber-800 uppercase font-bold block">Total Pending Due</span>
+                      <b className="text-base text-red-700 font-extrabold">
+                        ₹{picked.dueAmount.toLocaleString("en-IN")}
+                      </b>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setCustPayAmt(String(Math.max(0, Math.round(picked.dueAmount))))}
+                      className="px-3 py-1.5 rounded-lg bg-white border border-amber-300 text-amber-900 font-bold hover:bg-amber-100"
+                    >
+                      Collect Full ₹{picked.dueAmount.toLocaleString("en-IN")}
+                    </button>
+                  </div>
+                );
+              })()}
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Amount Received (₹) *</label>
+                  <input
+                    type="number"
+                    required
+                    min="1"
+                    value={custPayAmt}
+                    onChange={(e) => setCustPayAmt(e.target.value)}
+                    className="w-full px-3 py-2.5 rounded-xl border border-slate-200 font-bold text-slate-950"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Received Via</label>
+                  <select
+                    value={custPayMode}
+                    onChange={(e) => setCustPayMode(e.target.value as "UPI" | "CASH" | "BANK")}
+                    className="w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-white font-semibold"
+                  >
+                    <option value="UPI">UPI (GPay / PhonePe)</option>
+                    <option value="CASH">Cash Counter</option>
+                    <option value="BANK">Bank Transfer / Cheque</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="pt-2 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setModalOpen("none")}
+                  className="px-4 py-2 rounded-xl border border-slate-200 text-slate-600 font-semibold"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2 rounded-xl bg-emerald-600 text-white font-bold hover:bg-emerald-700 shadow-sm"
+                >
+                  {isSimpleMode ? "Save Payment (Jama)" : "Record Payment"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Mobile Floating Quick-Create Action Button (hidden on chat/WhatsApp screens so Send isn't blocked) */}
+      {activeView !== "ai_chat" && activeView !== "whatsapp" && (
+        <button
+          type="button"
+          onClick={() =>
+            setModalOpen(data.businessProfile?.accountType === "product_based" ? "pos_bill" : "sale")
+          }
+          title={data.businessProfile?.accountType === "product_based" ? "New POS Bill" : "New Sale"}
+          className="md:hidden fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] right-4 z-40 w-12 h-12 rounded-2xl bg-slate-900 text-white shadow-xl border border-slate-700/60 flex items-center justify-center hover:bg-slate-800 active:scale-95 transition"
+        >
+          <Plus className="w-5 h-5" />
+        </button>
+      )}
 
       {/* Fixed Mobile App Bottom Tab Bar */}
-      <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-xl border-t border-slate-200/90 px-2 pt-1.5 pb-[calc(0.375rem+env(safe-area-inset-bottom))] flex items-center justify-around shadow-[0_-6px_24px_rgba(15,23,42,0.08)]">
+      <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-xl border-t border-slate-200/90 px-1.5 pt-1.5 pb-[calc(0.375rem+env(safe-area-inset-bottom))] flex items-center justify-between shadow-[0_-6px_24px_rgba(15,23,42,0.08)]">
         <button
           type="button"
           onClick={() => setActiveView("overview")}
-          className={`flex flex-col items-center gap-0.5 px-3 py-1.5 rounded-2xl text-[10px] font-bold transition active:scale-95 ${activeView === "overview" ? "text-white bg-slate-900 shadow-xs" : "text-slate-500 hover:text-slate-900"
+          className={`flex flex-col items-center gap-0.5 px-2 py-1.5 rounded-2xl text-[9.5px] font-bold transition active:scale-95 ${activeView === "overview" ? "text-white bg-slate-900 shadow-xs" : "text-slate-500 hover:text-slate-900"
             }`}
         >
           <LayoutDashboard className="w-4 h-4" />
@@ -4096,7 +5839,7 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
         <button
           type="button"
           onClick={() => setActiveView(data.businessProfile?.accountType === "product_based" ? "shops" : "sites")}
-          className={`flex flex-col items-center gap-0.5 px-3 py-1.5 rounded-2xl text-[10px] font-bold transition active:scale-95 ${activeView === "shops" || activeView === "sites" ? "text-white bg-slate-900 shadow-xs" : "text-slate-500 hover:text-slate-900"
+          className={`flex flex-col items-center gap-0.5 px-2 py-1.5 rounded-2xl text-[9.5px] font-bold transition active:scale-95 ${activeView === "shops" || activeView === "sites" ? "text-white bg-slate-900 shadow-xs" : "text-slate-500 hover:text-slate-900"
             }`}
         >
           {data.businessProfile?.accountType === "product_based" ? (
@@ -4113,31 +5856,40 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
         <button
           type="button"
           onClick={() => setActiveView("inventory")}
-          className={`flex flex-col items-center gap-0.5 px-3 py-1.5 rounded-2xl text-[10px] font-bold transition active:scale-95 ${activeView === "inventory" ? "text-white bg-slate-900 shadow-xs" : "text-slate-500 hover:text-slate-900"
+          className={`flex flex-col items-center gap-0.5 px-2 py-1.5 rounded-2xl text-[9.5px] font-bold transition active:scale-95 ${activeView === "inventory" ? "text-white bg-slate-900 shadow-xs" : "text-slate-500 hover:text-slate-900"
             }`}
         >
           <Warehouse className="w-4 h-4" />
-          <span>Stock</span>
+          <span>{data.businessProfile?.accountType === "product_based" ? "Products" : "Stock"}</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveView("sales")}
+          className={`flex flex-col items-center gap-0.5 px-2 py-1.5 rounded-2xl text-[9.5px] font-bold transition active:scale-95 ${activeView === "sales" ? "text-white bg-emerald-700 shadow-xs" : "text-slate-500 hover:text-slate-900"
+            }`}
+        >
+          <Receipt className="w-4 h-4" />
+          <span>{isSimpleMode ? "Bikri" : "Sales"}</span>
         </button>
         <button
           type="button"
           onClick={() => setActiveView("ai_chat")}
-          className={`flex flex-col items-center gap-0.5 px-3 py-1.5 rounded-2xl text-[10px] font-bold transition active:scale-95 ${activeView === "ai_chat" ? "text-white bg-indigo-600 shadow-xs" : "text-slate-500 hover:text-slate-900"
+          className={`flex flex-col items-center gap-0.5 px-2 py-1.5 rounded-2xl text-[9.5px] font-bold transition active:scale-95 ${activeView === "ai_chat" ? "text-white bg-indigo-600 shadow-xs" : "text-slate-500 hover:text-slate-900"
             }`}
         >
           <Bot className="w-4 h-4" />
-          <span>AI Chat</span>
+          <span>AI</span>
         </button>
         <button
           type="button"
           onClick={() => setActiveView("approvals")}
-          className={`relative flex flex-col items-center gap-0.5 px-3 py-1.5 rounded-2xl text-[10px] font-bold transition active:scale-95 ${activeView === "approvals" ? "text-white bg-amber-600 shadow-xs" : "text-slate-500 hover:text-slate-900"
+          className={`relative flex flex-col items-center gap-0.5 px-2 py-1.5 rounded-2xl text-[9.5px] font-bold transition active:scale-95 ${activeView === "approvals" ? "text-white bg-amber-600 shadow-xs" : "text-slate-500 hover:text-slate-900"
             }`}
         >
           <ShieldAlert className="w-4 h-4" />
           <span>Approvals</span>
           {pendingApprovalsCount > 0 && (
-            <span className={`absolute top-0.5 right-1.5 min-w-[16px] h-4 px-1 rounded-full text-[9px] flex items-center justify-center font-extrabold ${activeView === "approvals" ? "bg-white text-amber-700" : "bg-amber-600 text-white"
+            <span className={`absolute top-0.5 right-1 min-w-[15px] h-3.5 px-1 rounded-full text-[9px] flex items-center justify-center font-extrabold ${activeView === "approvals" ? "bg-white text-amber-700" : "bg-amber-600 text-white"
               }`}>
               {pendingApprovalsCount}
             </span>

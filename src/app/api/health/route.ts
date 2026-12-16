@@ -1,5 +1,8 @@
 import { NextResponse } from "next/server";
 import { sql } from "@/lib/db";
+import { payu } from "@/lib/payu";
+
+export const dynamic = "force-dynamic";
 
 export async function GET() {
   let dbConnected = false;
@@ -19,19 +22,19 @@ export async function GET() {
     !process.env.WHATSAPP_TOKEN?.includes("TEST_") &&
     Boolean(process.env.WHATSAPP_PHONE_NUMBER_ID) &&
     !process.env.WHATSAPP_PHONE_NUMBER_ID?.includes("TEST_");
-  const payuLive =
-    Boolean(process.env.PAYU_MERCHANT_KEY) &&
-    !process.env.PAYU_MERCHANT_KEY?.includes("TEST_") &&
-    process.env.PAYU_ENV === "prod";
+  const payuLive = payu.isConfigured() && !payu.isTestEnv();
 
-  return NextResponse.json({
-    status: "ok",
-    timestamp: new Date().toISOString(),
-    services: {
-      postgresql: dbConnected ? "connected" : "offline_fallback",
-      geminiAi: geminiConfigured ? "live" : "fallback",
-      whatsappCloud: whatsappLive ? "meta_live" : "sandbox",
-      payuGateway: payuLive ? "production" : "test_sandbox",
+  return NextResponse.json(
+    {
+      status: "ok",
+      timestamp: new Date().toISOString(),
+      services: {
+        postgresql: dbConnected ? "connected" : "offline_fallback",
+        geminiAi: geminiConfigured ? "live" : "fallback",
+        whatsappCloud: whatsappLive ? "meta_live" : "sandbox",
+        payuGateway: payuLive ? "production" : payu.isConfigured() ? "test_mode" : "test_sandbox",
+      },
     },
-  });
+    { headers: { "Cache-Control": "no-store, no-cache, must-revalidate" } }
+  );
 }

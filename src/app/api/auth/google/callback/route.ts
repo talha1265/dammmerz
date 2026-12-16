@@ -1,14 +1,27 @@
 import { NextRequest, NextResponse } from "next/server";
 import { findWorkspaceByEmail, loadWorkspaceState } from "@/lib/db/workspace-store";
 import { defaultOwnerAccount, sampleTemplateState, productTemplateState, UserAccount } from "@/lib/data/mock-db";
-import { SESSION_COOKIE_NAME, signGoogleSignupToken, signSessionToken } from "@/lib/auth";
+import { SESSION_COOKIE_NAME, signGoogleSignupToken, signSessionToken, verifyOAuthState } from "@/lib/auth";
+
+function resolveSafeOrigin(req: NextRequest): string {
+  const configured = (process.env.NEXT_PUBLIC_BASE_URL || "").trim();
+  const rawHost = req.headers.get("x-forwarded-host") || req.headers.get("host") || "";
+  const safeHost = /^[a-zA-Z0-9.-]+(:\d+)?$/.test(rawHost) ? rawHost : "";
+  const proto = req.headers.get("x-forwarded-proto") === "https" ? "https" : "http";
+  if (safeHost) return `${proto}://${safeHost}`;
+  return req.nextUrl.origin || configured || "http://localhost:3000";
+}
+
+function sanitizeInternalNext(rawNext: string | undefined): string {
+  if (!rawNext) return "";
+  if (/^\/(?!\/)/.test(rawNext) && !rawNext.includes("://")) {
+    return rawNext;
+  }
+  return "";
+}
 
 export async function GET(req: NextRequest) {
-  const forwardedHost = req.headers.get("x-forwarded-host");
-  const forwardedProto = req.headers.get("x-forwarded-proto") || "https";
-  const origin = forwardedHost
-    ? `${forwardedProto}://${forwardedHost}`
-    : req.nextUrl.origin || process.env.NEXT_PUBLIC_BASE_URL || "http://localhost:3000";
+  const origin = resolveSafeOrigin(req);
   const code = req.nextUrl.searchParams.get("code");
   const rawState = req.nextUrl.searchParams.get("state");
   const clientId = (process.env.GOOGLE_CLIENT_ID || "").trim();
@@ -18,17 +31,11 @@ export async function GET(req: NextRequest) {
     return NextResponse.redirect(new URL("/dashboard?auth_error=google_oauth_failed", origin));
   }
 
-  let nextPath = "";
-  if (rawState) {
-    try {
-      const parsed = JSON.parse(Buffer.from(rawState, "base64url").toString("utf8")) as {
-        next?: string;
-      };
-      if (parsed.next && parsed.next.startsWith("/")) {
-        nextPath = parsed.next;
-      }
-    } catch { }
+  const verifiedState = rawState ? verifyOAuthState(rawState) : null;
+  if (rawState && !verifiedState) {
+    return NextResponse.redirect(new URL("/dashboard?auth_error=google_oauth_failed", origin));
   }
+  const nextPath = sanitizeInternalNext(verifiedState?.next);
 
   try {
     const redirectUri = `${origin}/api/auth/google/callback`;
@@ -52,14 +59,18 @@ export async function GET(req: NextRequest) {
     const userRes = await fetch("https://www.googleapis.com/oauth2/v2/userinfo", {
       headers: { Authorization: `Bearer ${tokenData.access_token}` },
     });
-    const googleUser = (await userRes.json()) as { email?: string; name?: string };
-    if (!googleUser.email) {
+    if (!userRes.ok) {
+      return NextResponse.redirect(new URL("/dashboard?auth_error=google_oauth_failed", origin));
+    }
+
+    const googleUser = (await userRes.json()) as { email?: string; name?: string; verified_email?: boolean };
+    if (!googleUser.email || googleUser.verified_email === false) {
       return NextResponse.redirect(new URL("/dashboard?auth_error=google_email_missing", origin));
     }
 
     const normalizedEmail = googleUser.email.trim().toLowerCase();
 
-    // 1. Search across all registered workspaces in PostgreSQL first
+    // 1. Search registered workspaces in PostgreSQL first
     let resolvedWorkspaceId = "default";
     let matched: UserAccount | undefined;
 
@@ -71,7 +82,7 @@ export async function GET(req: NextRequest) {
       );
     }
 
-    // 2. Fallback to default workspace or seed demo accounts
+    // 2. Fallback to default demo workspace accounts if email matches
     if (!matched) {
       const dbDefault = await loadWorkspaceState("default");
       const fallbackUsers: UserAccount[] =
@@ -113,6 +124,7 @@ export async function GET(req: NextRequest) {
       role: matched.role,
       assignedSite: matched.assignedSite,
       workspaceId: resolvedWorkspaceId,
+      authMethod: "google",
     });
 
     const isHttps =

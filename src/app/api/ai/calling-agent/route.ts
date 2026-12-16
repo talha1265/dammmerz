@@ -1,8 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
+import { getSessionFromRequest } from "@/lib/auth";
+import { sql } from "@/lib/db";
 import { runAiCallingAgent } from "@/lib/agents/calling-agent";
 
 export async function POST(req: NextRequest) {
   try {
+    const session = await getSessionFromRequest(req);
+    if (sql && !session) {
+      return NextResponse.json({ success: false, error: "Unauthorized. Please log in." }, { status: 401 });
+    }
+
     const body = await req.json();
     const { leadName, phone, requirement, offering } = body;
 

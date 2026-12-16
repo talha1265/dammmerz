@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { loadWorkspaceState, findWorkspaceByEmail } from "@/lib/db/workspace-store";
+import { sql } from "@/lib/db";
 import { defaultOwnerAccount, sampleTemplateState, productTemplateState, UserAccount } from "@/lib/data/mock-db";
 import { SESSION_COOKIE_NAME, signSessionToken, verifyPassword } from "@/lib/auth";
 
@@ -17,13 +18,14 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: false, error: "Username and password are required." }, { status: 400 });
     }
 
+    const cleanUsername = username.trim().toLowerCase();
     let resolvedWorkspaceId = workspaceId;
     let dbState = await loadWorkspaceState(workspaceId);
     const hasMatchInTarget = Boolean(
-      dbState?.users?.some((u) => u.username.toLowerCase() === username.trim().toLowerCase())
+      dbState?.users?.some((u) => u.username.toLowerCase() === cleanUsername)
     );
     if (!hasMatchInTarget) {
-      const foundByEmail = await findWorkspaceByEmail(username);
+      const foundByEmail = await findWorkspaceByEmail(cleanUsername);
       if (foundByEmail) {
         resolvedWorkspaceId = foundByEmail.workspaceId;
         dbState = foundByEmail.state;
@@ -38,18 +40,20 @@ export async function POST(req: NextRequest) {
         if (!mergedUsersMap.has(key)) mergedUsersMap.set(key, u);
       }
     };
-    addUsers(dbState?.users);
-    addUsers(fallbackUsers);
-    if (mergedUsersMap.size === 0) {
-      addUsers([...sampleTemplateState.users, ...productTemplateState.users, defaultOwnerAccount]);
-    } else {
-      addUsers([defaultOwnerAccount]);
-    }
-    const candidateUsers = Array.from(mergedUsersMap.values());
 
-    const matched = candidateUsers.find(
-      (u) => u.username.toLowerCase() === username.trim().toLowerCase()
-    );
+    if (dbState?.users?.length) {
+      // Strictly authenticate against PostgreSQL users for persisted workspaces
+      addUsers(dbState.users);
+    } else if (!sql && resolvedWorkspaceId === "default") {
+      // Offline / localStorage fallback ONLY when Neon PostgreSQL is unconfigured
+      addUsers(fallbackUsers);
+      addUsers([...sampleTemplateState.users, ...productTemplateState.users, defaultOwnerAccount]);
+    } else if (resolvedWorkspaceId === "default") {
+      // Unseeded default demo workspace in DB
+      addUsers([...sampleTemplateState.users, ...productTemplateState.users, defaultOwnerAccount]);
+    }
+
+    const matched = mergedUsersMap.get(cleanUsername);
 
     if (!matched || !verifyPassword(password, matched.password)) {
       return NextResponse.json({ success: false, error: "Invalid username/email or password." }, { status: 401 });
@@ -69,6 +73,7 @@ export async function POST(req: NextRequest) {
       role: matched.role,
       assignedSite: matched.assignedSite,
       workspaceId: resolvedWorkspaceId,
+      authMethod: "password",
     });
 
     const safeUser = {

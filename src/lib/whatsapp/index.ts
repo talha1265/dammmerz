@@ -14,12 +14,12 @@ export interface WhatsAppResponse {
 }
 
 export class WhatsAppService {
-  private token: string;
-  private phoneId: string;
+  private get token(): string {
+    return (process.env.WHATSAPP_TOKEN || "").trim() || "TEST_WHATSAPP_TOKEN";
+  }
 
-  constructor() {
-    this.token = process.env.WHATSAPP_TOKEN || "TEST_WHATSAPP_TOKEN";
-    this.phoneId = process.env.WHATSAPP_PHONE_NUMBER_ID || "TEST_PHONE_ID";
+  private get phoneId(): string {
+    return (process.env.WHATSAPP_PHONE_NUMBER_ID || "").trim() || "TEST_PHONE_ID";
   }
 
   isOwner(senderNumber: string, accountOwnerPhone?: string): boolean {
@@ -36,36 +36,34 @@ export class WhatsAppService {
     const isMetaLive =
       Boolean(this.token) &&
       !this.token.includes("TEST_") &&
+      !this.token.includes("your_whatsapp") &&
       Boolean(this.phoneId) &&
-      !this.phoneId.includes("TEST_");
+      !this.phoneId.includes("TEST_") &&
+      !this.phoneId.includes("your_phone");
     return {
       provider: isMetaLive ? "meta" : "sandbox",
     };
   }
 
-  /**
-   * Process incoming WhatsApp messages via Gemini AI
-   */
-  async processIncomingMessage(msg: WhatsAppIncomingMessage): Promise<WhatsAppResponse> {
-    const isOwner = this.isOwner(msg.from);
+  async processIncomingMessage(msg: WhatsAppIncomingMessage, accountOwnerPhone?: string): Promise<WhatsAppResponse> {
+    const ownerFlag = this.isOwner(msg.from, accountOwnerPhone);
     const text = msg.text.trim();
 
     const approvalMatch = text.match(/^(approve|reject)\s+(\d+)/i);
-    if (approvalMatch && isOwner) {
+    if (approvalMatch && ownerFlag) {
       const action = approvalMatch[1].toUpperCase();
       const approvalId = approvalMatch[2];
       return {
         recipient: msg.from,
-        message: `✅ Status Updated: Request #${approvalId} has been successfully ${action === "APPROVE" ? "APPROVED and committed to live database" : "REJECTED"}.`,
+        message: `✅ Status Updated: Request #${approvalId} has been ${action === "APPROVE" ? "APPROVED and committed to live database" : "REJECTED"}.`,
         actionTaken: `${action}_${approvalId}`,
       };
     }
 
     const prompt = `You are the WhatsApp Executive Assistant for an Indian Construction & Business CRM.
-Sender: ${isOwner ? "Company Owner / Director (Authorized for live updates & financials)" : "Site Staff"}
+Sender: ${ownerFlag ? "Company Owner / Director (Authorized for live updates & financials)" : "Site Staff"}
 Message: "${text}"
 
-If the sender asks for data (e.g. inventory, sales, attendance, daily progress), provide a crisp, formatted WhatsApp response with emojis, INR figures, and bullet points.
 Return JSON:
 {
   "replyMessage": "...",
@@ -74,15 +72,15 @@ Return JSON:
 }`;
 
     const parsed = await generateGeminiJson<{
-      replyMessage: string;
-      actionIdentified: string;
-      parsedEntities: Record<string, unknown>;
+      replyMessage?: string;
+      replyText?: string;
+      actionIdentified?: string;
     }>(prompt);
 
     return {
       recipient: msg.from,
-      message: parsed.replyMessage || "Your request has been received by Dammerz CRM.",
-      actionTaken: parsed.actionIdentified,
+      message: parsed.replyMessage || parsed.replyText || "Your request has been received by Dammerz CRM.",
+      actionTaken: parsed.actionIdentified || "GENERAL",
     };
   }
 
@@ -97,11 +95,7 @@ Return JSON:
       return { sent: false, mode: "sandbox", error: "Please enter a valid 10+ digit WhatsApp number." };
     }
     const targetDigits = cleanDigits.length === 10 ? `91${cleanDigits}` : cleanDigits;
-    const isMetaLive =
-      Boolean(this.token) &&
-      !this.token.includes("TEST_") &&
-      Boolean(this.phoneId) &&
-      !this.phoneId.includes("TEST_");
+    const isMetaLive = this.getGatewayInfo().provider === "meta";
 
     if (!isMetaLive) {
       console.log(`[WhatsApp Template Sandbox to +${targetDigits}] (${templateName}):`, bodyParams);
@@ -162,12 +156,7 @@ Return JSON:
       return { sent: false, mode: "sandbox", error: "Please enter a valid 10+ digit WhatsApp number with country code." };
     }
     const targetDigits = cleanDigits.length === 10 ? `91${cleanDigits}` : cleanDigits;
-
-    const isMetaLive =
-      Boolean(this.token) &&
-      !this.token.includes("TEST_") &&
-      Boolean(this.phoneId) &&
-      !this.phoneId.includes("TEST_");
+    const isMetaLive = this.getGatewayInfo().provider === "meta";
 
     if (!isMetaLive) {
       console.log(`[WhatsApp Agent Sandbox Outbound to +${targetDigits}]:`, textBody);
@@ -207,17 +196,13 @@ Return JSON:
     }
   }
 
-  /**
-   * Sends the initial confirmation message when an Owner connects their number.
-   * Uses an approved Meta Template first (if configured) or falls back cleanly from 24h window restrictions.
-   */
   async sendOwnerConfirmation(
     toNumber: string,
     companyName: string,
     freeformWelcome: string
   ): Promise<{ sent: boolean; mode: "live" | "sandbox"; usedTemplate: boolean; error?: string }> {
-    const templateName = process.env.WHATSAPP_WELCOME_TEMPLATE || "";
-    const templateLang = process.env.WHATSAPP_WELCOME_TEMPLATE_LANG || "en";
+    const templateName = (process.env.WHATSAPP_WELCOME_TEMPLATE || "").trim();
+    const templateLang = (process.env.WHATSAPP_WELCOME_TEMPLATE_LANG || "en").trim();
 
     if (templateName) {
       const tplParams = templateName === "hello_world" ? [] : [companyName || "Dammerz CRM"];
@@ -227,8 +212,9 @@ Return JSON:
         templateName === "hello_world" ? "en_US" : templateLang,
         tplParams
       );
-      // Also attempt freeform snapshot if user happens to be inside a 24h window
-      await this.sendWhatsAppText(toNumber, freeformWelcome).catch(() => {});
+      if (tplRes.sent) {
+        await this.sendWhatsAppText(toNumber, freeformWelcome).catch(() => {});
+      }
       return { sent: tplRes.sent, mode: tplRes.mode, usedTemplate: true, error: tplRes.error };
     }
 
@@ -237,7 +223,6 @@ Return JSON:
       return { sent: true, mode: textRes.mode, usedTemplate: false };
     }
 
-    // Meta 24-hour window restriction (code 131047 or similar): fallback to Meta's default hello_world template if available
     if (textRes.code === 131047 || /re-engagement|24\s*hour|template/i.test(textRes.error || "")) {
       const fallbackTpl = await this.sendWhatsAppTemplate(toNumber, "hello_world", "en_US");
       if (fallbackTpl.sent) {
@@ -254,9 +239,6 @@ Return JSON:
     return { sent: false, mode: textRes.mode, usedTemplate: false, error: textRes.error };
   }
 
-  /**
-   * Send WhatsApp notification to the Owner for pending approvals
-   */
   async sendPendingApprovalNotification(
     requestId: number,
     siteName: string,

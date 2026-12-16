@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { generateGeminiJson } from "@/lib/gemini";
 import { whatsappService } from "@/lib/whatsapp";
-import { loadWorkspaceState } from "@/lib/db/workspace-store";
+import { getSessionFromRequest } from "@/lib/auth";
+import { loadWorkspaceState, saveWorkspaceState } from "@/lib/db/workspace-store";
+import { sql } from "@/lib/db";
 
 interface ChatRequestBody {
   message: string;
@@ -10,14 +12,15 @@ interface ChatRequestBody {
   siteId: number;
   siteName: string;
   ownerPhone?: string;
+  workspaceId?: string;
 }
 
 interface ParsedAction {
-  entityType: "inventory_log" | "attendance" | "daily_progress" | "purchase_order" | "sales" | "site_expense";
-  summary: string;
-  extractedDetails: Record<string, unknown>;
-  confidence: number;
-  responseToUser: string;
+  entityType?: "inventory_log" | "attendance" | "daily_progress" | "purchase_order" | "sales" | "site_expense";
+  summary?: string;
+  extractedDetails?: Record<string, unknown>;
+  confidence?: number;
+  responseToUser?: string;
 }
 
 export async function POST(req: NextRequest) {
@@ -25,24 +28,27 @@ export async function POST(req: NextRequest) {
     const body = (await req.json()) as ChatRequestBody;
     const { message, submitterName, submitterRole, siteId, siteName } = body;
 
-    const prompt = `You are an AI Site Supervisor Assistant for an Indian Construction & Project CRM.
-A site team member is reporting an update via natural language or voice transcription.
+    if (!message || !message.trim()) {
+      return NextResponse.json({ success: false, error: "Message is required." }, { status: 400 });
+    }
+
+    const session = getSessionFromRequest(req);
+    const activeWorkspaceId = session?.workspaceId || body.workspaceId || "default";
+    if (sql && activeWorkspaceId !== "default" && !session) {
+      return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 });
+    }
+
+    const prompt = `You are an AI Site & Shop Operations Assistant for an Indian Business CRM.
 Submitter: "${submitterName}" (${submitterRole})
-Site: "${siteName}" (ID: ${siteId})
+Location: "${siteName}" (ID: ${siteId})
 Input: "${message}"
 
 Task:
-1. Determine the entity type:
-   - "inventory_log": material inward/outward (cement, steel, sand, bricks, cables, etc.). Extract item, quantity, unit, type ("inward" | "outward").
-   - "attendance": labor count, trade breakup, or individual staff attendance (e.g. "18 masons present", "Er. Rahul Verma ki 5 tareek ki present lagado", "Anil Sharma absent on 12th"). Extract: staffName (string if named person), dayOfMonth (number 1-31 if date/tareek mentioned), attendanceStatus ("present" | "half_day" | "absent"), presentCount, absentCount, trade, remarks.
-   - "sales": customer sale, counter sale, or client invoice (e.g. "sold 50 bags cement to Sharma for 22500"). Extract clientName, item, quantity, totalAmount.
-   - "purchase_order": vendor purchase or PO (e.g. "purchased 10 tons steel from Jindal for 620000"). Extract vendorName, item, quantity, totalAmount.
-   - "daily_progress": work completed today, slab cast, excavation, brickwork, blockers.
-   - "site_expense": petty cash expenses, diesel, local vehicle rental, hardware purchases.
-2. Extract clean structured details in "extractedDetails" (always use numeric values for quantity, presentCount, totalAmount).
+1. Determine "entityType": "inventory_log" | "attendance" | "sales" | "purchase_order" | "daily_progress" | "site_expense".
+2. Extract clean structured details in "extractedDetails" (always numeric values for quantity, presentCount, totalAmount).
 3. Create a crisp 1-sentence "summary".
 4. Calculate a "confidence" score (0.80 to 0.99).
-5. Generate an encouraging, polite "responseToUser" in clear English or Hinglish confirming that the AI has sorted the details and queued it for the Owner's approval.
+5. Generate an encouraging "responseToUser" in clear English or Hinglish confirming it is queued for Owner approval.
 
 Return JSON matching:
 {
@@ -55,40 +61,49 @@ Return JSON matching:
 
     const parsed = await generateGeminiJson<ParsedAction>(prompt);
 
-    // Create queued item id
     const queuedId = Math.floor(1000 + Math.random() * 9000);
-
-    const dbState = await loadWorkspaceState("default");
-    const ownerPhone = body.ownerPhone || dbState?.businessProfile?.phone;
-
-    // Notify the Owner via WhatsApp in the background
-    await whatsappService.sendPendingApprovalNotification(
-      queuedId,
-      siteName,
-      submitterName,
-      parsed.summary,
-      ownerPhone
-    );
+    const summaryText = parsed.summary || message.trim();
+    const responseText =
+      parsed.responseToUser ||
+      `Your update ("${summaryText}") has been queued for Owner confirmation.`;
 
     const queuedItem = {
       id: queuedId,
-      entityType: parsed.entityType,
-      siteId,
-      siteName,
-      submitterName,
-      submitterRole,
+      entityType: parsed.entityType || "daily_progress",
+      siteId: Number(siteId) || 1,
+      siteName: siteName || "Main Location",
+      submitterName: submitterName || "Staff",
+      submitterRole: submitterRole || "STAFF",
       rawAiInput: message,
-      summary: parsed.summary,
-      details: parsed.extractedDetails,
-      aiConfidence: parsed.confidence,
-      status: "pending",
+      summary: summaryText,
+      details: parsed.extractedDetails || {},
+      aiConfidence: Number(parsed.confidence) || 0.94,
+      status: "pending" as const,
       timestamp: "Just now",
     };
+
+    const dbState = await loadWorkspaceState(activeWorkspaceId);
+    if (dbState) {
+      await saveWorkspaceState(activeWorkspaceId, {
+        ...dbState,
+        approvalQueue: [queuedItem, ...dbState.approvalQueue],
+      });
+    }
+
+    const ownerPhone = body.ownerPhone || dbState?.businessProfile?.phone;
+
+    await whatsappService.sendPendingApprovalNotification(
+      queuedId,
+      queuedItem.siteName,
+      queuedItem.submitterName,
+      queuedItem.summary,
+      ownerPhone
+    );
 
     return NextResponse.json({
       success: true,
       queuedItem,
-      aiResponse: parsed.responseToUser,
+      aiResponse: responseText,
     });
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : "Internal error";

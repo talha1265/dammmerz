@@ -15,7 +15,8 @@ import {
   Sparkles,
   AlertTriangle,
 } from "lucide-react";
-import { SUBSCRIPTION_PLANS, SubscriptionTier } from "@/lib/payu";
+import { SUBSCRIPTION_PLANS, SubscriptionTier } from "@/lib/payu/plans";
+import { ModernSelect } from "@/components/ui/select";
 
 function CheckoutContent() {
   const searchParams = useSearchParams();
@@ -24,6 +25,7 @@ function CheckoutContent() {
   const tierKey = searchParams.get("tier") || "tier2_6999";
   const paymentFailed = searchParams.get("payment") === "failed";
   const failReason = searchParams.get("reason") || "";
+  const urlError = searchParams.get("error") || "";
   const googleTokenParam = searchParams.get("google_token") || "";
   const googleEmailParam = searchParams.get("email") || "";
   const googleNameParam = searchParams.get("name") || "";
@@ -83,8 +85,16 @@ function CheckoutContent() {
           ? `Payment was not completed: ${failReason}. You can retry below.`
           : "Payment failed or was cancelled at the gateway. Please try again."
       );
+    } else if (urlError) {
+      const errorLabels: Record<string, string> = {
+        google_oauth_not_configured: "Google Sign-In is not configured on this server. Please use email and password.",
+        token_exchange_failed: "Google sign-in session expired or failed. Please try again.",
+        no_email_from_google: "Google did not share a verified email address.",
+        server_error: "Authentication service error. Please try again.",
+      };
+      setErrorMsg(errorLabels[urlError] || `Authentication notice: ${urlError}`);
     }
-  }, [paymentFailed, failReason]);
+  }, [paymentFailed, failReason, urlError]);
 
   useEffect(() => {
     // Pre-fill existing logged-in owner & business profile if present
@@ -186,32 +196,53 @@ function CheckoutContent() {
         targetWorkspaceId = regData.workspaceId;
         setExistingWorkspaceId(targetWorkspaceId);
 
-        // Save pending workspace ID & profile only — do NOT set logged-in user before PayU confirms payment
+        // Store pending profile only in sessionStorage — do NOT overwrite active localStorage workspace before PayU confirms payment
         try {
-          localStorage.setItem("dammerz_workspace_id", targetWorkspaceId);
-          localStorage.setItem("dammerz_business_profile", JSON.stringify(regData.state.businessProfile));
+          sessionStorage.setItem("dammerz_pending_checkout_profile", JSON.stringify(regData.state.businessProfile));
         } catch { }
       } else {
+        const cleanedPhone = formData.phone ? `+91 ${formData.phone.replace(/^\+91\s*/, "")}` : undefined;
         try {
           const existingRaw = localStorage.getItem("dammerz_business_profile");
           const existingProf = existingRaw ? JSON.parse(existingRaw) : {};
-          localStorage.setItem(
-            "dammerz_business_profile",
-            JSON.stringify({
-              ...existingProf,
-              companyName: formData.companyName || existingProf.companyName,
-              ownerName: formData.name || existingProf.ownerName,
-              gstin: formData.gstin,
-              phone: formData.phone ? `+91 ${formData.phone}` : existingProf.phone,
-              email: formData.email,
-              city: formData.city,
-              state: formData.state,
-              accountType: formData.accountType,
-              businessSize: formData.businessSize,
-              subscriptionTier: selectedPlan.tierKey,
-              onboardingCompleted: true,
-            })
-          );
+          const updatedProfile = {
+            ...existingProf,
+            companyName: formData.companyName || existingProf.companyName,
+            ownerName: formData.name || existingProf.ownerName,
+            gstin: formData.gstin,
+            phone: cleanedPhone || existingProf.phone,
+            email: formData.email,
+            city: formData.city,
+            state: formData.state,
+            accountType: formData.accountType,
+            businessSize: formData.businessSize,
+            subscriptionTier: selectedPlan.tierKey,
+            onboardingCompleted: true,
+          };
+          localStorage.setItem("dammerz_business_profile", JSON.stringify(updatedProfile));
+          if (isExistingAuth && targetWorkspaceId) {
+            const stateRes = await fetch(`/api/crm/state?workspaceId=${encodeURIComponent(targetWorkspaceId)}`, {
+              cache: "no-store",
+              credentials: "include",
+            });
+            if (stateRes.ok) {
+              const stateJson = await stateRes.json();
+              if (stateJson.success && stateJson.state) {
+                await fetch("/api/crm/state", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  credentials: "include",
+                  body: JSON.stringify({
+                    workspaceId: targetWorkspaceId,
+                    state: {
+                      ...stateJson.state,
+                      businessProfile: { ...stateJson.state.businessProfile, ...updatedProfile },
+                    },
+                  }),
+                });
+              }
+            }
+          }
         } catch { }
       }
 
@@ -226,6 +257,7 @@ function CheckoutContent() {
           email: formData.email,
           phone: formData.phone,
           workspaceId: targetWorkspaceId,
+          paymentMode,
           includeGst: true,
         }),
       });
@@ -290,23 +322,7 @@ function CheckoutContent() {
                     : "Create your Business Profile & Owner login while activating your plan."}
                 </p>
               </div>
-              {!isExistingAuth && googleSignupToken && (
-              <div className="mt-4 p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 font-semibold flex items-center justify-between gap-2">
-                <span>✓ Google Account Verified ({formData.email}) — finish your business details below</span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setGoogleSignupToken("");
-                    setFormData((prev) => ({ ...prev, email: "" }));
-                  }}
-                  className="text-[11px] underline shrink-0"
-                >
-                  Change
-                </button>
-              </div>
-            )}
-
-            {!isExistingAuth && !googleSignupToken && (
+              {!isExistingAuth && !googleSignupToken && (
                 <button
                   type="button"
                   onClick={() =>
@@ -338,6 +354,7 @@ function CheckoutContent() {
                   onClick={() => {
                     setGoogleSignupToken("");
                     setFormData((prev) => ({ ...prev, email: "" }));
+                    router.replace(`/checkout?tier=${encodeURIComponent(selectedPlan.tierKey)}`);
                   }}
                   className="text-[11px] underline shrink-0"
                 >
@@ -454,7 +471,7 @@ function CheckoutContent() {
                 )}
               </div>
 
-              <div className="grid grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">City</label>
                   <input
@@ -473,23 +490,7 @@ function CheckoutContent() {
                     className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-slate-900"
                   />
                 </div>
-                {!isExistingAuth && googleSignupToken && (
-              <div className="mt-4 p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 font-semibold flex items-center justify-between gap-2">
-                <span>✓ Google Account Verified ({formData.email}) — finish your business details below</span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setGoogleSignupToken("");
-                    setFormData((prev) => ({ ...prev, email: "" }));
-                  }}
-                  className="text-[11px] underline shrink-0"
-                >
-                  Change
-                </button>
-              </div>
-            )}
-
-            {!isExistingAuth && !googleSignupToken && (
+                {!isExistingAuth && (
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1">GSTIN (Optional)</label>
                     <input
@@ -608,7 +609,7 @@ function CheckoutContent() {
               {/* Payment Mode Selection */}
               <div className="pt-4">
                 <label className="block text-xs font-semibold text-slate-700 mb-2">Preferred PayU Payment Method</label>
-                <div className="grid grid-cols-3 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <button
                     type="button"
                     onClick={() => setPaymentMode("upi")}
@@ -668,22 +669,24 @@ function CheckoutContent() {
           {/* Right Summary */}
           <div className="md:col-span-5 space-y-6">
             <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
-              <div className="flex items-center justify-between mb-4">
-                <h2 className="text-sm font-bold text-slate-900 uppercase tracking-wider">Plan Summary</h2>
-                <select
-                  value={selectedPlan.tierKey}
-                  onChange={(e) => {
-                    const found = SUBSCRIPTION_PLANS.find((p) => p.tierKey === e.target.value);
-                    if (found) setSelectedPlan(found);
-                  }}
-                  className="text-xs font-semibold px-2.5 py-1 rounded-lg border border-slate-200 bg-slate-50"
-                >
-                  {SUBSCRIPTION_PLANS.map((p) => (
-                    <option key={p.tierKey} value={p.tierKey}>
-                      {p.name} (₹{p.priceInr.toLocaleString("en-IN")})
-                    </option>
-                  ))}
-                </select>
+              <div className="flex items-center justify-between gap-3 mb-4">
+                <h2 className="text-sm font-bold text-slate-900 uppercase tracking-wider shrink-0">Plan Summary</h2>
+                <div className="w-48">
+                  <ModernSelect
+                    value={selectedPlan.tierKey}
+                    onChange={(e) => {
+                      const found = SUBSCRIPTION_PLANS.find((p) => p.tierKey === e.target.value);
+                      if (found) setSelectedPlan(found);
+                    }}
+                    className="text-xs font-semibold px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50"
+                  >
+                    {SUBSCRIPTION_PLANS.map((p) => (
+                      <option key={p.tierKey} value={p.tierKey}>
+                        {p.name} (₹{p.priceInr.toLocaleString("en-IN")})
+                      </option>
+                    ))}
+                  </ModernSelect>
+                </div>
               </div>
               <div className="p-4 rounded-xl bg-slate-50 border border-slate-100 mb-4">
                 <div className="flex items-center justify-between">
@@ -785,7 +788,17 @@ function CheckoutContent() {
                 onClick={() => {
                   const target = sandboxModal;
                   setSandboxModal(null);
-                  router.push(
+                  try {
+                    const pendingProfile = sessionStorage.getItem("dammerz_pending_checkout_profile");
+                    if (pendingProfile) {
+                      localStorage.setItem("dammerz_business_profile", pendingProfile);
+                      sessionStorage.removeItem("dammerz_pending_checkout_profile");
+                    }
+                    if (target.workspaceId) {
+                      localStorage.setItem("dammerz_workspace_id", target.workspaceId);
+                    }
+                  } catch { }
+                  window.location.assign(
                     `/api/payu/webhook?status=success&tier=${encodeURIComponent(selectedPlan.tierKey)}&workspace=${encodeURIComponent(target.workspaceId)}&txnid=${encodeURIComponent(target.txnid)}`
                   );
                 }}

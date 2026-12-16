@@ -92,19 +92,24 @@ export function getBranchMeta(branchType?: ShopBranchType) {
 }
 
 export const STOCK_CATEGORIES = [
+  "General Store",
   "Finished Goods",
   "Raw Material",
-  "Packaging",
+  "FMCG & Kirana",
+  "Electronics & Appliances",
+  "Garments & Textiles",
   "Hardware & Tools",
-  "Cement",
-  "Steel",
+  "Packaging",
+  "Pharma & Medical",
+  "Furniture & Decor",
   "Paints & Sanitary",
   "Electrical",
   "Plumbing",
+  "Cement",
+  "Steel",
   "Bricks",
   "Aggregates",
   "Spare Parts",
-  "General Store",
 ] as const;
 
 export const EXPENSE_CATEGORIES = [
@@ -175,6 +180,23 @@ export const defaultOwnerAccount: UserAccount = {
   createdAt: "2026-01-01",
 };
 
+export interface SaleCollectibleFields {
+  totalAmount: number;
+  paidAmount?: number;
+  retentionHeld?: number;
+  retentionReleased?: boolean;
+  tdsDeducted?: number;
+  paymentStatus?: "paid" | "partial" | "unpaid";
+}
+
+/** Net collectible cash receivable on an invoice after prior payments, unreleased DLP retention, and client TDS. */
+export function getSaleCollectibleDue(sale: SaleCollectibleFields): number {
+  if (sale.paymentStatus === "paid") return 0;
+  const retention = !sale.retentionReleased ? sale.retentionHeld || 0 : 0;
+  const tds = sale.tdsDeducted || 0;
+  return Math.max(0, sale.totalAmount - (sale.paidAmount || 0) - retention - tds);
+}
+
 export interface MockState {
   sites: Array<{
     id: number;
@@ -216,8 +238,31 @@ export interface MockState {
     roleType: "monthly_staff" | "daily_labor" | "contractor_team";
     trade: string;
     phone: string;
+    employeeCode?: string;
+    joiningDate?: string;
+    email?: string;
+    emergencyPhone?: string;
+    department?: string;
+    reportingTo?: string;
+    idProofType?: "Aadhaar" | "PAN" | "Voter ID" | "Driving License";
+    idProofLast4?: string;
+    panNumber?: string;
+    bankAccount?: string;
+    ifscCode?: string;
+    pfUan?: string;
+    onboardingChecklist?: {
+      idVerified: boolean;
+      bankKycAdded: boolean;
+      siteInductionDone: boolean;
+      safetyGearIssued: boolean;
+      crmLoginGranted: boolean;
+    };
+    onboardingStatus?: "in_progress" | "completed";
+    linkedUserId?: number;
     dailyWage?: number;
     monthlySalary?: number;
+    advancePaid?: number;
+    overtimePay?: number;
     attendanceToday: "present" | "absent" | "half_day";
     attendanceLog?: Record<string, "present" | "half_day" | "absent">;
   }>;
@@ -227,9 +272,15 @@ export interface MockState {
     siteName: string;
     invoiceNumber: string;
     clientName: string;
+    billType?: "tax_invoice" | "ra_bill" | "milestone" | "amc";
+    workDescription?: string;
     amount: number;
     taxGst: number;
     totalAmount: number;
+    retentionHeld?: number;
+    retentionReleased?: boolean;
+    tdsDeducted?: number;
+    paidAmount?: number;
     paymentStatus: "paid" | "partial" | "unpaid";
     dueDate: string;
   }>;
@@ -243,6 +294,9 @@ export interface MockState {
     itemsSummary: string;
     totalAmount: number;
     paidAmount?: number;
+    restockItemId?: number;
+    restockQuantity?: number;
+    restocked?: boolean;
     paymentStatus: "paid" | "pending" | "advance_paid";
     deliveryStatus: "ordered" | "in_transit" | "delivered";
   }>;
@@ -424,6 +478,13 @@ export interface MockState {
     customerName: string;
     customerPhone: string;
     itemsSummary: string;
+    lineItems?: Array<{
+      inventoryItemId: number;
+      name: string;
+      quantity: number;
+      unit: string;
+      unitPrice: number;
+    }>;
     paymentMode: "UPI" | "CASH" | "CARD" | "CREDIT";
     taxGst: number;
     totalAmount: number;
@@ -440,6 +501,13 @@ export interface MockState {
     itemsSummary: string;
     inventoryItemId?: number;
     quantity?: number;
+    lineItems?: Array<{
+      inventoryItemId: number;
+      name: string;
+      quantity: number;
+      unit: string;
+      unitPrice: number;
+    }>;
     totalAmount: number;
     paymentStatus: "paid" | "unpaid" | "cod";
     orderStatus: "new_order" | "packed" | "dispatched" | "delivered" | "cancelled";
@@ -483,6 +551,16 @@ export interface MockState {
     unit: string;
     refundAmount: number;
     reason: string;
+    date: string;
+  }>;
+  siteVariations?: Array<{
+    id: number;
+    siteId: number;
+    siteName: string;
+    kind: "extra_work" | "snag_task";
+    title: string;
+    amount: number;
+    status: "pending" | "done" | "billed";
     date: string;
   }>;
   users: UserAccount[];
@@ -635,11 +713,16 @@ export const sampleTemplateState: MockState = {
       id: 301,
       siteId: 1,
       siteName: "CyberCity Commercial Tower B",
-      invoiceNumber: "INV-202611-001",
+      invoiceNumber: "RA-202611-01",
       clientName: "DLF Commercial Assets Ltd",
+      billType: "ra_bill",
+      workDescription: "RA Bill 01 — Structural Slab, Columns & MEP Conduits (Floors 1-4)",
       amount: 4500000,
       taxGst: 810000,
       totalAmount: 5310000,
+      retentionHeld: 225000,
+      retentionReleased: false,
+      tdsDeducted: 90000,
       paymentStatus: "paid",
       dueDate: "2026-12-15",
     },
@@ -647,11 +730,16 @@ export const sampleTemplateState: MockState = {
       id: 302,
       siteId: 2,
       siteName: "Apex Green Valley Luxury Towers",
-      invoiceNumber: "INV-202611-002",
+      invoiceNumber: "MIL-202611-02",
       clientName: "Apex Infratech Group",
+      billType: "milestone",
+      workDescription: "Milestone 02 — Substructure Piling & Basement Waterproofing",
       amount: 3200000,
       taxGst: 576000,
       totalAmount: 3776000,
+      retentionHeld: 160000,
+      retentionReleased: false,
+      tdsDeducted: 64000,
       paymentStatus: "unpaid",
       dueDate: "2026-12-28",
     },

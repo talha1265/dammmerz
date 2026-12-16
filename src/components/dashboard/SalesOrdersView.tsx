@@ -20,8 +20,14 @@ import {
   Truck,
   Users,
 } from "lucide-react";
-import { MockState } from "@/lib/data/mock-db";
+import { MockState, getSaleCollectibleDue } from "@/lib/data/mock-db";
 import { DashboardModalKey } from "@/components/dashboard/DashboardModals";
+import {
+  exportCustomerKhataCsv,
+  exportCustomerOrdersCsv,
+  exportPosBillsCsv,
+  exportQuotationsCsv,
+} from "@/lib/csv/export";
 
 export interface SalesOrdersViewProps {
   data: MockState;
@@ -42,8 +48,19 @@ export interface SalesOrdersViewProps {
   ) => void;
   handleMarkOrderPaid: (orderId: number) => void;
   handleConvertOrderToSale: (orderId: number) => void;
-  handleConvertQuotation?: (quoteId: number, target: "order" | "sale") => void;
+  handleConvertQuotation?: (quoteId: number, target: "order" | "sale" | "site") => void;
+  handleMarkShopSalePaid?: (saleId: number) => void;
+  handleReleaseRetention?: (saleId: number) => void;
+  onOpenReceiveCustomerPayment?: (customer: { name: string; phone?: string; dueAmount?: number }) => void;
+  activeBranchLabel?: string | null;
+  onClearBranchFilter?: () => void;
+  showToast?: (msg: string) => void;
 }
+
+const formatWaDigits = (raw?: string) => {
+  const digits = (raw || "").replace(/\D/g, "");
+  return digits.length === 10 ? `91${digits}` : digits;
+};
 
 export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
   data,
@@ -62,6 +79,12 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
   handleMarkOrderPaid,
   handleConvertOrderToSale,
   handleConvertQuotation,
+  handleMarkShopSalePaid,
+  handleReleaseRetention,
+  onOpenReceiveCustomerPayment,
+  activeBranchLabel,
+  onClearBranchFilter,
+  showToast,
 }) => {
   const [orderSearch, setOrderSearch] = useState("");
   const [orderStatusFilter, setOrderStatusFilter] = useState<
@@ -119,26 +142,29 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
     };
 
     orders
-      .filter((o) => o.orderStatus !== "cancelled")
+      .filter((o) => o.orderStatus !== "cancelled" && !o.convertedToInvoice)
       .forEach((o) =>
         upsert(
           o.customerName,
           o.customerPhone,
           o.totalAmount,
-          o.paymentStatus !== "paid" && !o.convertedToInvoice ? o.totalAmount : 0,
+          o.paymentStatus !== "paid" ? o.totalAmount : 0,
           o.orderDate,
           o.deliveryAddress
         )
       );
-    data.sales.forEach((s) =>
+    data.sales.forEach((s) => {
+      const matchedOrder = orders.find((o) => o.convertedToInvoice === s.invoiceNumber);
+      const pendingInvoiceDue = getSaleCollectibleDue(s);
       upsert(
         s.clientName,
-        "",
+        matchedOrder?.customerPhone || "",
         s.totalAmount,
-        s.paymentStatus !== "paid" ? s.totalAmount : 0,
-        s.dueDate
-      )
-    );
+        pendingInvoiceDue,
+        s.dueDate,
+        matchedOrder?.deliveryAddress || ""
+      );
+    });
     shopSales.forEach((p) =>
       upsert(
         p.customerName,
@@ -167,6 +193,10 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
     .filter((o) => o.orderStatus !== "cancelled")
     .reduce((acc, o) => acc + o.totalAmount, 0);
   const totalPosInr = shopSales.reduce((acc, b) => acc + b.totalAmount, 0);
+  const posCreditTotal = shopSales
+    .filter((b) => b.paymentMode === "CREDIT")
+    .reduce((acc, b) => acc + b.totalAmount, 0);
+  const combinedPendingReceivable = totalDebtorsReceivablesInr + posCreditTotal;
 
   const filteredOrders = orders.filter((o) => {
     const q = orderSearch.trim().toLowerCase();
@@ -223,6 +253,41 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
     },
   };
 
+  const handleContextualExportCsv = () => {
+    if (salesTab === "orders") {
+      const res = exportCustomerOrdersCsv(data);
+      showToast?.(res ? `Exported ${res.exportedCount} orders to CSV.` : "No customer orders available to export.");
+      return;
+    }
+    if (salesTab === "pos") {
+      const res = exportPosBillsCsv(data);
+      showToast?.(res ? `Exported ${res.exportedCount} POS bills to CSV.` : "No POS bills available to export.");
+      return;
+    }
+    if (salesTab === "customers") {
+      const res = exportCustomerKhataCsv(customerKhataList, data.businessProfile?.companyName);
+      showToast?.(res ? `Exported ${res.exportedCount} customer accounts to CSV.` : "No customer Khata records to export.");
+      return;
+    }
+    if (salesTab === "estimates") {
+      const res = exportQuotationsCsv(data);
+      showToast?.(res ? `Exported ${res.exportedCount} estimates to CSV.` : "No quotations available to export.");
+      return;
+    }
+    exportSalesCSV();
+  };
+
+  const exportTabLabel =
+    salesTab === "orders"
+      ? "Export Orders CSV"
+      : salesTab === "pos"
+        ? "Export POS CSV"
+        : salesTab === "customers"
+          ? "Export Khata CSV"
+          : salesTab === "estimates"
+            ? "Export Quotes CSV"
+            : "Export Sales CSV";
+
   return (
     <div className="space-y-6 max-w-7xl mx-auto">
       {/* Header */}
@@ -246,16 +311,40 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
               ? "Track cash bills, customer credit (Lena Hai), and send polite WhatsApp payment reminders in 1 tap."
               : "Manage project billing, running account (RA) bills, and 18% GST reconciliation."}
           </p>
+          {activeBranchLabel && (
+            <div className="mt-2 inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-indigo-50 border border-indigo-200 text-[11px] font-bold text-indigo-800">
+              <span>{isProductBased ? "Branch Filter:" : "Site Filter:"} {activeBranchLabel}</span>
+              {onClearBranchFilter && (
+                <button
+                  type="button"
+                  onClick={onClearBranchFilter}
+                  className="text-indigo-600 hover:text-indigo-950 underline"
+                >
+                  Show All
+                </button>
+              )}
+            </div>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {combinedPendingReceivable > 0 && onOpenReceiveCustomerPayment && (
+            <button
+              type="button"
+              onClick={() => onOpenReceiveCustomerPayment({ name: "", dueAmount: 0 })}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-600 text-white text-xs font-bold shadow-xs hover:bg-amber-700 transition"
+            >
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              <span>{isSimpleMode ? "Collect Udhar (Jama)" : "Receive Payment"}</span>
+            </button>
+          )}
           <button
             type="button"
-            onClick={exportSalesCSV}
+            onClick={handleContextualExportCsv}
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-slate-200 text-slate-800 text-xs font-semibold shadow-xs hover:bg-slate-50 transition"
           >
             <Download className="w-3.5 h-3.5 text-blue-600" />
-            <span>Export CSV</span>
+            <span>{exportTabLabel}</span>
           </button>
           <button
             type="button"
@@ -273,14 +362,16 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
             <RotateCcw className="w-3.5 h-3.5 text-rose-600" />
             <span>{isSimpleMode ? "Return (Wapsi)" : "Log Return"}</span>
           </button>
-          <button
-            type="button"
-            onClick={() => setModalOpen("customer_order")}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold shadow-sm hover:bg-indigo-700 transition"
-          >
-            <ShoppingBag className="w-3.5 h-3.5" />
-            <span>+ New Order</span>
-          </button>
+          {(isProductBased || orders.length > 0) && (
+            <button
+              type="button"
+              onClick={() => setModalOpen("customer_order")}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold shadow-sm hover:bg-indigo-700 transition"
+            >
+              <ShoppingBag className="w-3.5 h-3.5" />
+              <span>{isProductBased ? "+ New Order" : "+ Work Booking"}</span>
+            </button>
+          )}
           {isProductBased && (
             <button
               type="button"
@@ -304,20 +395,39 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
 
       {/* Unified Summary Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        <div
-          onClick={() => setSalesTab("orders")}
-          className={`p-3.5 sm:p-4 rounded-2xl border shadow-xs cursor-pointer transition ${
-            salesTab === "orders" ? "bg-indigo-50/60 border-indigo-400" : "bg-white border-slate-200 hover:border-indigo-300"
-          }`}
-        >
-          <span className="text-[11px] font-semibold text-indigo-800">Open Orders (To Pack / Deliver)</span>
-          <p className="text-base sm:text-xl font-extrabold text-slate-950 mt-0.5">
-            {activeOrdersCount + dispatchedCount} Orders
-          </p>
-          <p className="text-[10px] text-slate-500 mt-0.5">
-            {activeOrdersCount} to pack • {dispatchedCount} out • {deliveredCount} delivered
-          </p>
-        </div>
+        {isProductBased ? (
+          <div
+            onClick={() => setSalesTab("orders")}
+            className={`p-3.5 sm:p-4 rounded-2xl border shadow-xs cursor-pointer transition ${
+              salesTab === "orders" ? "bg-indigo-50/60 border-indigo-400" : "bg-white border-slate-200 hover:border-indigo-300"
+            }`}
+          >
+            <span className="text-[11px] font-semibold text-indigo-800">Open Orders (To Pack / Deliver)</span>
+            <p className="text-base sm:text-xl font-extrabold text-slate-950 mt-0.5">
+              {activeOrdersCount + dispatchedCount} Orders
+            </p>
+            <p className="text-[10px] text-slate-500 mt-0.5">
+              {activeOrdersCount} to pack • {dispatchedCount} out • {deliveredCount} delivered
+            </p>
+          </div>
+        ) : (
+          <div
+            onClick={() => setSalesTab("estimates")}
+            className={`p-3.5 sm:p-4 rounded-2xl border shadow-xs cursor-pointer transition ${
+              salesTab === "estimates" ? "bg-blue-50/60 border-blue-400" : "bg-white border-slate-200 hover:border-blue-300"
+            }`}
+          >
+            <span className="text-[11px] font-semibold text-blue-800">
+              {isSimpleMode ? "Estimates & Work Quotes" : "Project Estimates & Quotes"}
+            </span>
+            <p className="text-base sm:text-xl font-extrabold text-slate-950 mt-0.5">
+              {quotations.length} Quotes
+            </p>
+            <p className="text-[10px] text-slate-500 mt-0.5">
+              {quotations.filter((q) => q.status === "converted").length} converted to bill • Tap to create quote
+            </p>
+          </div>
+        )}
 
         <div
           onClick={() => setSalesTab("invoices")}
@@ -326,52 +436,68 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
           }`}
         >
           <span className="text-[11px] font-semibold text-slate-500">
-            {isSimpleMode ? "Total Sales (Bikri: Invoices + POS)" : "Total Billed & Orders"}
+            {isProductBased
+              ? isSimpleMode
+                ? "Total Sales (Bikri: Invoices + POS)"
+                : "Total Billed & Orders"
+              : isSimpleMode
+                ? "Total Billed Work (Kul Kamai)"
+                : "Total Project Billing"}
           </span>
           <p className="text-base sm:text-xl font-extrabold text-slate-950 mt-0.5 truncate">
             ₹{(totalSalesInr + totalPosInr).toLocaleString("en-IN")}
           </p>
           <p className="text-[10px] text-slate-500 mt-0.5">
-            Orders Book: ₹{totalOrdersValue.toLocaleString("en-IN")}
+            {isProductBased ? `Orders Book: ₹${totalOrdersValue.toLocaleString("en-IN")}` : `${data.sales.length} Client Invoices`}
           </p>
         </div>
 
         <div className="bg-emerald-50/70 p-3.5 sm:p-4 rounded-2xl border border-emerald-200 shadow-xs">
           <span className="text-[11px] font-semibold text-emerald-800">
-            {isSimpleMode ? "Received (Jama)" : "Collected (Invoices + POS)"}
+            {isSimpleMode ? "Received (Jama)" : isProductBased ? "Collected (Invoices + POS)" : "Collected from Clients"}
           </span>
           <p className="text-base sm:text-xl font-extrabold text-emerald-700 mt-0.5 truncate">
-            ₹{Math.max(0, totalSalesInr + totalPosInr - totalDebtorsReceivablesInr).toLocaleString("en-IN")}
+            ₹{Math.max(0, totalSalesInr + totalPosInr - combinedPendingReceivable).toLocaleString("en-IN")}
           </p>
-          <p className="text-[10px] text-emerald-700/80 mt-0.5">{shopSales.length} Counter POS receipts</p>
+          <p className="text-[10px] text-emerald-700/80 mt-0.5">
+            {isProductBased ? `${shopSales.length} Counter POS receipts` : `${data.sales.filter((s) => s.paymentStatus === "paid").length} settled bills`}
+          </p>
         </div>
 
         <div
-          onClick={() => setSalesTab("invoices")}
+          onClick={() =>
+            setSalesTab(totalDebtorsReceivablesInr === 0 && posCreditTotal > 0 ? "pos" : "invoices")
+          }
           className="bg-amber-50/80 p-3.5 sm:p-4 rounded-2xl border border-amber-200 shadow-xs cursor-pointer"
         >
           <span className="text-[11px] font-semibold text-amber-900">
             {isSimpleMode ? "To Collect (Lena Hai / Udhar)" : "Pending Receivables"}
           </span>
           <p className="text-base sm:text-xl font-extrabold text-amber-800 mt-0.5 truncate">
-            ₹{totalDebtorsReceivablesInr.toLocaleString("en-IN")}
+            ₹{combinedPendingReceivable.toLocaleString("en-IN")}
           </p>
-          <p className="text-[10px] text-amber-800/80 mt-0.5">Pending invoice receivables</p>
+          <p className="text-[10px] text-amber-800/80 mt-0.5">
+            {posCreditTotal > 0 ? "Pending invoices + POS credit" : "Pending invoice receivables"}
+          </p>
         </div>
       </div>
 
       {/* Sub-Tabs Bar */}
       <div className="flex items-center gap-2 border-b border-slate-200 pb-2 overflow-x-auto text-xs font-semibold">
-        <button
-          type="button"
-          onClick={() => setSalesTab("orders")}
-          className={`px-3.5 py-2 rounded-xl whitespace-nowrap flex items-center gap-1.5 transition ${
-            salesTab === "orders" ? "bg-indigo-600 text-white shadow-sm" : "text-slate-600 hover:bg-slate-100"
-          }`}
-        >
-          <ShoppingBag className="w-3.5 h-3.5" />
-          <span>1. Customer Orders &amp; Delivery ({orders.length})</span>
-        </button>
+        {(isProductBased || orders.length > 0) && (
+          <button
+            type="button"
+            onClick={() => setSalesTab("orders")}
+            className={`px-3.5 py-2 rounded-xl whitespace-nowrap flex items-center gap-1.5 transition ${
+              salesTab === "orders" ? "bg-indigo-600 text-white shadow-sm" : "text-slate-600 hover:bg-slate-100"
+            }`}
+          >
+            <ShoppingBag className="w-3.5 h-3.5" />
+            <span>
+              {isProductBased ? `1. Customer Orders & Delivery (${orders.length})` : `Work Bookings (${orders.length})`}
+            </span>
+          </button>
+        )}
         <button
           type="button"
           onClick={() => setSalesTab("invoices")}
@@ -380,7 +506,10 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
           }`}
         >
           <Receipt className="w-3.5 h-3.5" />
-          <span>2. {isSimpleMode ? "Invoices & Credit (Udhar Khata)" : "GST Invoices & Receivables"} ({data.sales.length})</span>
+          <span>
+            {isProductBased ? "2. " : "1. "}
+            {isSimpleMode ? "Invoices & Credit (Udhar Khata)" : "GST Invoices & Receivables"} ({data.sales.length})
+          </span>
         </button>
         {(isProductBased || shopSales.length > 0) && (
           <button
@@ -402,7 +531,10 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
           }`}
         >
           <Users className="w-3.5 h-3.5" />
-          <span>4. {isSimpleMode ? `Customer Book (Grahak Khata) (${customerKhataList.length})` : `Customer Directory (${customerKhataList.length})`}</span>
+          <span>
+            {isProductBased ? "4. " : "2. "}
+            {isSimpleMode ? `Client / Party Book (Khata) (${customerKhataList.length})` : `Client Directory (${customerKhataList.length})`}
+          </span>
         </button>
         <button
           type="button"
@@ -412,7 +544,10 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
           }`}
         >
           <FileText className="w-3.5 h-3.5" />
-          <span>5. {isSimpleMode ? `Estimates & Returns (${quotations.length})` : `Quotations & Returns (${quotations.length})`}</span>
+          <span>
+            {isProductBased ? "5. " : "3. "}
+            {isSimpleMode ? `Estimates & Returns (${quotations.length})` : `Quotations & Returns (${quotations.length})`}
+          </span>
         </button>
       </div>
 
@@ -476,7 +611,7 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
             <div className="grid md:grid-cols-2 gap-4">
               {filteredOrders.map((order) => {
                 const meta = orderStatusMeta[order.orderStatus] || orderStatusMeta.new_order;
-                const cleanPhone = (order.customerPhone || "").replace(/\D/g, "");
+                const cleanPhone = formatWaDigits(order.customerPhone);
                 const waText = encodeURIComponent(
                   isSimpleMode
                     ? `Namaste ${order.customerName} Ji,\nOrder *${order.orderNumber}* (${order.itemsSummary}) status: *${meta.label}*.\nAmount: ₹${order.totalAmount.toLocaleString("en-IN")} (${order.paymentStatus.toUpperCase()}).\n- ${data.businessProfile?.companyName || "Dammerz"}`
@@ -529,6 +664,11 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
                           <span className="text-[10px] uppercase tracking-wider font-bold text-slate-400 flex items-center gap-1">
                             <Package className="w-3 h-3" />
                             <span>Items Ordered</span>
+                            {order.lineItems && order.lineItems.length > 0 && (
+                              <span className="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-700 normal-case">
+                                {order.lineItems.length} item{order.lineItems.length > 1 ? "s" : ""}
+                              </span>
+                            )}
                           </span>
                           <span
                             className={`text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full ${
@@ -618,8 +758,33 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
       )}
 
       {/* TAB 2: GST INVOICES & LENA HAI (UDHAR) */}
-      {salesTab === "invoices" && (
-        <>
+      {/* TAB 2: GST INVOICES & CLIENT RECEIVABLES */}
+      {salesTab === "invoices" && (() => {
+        const totalRetentionHeldInr = data.sales
+          .filter((s) => (s.retentionHeld || 0) > 0 && !s.retentionReleased)
+          .reduce((acc, s) => acc + (s.retentionHeld || 0), 0);
+        const totalTdsDeductedByClients = data.sales.reduce((acc, s) => acc + (s.tdsDeducted || 0), 0);
+        return (
+        <div className="space-y-4">
+          {!isSimpleMode && !isProductBased && (totalRetentionHeldInr > 0 || totalTdsDeductedByClients > 0) && (
+            <div className="rounded-2xl border border-amber-200 bg-amber-50/60 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex flex-wrap items-center gap-4">
+                <span>
+                  <b className="text-amber-950">DLP Retention Escrow Held:</b>{" "}
+                  <b className="text-amber-800">₹{totalRetentionHeldInr.toLocaleString("en-IN")}</b>
+                </span>
+                {totalTdsDeductedByClients > 0 && (
+                  <span>
+                    <b className="text-slate-700">Client TDS Deducted (26AS Credit):</b>{" "}
+                    <b className="text-slate-900">₹{totalTdsDeductedByClients.toLocaleString("en-IN")}</b>
+                  </span>
+                )}
+              </div>
+              <span className="text-[11px] font-semibold text-amber-800">
+                Track &amp; release retention upon project handover / DLP completion
+              </span>
+            </div>
+          )}
           {data.sales.length === 0 ? (
             <div className="bg-white rounded-2xl border border-dashed border-slate-200 p-12 text-center">
               <Receipt className="w-10 h-10 text-slate-400 mx-auto mb-3" />
@@ -655,15 +820,55 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-slate-700">
-                  {data.sales.map((sale) => (
+                  {data.sales.map((sale) => {
+                    const netCollectibleDue = getSaleCollectibleDue(sale);
+                    const billTypeBadge =
+                      sale.billType === "ra_bill"
+                        ? "RA BILL"
+                        : sale.billType === "milestone"
+                          ? "MILESTONE"
+                          : sale.billType === "amc"
+                            ? "AMC"
+                            : null;
+                    return (
                     <tr key={sale.id} className="hover:bg-slate-50/70 transition">
-                      <td className="px-5 py-4 font-mono font-bold text-slate-900">{sale.invoiceNumber}</td>
-                      <td className="px-5 py-4 font-bold text-slate-950">{sale.clientName}</td>
+                      <td className="px-5 py-4">
+                        <div className="font-mono font-bold text-slate-900">{sale.invoiceNumber}</div>
+                        {billTypeBadge && (
+                          <span className="inline-block mt-0.5 text-[10px] font-bold px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200">
+                            {billTypeBadge}
+                          </span>
+                        )}
+                      </td>
+                      <td className="px-5 py-4">
+                        <div className="font-bold text-slate-950">{sale.clientName}</div>
+                        {sale.workDescription && (
+                          <div className="text-[11px] text-slate-500 max-w-[220px] truncate">{sale.workDescription}</div>
+                        )}
+                      </td>
                       <td className="px-5 py-4">{sale.siteName}</td>
                       <td className="px-5 py-4">₹{sale.amount.toLocaleString("en-IN")}</td>
                       <td className="px-5 py-4 text-slate-500">₹{sale.taxGst.toLocaleString("en-IN")}</td>
                       <td className="px-5 py-4 font-extrabold text-slate-950">
-                        ₹{sale.totalAmount.toLocaleString("en-IN")}
+                        <div>₹{sale.totalAmount.toLocaleString("en-IN")}</div>
+                        {((sale.retentionHeld || 0) > 0 || (sale.tdsDeducted || 0) > 0) && (
+                          <div className="text-[10px] font-semibold text-slate-500 mt-0.5 space-x-1.5">
+                            {(sale.retentionHeld || 0) > 0 && (
+                              <span className={sale.retentionReleased ? "text-emerald-700" : "text-amber-700"}>
+                                {sale.retentionReleased ? "Ret Released ✓" : `Ret ₹${(sale.retentionHeld || 0).toLocaleString("en-IN")}`}
+                              </span>
+                            )}
+                            {(sale.tdsDeducted || 0) > 0 && (
+                              <span>• TDS ₹{(sale.tdsDeducted || 0).toLocaleString("en-IN")}</span>
+                            )}
+                          </div>
+                        )}
+                        {sale.paymentStatus !== "paid" && ((sale.paidAmount || 0) > 0 || (sale.retentionHeld || 0) > 0 || (sale.tdsDeducted || 0) > 0) && (
+                          <div className="text-[10px] font-semibold text-emerald-700">
+                            {(sale.paidAmount || 0) > 0 ? `Paid ₹${(sale.paidAmount || 0).toLocaleString("en-IN")} • ` : ""}
+                            Net Due ₹{netCollectibleDue.toLocaleString("en-IN")}
+                          </div>
+                        )}
                       </td>
                       <td className="px-5 py-4">
                         <span
@@ -680,6 +885,20 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
                         <div className="inline-flex items-center justify-end gap-1.5 flex-wrap">
                           {sale.paymentStatus !== "paid" && (
                             <>
+                              {onOpenReceiveCustomerPayment && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onOpenReceiveCustomerPayment({
+                                      name: sale.clientName,
+                                      dueAmount: netCollectibleDue,
+                                    })
+                                  }
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-600 text-white font-semibold hover:bg-amber-700 transition shadow-2xs"
+                                >
+                                  <span>{isSimpleMode ? "Jama" : "Receive Pay"}</span>
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 onClick={() => handleMarkSalePaid(sale.id)}
@@ -691,8 +910,8 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
                               <a
                                 href={`https://wa.me/?text=${encodeURIComponent(
                                   isSimpleMode
-                                    ? `Namaste ${sale.clientName} Ji, aapka ₹${sale.totalAmount.toLocaleString("en-IN")} ka baki hisab (${sale.invoiceNumber}) ${data.businessProfile?.companyName || "Dammerz"} par pending hai. Kripya payment kar dein. Shukriya!`
-                                    : `Hello ${sale.clientName}, this is a gentle reminder for Invoice ${sale.invoiceNumber} of ₹${sale.totalAmount.toLocaleString("en-IN")} pending with ${data.businessProfile?.companyName || "Dammerz"}. Thank you!`
+                                    ? `Namaste ${sale.clientName} Ji, aapka ₹${netCollectibleDue.toLocaleString("en-IN")} ka baki hisab (${sale.invoiceNumber}) ${data.businessProfile?.companyName || "Dammerz"} par pending hai. Kripya payment kar dein. Shukriya!`
+                                    : `Hello ${sale.clientName}, this is a gentle reminder for ${billTypeBadge || "Invoice"} ${sale.invoiceNumber} (Net Due: ₹${netCollectibleDue.toLocaleString("en-IN")}) pending with ${data.businessProfile?.companyName || "Dammerz"}. Thank you!`
                                 )}`}
                                 target="_blank"
                                 rel="noopener noreferrer"
@@ -702,6 +921,15 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
                                 <span>Remind</span>
                               </a>
                             </>
+                          )}
+                          {(sale.retentionHeld || 0) > 0 && !sale.retentionReleased && handleReleaseRetention && (
+                            <button
+                              type="button"
+                              onClick={() => handleReleaseRetention(sale.id)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-indigo-50 text-indigo-800 font-semibold border border-indigo-200 hover:bg-indigo-100 transition shadow-2xs"
+                            >
+                              <span>Release Retention</span>
+                            </button>
                           )}
                           <button
                             type="button"
@@ -714,13 +942,15 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
                         </div>
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
           )}
-        </>
-      )}
+        </div>
+        );
+      })()}
 
       {/* TAB 3: RETAIL COUNTER POS BILLS */}
       {salesTab === "pos" && (
@@ -777,24 +1007,53 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
                       <td className="px-5 py-4">
                         {s.customerName} <span className="text-slate-400">({s.customerPhone})</span>
                       </td>
-                      <td className="px-5 py-4 text-slate-600">{s.itemsSummary}</td>
+                      <td className="px-5 py-4 text-slate-600">
+                        <div>{s.itemsSummary}</div>
+                        {s.lineItems && s.lineItems.length > 1 && (
+                          <span className="inline-block mt-0.5 text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
+                            {s.lineItems.length} items itemized
+                          </span>
+                        )}
+                      </td>
                       <td className="px-5 py-4">
-                        <span className="px-2 py-0.5 rounded font-mono font-bold text-[11px] bg-slate-100 text-slate-800">
-                          {s.paymentMode}
+                        <span
+                          className={`px-2 py-0.5 rounded font-mono font-bold text-[11px] ${
+                            s.paymentMode === "CREDIT"
+                              ? "bg-amber-100 text-amber-900 border border-amber-200"
+                              : "bg-slate-100 text-slate-800"
+                          }`}
+                        >
+                          {s.paymentMode === "CREDIT" ? (isSimpleMode ? "CREDIT (Udhar)" : "CREDIT (Due)") : s.paymentMode}
                         </span>
                       </td>
-                      <td className="px-5 py-4 font-extrabold text-emerald-700">
+                      <td
+                        className={`px-5 py-4 font-extrabold ${
+                          s.paymentMode === "CREDIT" ? "text-amber-700" : "text-emerald-700"
+                        }`}
+                      >
                         ₹{s.totalAmount.toLocaleString("en-IN")}
                       </td>
                       <td className="px-5 py-4 text-right">
-                        <button
-                          type="button"
-                          onClick={() => setSelectedShopBillForPrint(s)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-50 text-emerald-700 font-semibold border border-emerald-200 hover:bg-emerald-100 transition shadow-2xs"
-                        >
-                          <Printer className="w-3 h-3" />
-                          <span>View Slip</span>
-                        </button>
+                        <div className="inline-flex items-center justify-end gap-1.5">
+                          {s.paymentMode === "CREDIT" && handleMarkShopSalePaid && (
+                            <button
+                              type="button"
+                              onClick={() => handleMarkShopSalePaid(s.id)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white font-semibold hover:bg-emerald-700 transition shadow-2xs"
+                            >
+                              <CheckCircle2 className="w-3 h-3" />
+                              <span>Mark Paid</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setSelectedShopBillForPrint(s)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-50 text-emerald-700 font-semibold border border-emerald-200 hover:bg-emerald-100 transition shadow-2xs"
+                          >
+                            <Printer className="w-3 h-3" />
+                            <span>View Slip</span>
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -837,7 +1096,7 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
           ) : (
             <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
               {customerKhataList.map((cust) => {
-                const digits = cust.phone.replace(/\D/g, "");
+                const digits = formatWaDigits(cust.phone);
                 const reminderText = encodeURIComponent(
                   isSimpleMode
                     ? cust.udharDue > 0
@@ -892,29 +1151,47 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-2 pt-1 text-xs font-bold">
-                      {digits && (
-                        <a
-                          href={`tel:${digits}`}
-                          className="px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-slate-800 hover:bg-slate-100 inline-flex items-center gap-1 shrink-0"
+                    <div className="space-y-2 pt-1 text-xs font-bold">
+                      {cust.udharDue > 0 && onOpenReceiveCustomerPayment && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onOpenReceiveCustomerPayment({
+                              name: cust.name,
+                              phone: cust.phone,
+                              dueAmount: cust.udharDue,
+                            })
+                          }
+                          className="w-full py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white inline-flex items-center justify-center gap-1.5 shadow-2xs transition"
                         >
-                          <Phone className="w-3.5 h-3.5 text-blue-600" />
-                          <span>Call</span>
-                        </a>
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <span>{isSimpleMode ? "Receive Payment (Udhar Jama)" : "Record Customer Payment"}</span>
+                        </button>
                       )}
-                      <a
-                        href={`https://wa.me/${digits}?text=${reminderText}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className={`flex-1 py-2 px-3 rounded-xl inline-flex items-center justify-center gap-1.5 text-center transition ${
-                          cust.udharDue > 0
-                            ? "bg-amber-600 hover:bg-amber-700 text-white"
-                            : "bg-emerald-600 hover:bg-emerald-700 text-white"
-                        }`}
-                      >
-                        <Smartphone className="w-3.5 h-3.5" />
-                        <span>{cust.udharDue > 0 ? "WhatsApp Reminder" : "WhatsApp Offer"}</span>
-                      </a>
+                      <div className="flex items-center gap-2">
+                        {digits && (
+                          <a
+                            href={`tel:${digits}`}
+                            className="px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-slate-800 hover:bg-slate-100 inline-flex items-center gap-1 shrink-0"
+                          >
+                            <Phone className="w-3.5 h-3.5 text-blue-600" />
+                            <span>Call</span>
+                          </a>
+                        )}
+                        <a
+                          href={`https://wa.me/${digits}?text=${reminderText}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className={`flex-1 py-2 px-3 rounded-xl inline-flex items-center justify-center gap-1.5 text-center transition ${
+                            cust.udharDue > 0
+                              ? "bg-amber-600 hover:bg-amber-700 text-white"
+                              : "bg-emerald-600 hover:bg-emerald-700 text-white"
+                          }`}
+                        >
+                          <Smartphone className="w-3.5 h-3.5" />
+                          <span>{cust.udharDue > 0 ? "WhatsApp Reminder" : "WhatsApp Offer"}</span>
+                        </a>
+                      </div>
                     </div>
                   </div>
                 );
@@ -965,7 +1242,7 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
           ) : (
             <div className="grid md:grid-cols-2 gap-4">
               {quotations.map((q) => {
-                const digits = (q.customerPhone || "").replace(/\D/g, "");
+                const digits = formatWaDigits(q.customerPhone);
                 const waQuoteText = encodeURIComponent(
                   `📄 *Estimate / Rate Quote ${q.quoteNumber}*\n` +
                     `From: ${data.businessProfile?.companyName || "Dammerz"}\n` +
@@ -1019,13 +1296,23 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
                       </a>
                       {q.status !== "converted" && handleConvertQuotation && (
                         <>
-                          <button
-                            type="button"
-                            onClick={() => handleConvertQuotation(q.id, "order")}
-                            className="px-3 py-1.5 rounded-xl bg-indigo-600 text-white hover:bg-indigo-700"
-                          >
-                            → Make Order
-                          </button>
+                          {isProductBased ? (
+                            <button
+                              type="button"
+                              onClick={() => handleConvertQuotation(q.id, "order")}
+                              className="px-3 py-1.5 rounded-xl bg-indigo-600 text-white hover:bg-indigo-700"
+                            >
+                              → Make Order
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => handleConvertQuotation(q.id, "site")}
+                              className="px-3 py-1.5 rounded-xl bg-blue-600 text-white hover:bg-blue-700"
+                            >
+                              → Start Project Site
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => handleConvertQuotation(q.id, "sale")}
@@ -1046,7 +1333,7 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
             <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-xs space-y-3">
               <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
                 <RotateCcw className="w-4 h-4 text-rose-600" />
-                <span>Customer Stock Returns (Maal Wapsi Log) ({salesReturns.length})</span>
+                <span>{isSimpleMode ? "Customer Stock Returns (Maal Wapsi Log)" : "Customer Credit & Return Log"} ({salesReturns.length})</span>
               </h3>
               <div className="divide-y divide-slate-100 text-xs">
                 {salesReturns.map((ret) => (

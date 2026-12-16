@@ -11,6 +11,7 @@ import {
   Package,
   Pencil,
   Plus,
+  Receipt,
   RotateCcw,
   Search,
   Smartphone,
@@ -20,6 +21,7 @@ import {
 import { MockState, STOCK_CATEGORIES, UserRole, getBranchMeta } from "@/lib/data/mock-db";
 import { DashboardModalKey, DashboardViewKey } from "@/components/dashboard/DashboardModals";
 import { ModernSelect } from "@/components/ui/select";
+import { exportStockRegisterCsv } from "@/lib/csv/export";
 
 export interface EasyStockMovementLog {
   id: number;
@@ -39,6 +41,9 @@ export interface EasyStockEditPayload {
   unitCost: number;
   minThreshold: number;
   siteIdInput?: string;
+  hsnCode?: string;
+  batchNo?: string;
+  storageBay?: string;
 }
 
 export interface EasyStockViewProps {
@@ -70,6 +75,16 @@ export interface EasyStockViewProps {
   setActiveView: React.Dispatch<React.SetStateAction<DashboardViewKey>>;
   onOpenVoiceModal: () => void;
   onLoadStarterPack: (items: Array<{ name: string; category: string; unit: string; currentStock: number; minThreshold: number; unitCost: number }>) => void;
+  isSimpleMode?: boolean;
+  onQuickAddProduct?: (payload: {
+    name: string;
+    category: string;
+    unit: string;
+    unitCost: number;
+    currentStock: number;
+    minThreshold?: number;
+  }) => void;
+  onQuickBillProduct?: (item: MockState["inventory"][number]) => void;
   showToast: (msg: string) => void;
 }
 
@@ -92,6 +107,9 @@ export const EasyStockView: React.FC<EasyStockViewProps> = ({
   setActiveView,
   onOpenVoiceModal,
   onLoadStarterPack,
+  isSimpleMode,
+  onQuickAddProduct,
+  onQuickBillProduct,
   showToast,
 }) => {
   const [search, setSearch] = useState("");
@@ -114,29 +132,83 @@ export const EasyStockView: React.FC<EasyStockViewProps> = ({
     siteIdInput: "",
   });
 
-  const isSimpleProd = data.businessProfile?.businessSize === "small_local";
+  const isSimpleProd = isSimpleMode ?? data.businessProfile?.businessSize === "small_local";
+  const isProductAcc = data.businessProfile?.accountType === "product_based";
+  const [showQuickProductBar, setShowQuickProductBar] = useState(false);
+  const [newProdName, setNewProdName] = useState("");
+  const [newProdCategory, setNewProdCategory] = useState<string>(
+    isMfgFocused ? "Finished Goods" : isProductAcc ? "General Store" : "Cement"
+  );
+  const [newProdUnit, setNewProdUnit] = useState(isProductAcc ? "Pcs" : "Bags");
+  const [newProdPrice, setNewProdPrice] = useState("");
+  const [newProdStock, setNewProdStock] = useState("");
+  const [newProdMin, setNewProdMin] = useState("10");
+
+  const handleSubmitInlineProduct = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanName = newProdName.trim();
+    if (!cleanName) {
+      showToast("Enter product name first.");
+      return;
+    }
+    if (onQuickAddProduct) {
+      onQuickAddProduct({
+        name: cleanName,
+        category: newProdCategory || "General Store",
+        unit: newProdUnit.trim() || "Pcs",
+        unitCost: Math.max(0, Number(newProdPrice) || 0),
+        currentStock: Math.max(0, Number(newProdStock) || 0),
+        minThreshold: Math.max(1, Number(newProdMin) || 10),
+      });
+      setNewProdName("");
+      setNewProdPrice("");
+      setNewProdStock("");
+    }
+  };
+
+  const locScopedInventory = useMemo(() => {
+    return filteredInventory.filter((item) => {
+      if (locationFilter.startsWith("wh:")) {
+        const whId = Number(locationFilter.slice(3));
+        const targetWh = (data.warehouses || []).find((w) => w.id === whId);
+        return (
+          item.warehouseId === whId ||
+          (targetWh ? item.warehouseName === targetWh.name || item.siteName === targetWh.name : false)
+        );
+      }
+      if (locationFilter.startsWith("loc:")) {
+        const bId = Number(locationFilter.slice(4));
+        const targetBranch = (data.shops || []).find((s) => s.id === bId);
+        return (
+          !item.warehouseId &&
+          (item.siteId === bId || (targetBranch ? item.siteName === targetBranch.name : false))
+        );
+      }
+      return true;
+    });
+  }, [filteredInventory, locationFilter, data.warehouses, data.shops]);
 
   const categoriesPresent = useMemo(() => {
     const set = new Set<string>();
-    filteredInventory.forEach((item) => {
+    locScopedInventory.forEach((item) => {
       if (item.category) set.add(item.category);
     });
     return Array.from(set);
-  }, [filteredInventory]);
+  }, [locScopedInventory]);
 
   const outCount = useMemo(
-    () => filteredInventory.filter((i) => i.currentStock <= 0).length,
-    [filteredInventory]
+    () => locScopedInventory.filter((i) => i.currentStock <= 0).length,
+    [locScopedInventory]
   );
 
   const lowCount = useMemo(
-    () => filteredInventory.filter((i) => i.currentStock <= i.minThreshold || i.status !== "healthy").length,
-    [filteredInventory]
+    () => locScopedInventory.filter((i) => i.currentStock <= i.minThreshold || i.status !== "healthy").length,
+    [locScopedInventory]
   );
 
   const easyItems = useMemo(() => {
     const q = search.trim().toLowerCase();
-    const list = filteredInventory.filter((item) => {
+    const list = locScopedInventory.filter((item) => {
       const matchesSearch =
         !q ||
         item.name.toLowerCase().includes(q) ||
@@ -144,16 +216,7 @@ export const EasyStockView: React.FC<EasyStockViewProps> = ({
         (item.warehouseName || item.siteName || "").toLowerCase().includes(q);
       const isLow = item.currentStock <= item.minThreshold || item.status !== "healthy";
       const matchesCategory = categoryFilter === "all" || item.category === categoryFilter;
-      let matchesLoc = true;
-      if (locationFilter.startsWith("wh:")) {
-        const whId = Number(locationFilter.slice(3));
-        matchesLoc = item.warehouseId === whId || item.siteId === whId;
-      } else if (locationFilter.startsWith("loc:")) {
-        const bId = Number(locationFilter.slice(4));
-        const targetBranch = (data.shops || []).find((s) => s.id === bId);
-        matchesLoc = !item.warehouseId && (item.siteId === bId || (targetBranch ? item.siteName === targetBranch.name : false));
-      }
-      return matchesSearch && matchesCategory && matchesLoc && (!lowOnly || isLow);
+      return matchesSearch && matchesCategory && (!lowOnly || isLow);
     });
 
     // Keep Out-of-Stock first, then Low Stock, then Healthy so reorders are immediately visible
@@ -162,11 +225,11 @@ export const EasyStockView: React.FC<EasyStockViewProps> = ({
         item.currentStock <= 0 ? 0 : item.currentStock <= item.minThreshold || item.status !== "healthy" ? 1 : 2;
       return rank(a) - rank(b);
     });
-  }, [filteredInventory, search, categoryFilter, locationFilter, lowOnly, data.shops]);
+  }, [locScopedInventory, search, categoryFilter, lowOnly]);
 
   const totalWorthInr = useMemo(
-    () => filteredInventory.reduce((acc, i) => acc + i.currentStock * i.unitCost, 0),
-    [filteredInventory]
+    () => locScopedInventory.reduce((acc, i) => acc + i.currentStock * i.unitCost, 0),
+    [locScopedInventory]
   );
 
   const quickAddTemplates = isMfgFocused
@@ -280,30 +343,12 @@ export const EasyStockView: React.FC<EasyStockViewProps> = ({
   };
 
   const handleExportStockCSV = () => {
-    if (easyItems.length === 0) {
+    const result = exportStockRegisterCsv(easyItems, data.businessProfile?.companyName);
+    if (!result) {
       showToast("No items visible to export.");
       return;
     }
-    const headers = ["Item Name", "Category", "Location / Godown", "Available Stock", "Unit", "Min Alert", "Rate (INR)", "Stock Worth (INR)", "Status"];
-    const rows = easyItems.map((i) => [
-      `"${i.name.replace(/"/g, '""')}"`,
-      `"${i.category.replace(/"/g, '""')}"`,
-      `"${(i.warehouseName || i.siteName || "").replace(/"/g, '""')}"`,
-      i.currentStock,
-      `"${i.unit}"`,
-      i.minThreshold,
-      i.unitCost,
-      i.currentStock * i.unitCost,
-      i.currentStock <= 0 ? "Out of Stock" : i.currentStock <= i.minThreshold ? "Low Stock" : "Healthy",
-    ]);
-    const csvContent = "data:text/csv;charset=utf-8," + [headers.join(","), ...rows.map((r) => r.join(","))].join("\n");
-    const link = document.createElement("a");
-    link.setAttribute("href", encodeURI(csvContent));
-    link.setAttribute("download", `Easy_Stock_Register_${new Date().toISOString().split("T")[0]}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    showToast(`Exported ${easyItems.length} stock items to CSV.`);
+    showToast(`Exported ${result.exportedCount} stock items to CSV.`);
   };
 
   const startInlineEdit = (item: MockState["inventory"][number]) => {
@@ -435,17 +480,51 @@ export const EasyStockView: React.FC<EasyStockViewProps> = ({
         <div>
           <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 text-[11px] font-bold border border-emerald-200 mb-1.5">
             <Package className="w-3.5 h-3.5 text-emerald-600" />
-            <span>{isMfgFocused ? "Easy SME Mode • Plant & Warehouse Stock" : "Easy SME Mode • Showroom & Depot Stock"}</span>
+            <span>
+              {isMfgFocused
+                ? "Product Listing & Factory Stock"
+                : isProductAcc
+                  ? "Product Listing & Shop Catalog"
+                  : "Easy Stock Mode • Site Material Stock"}
+            </span>
           </div>
-          <h1 className="text-xl sm:text-2xl font-extrabold text-slate-950">Easy Stock Register</h1>
+          <h1 className="text-xl sm:text-2xl font-extrabold text-slate-950">
+            {isProductAcc
+              ? isSimpleProd
+                ? "Products & Stock (Maal Listing)"
+                : "Products & Stock Catalog"
+              : "Easy Stock Register"}
+          </h1>
           <p className="text-xs text-slate-500 mt-0.5">
             {isMfgFocused
-              ? "Track raw materials & finished batches, tap + / - when goods arrive or are used, and spot shortages early."
-              : "Add items once, tap + / - anytime goods come in or sell, and catch low stock before you run out."}
+              ? "List raw materials & finished products with rates, tap + / - when batches finish or dispatch, and spot shortages early."
+              : isProductAcc
+                ? "List your products with selling price & opening stock, adjust quantity in 1 tap, share price list on WhatsApp, or click Bill."
+                : "Add items once, tap + / - anytime goods come in or sell, and catch low stock before you run out."}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {isProductAcc && easyItems.length > 0 && (
+            <a
+              href={`https://wa.me/?text=${encodeURIComponent(
+                `🛍️ *Product Price List (${data.businessProfile?.companyName || "Store"})*\n` +
+                  easyItems
+                    .slice(0, 25)
+                    .map(
+                      (i) =>
+                        `• ${i.name} — ₹${i.unitCost.toLocaleString("en-IN")} / ${i.unit}${i.currentStock > 0 ? " (Available)" : " (Out of Stock)"}`
+                    )
+                    .join("\n")
+              )}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-800 text-xs font-bold hover:bg-emerald-100 transition"
+            >
+              <Smartphone className="w-3.5 h-3.5" />
+              <span>Share Rate List</span>
+            </a>
+          )}
           {lowCount > 0 && (
             <a
               href={`https://wa.me/?text=${encodeURIComponent(
@@ -498,14 +577,132 @@ export const EasyStockView: React.FC<EasyStockViewProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => setModalOpen("inventory")}
+            onClick={() => {
+              if (onQuickAddProduct) {
+                setShowQuickProductBar((v) => !v);
+              } else {
+                setModalOpen("inventory");
+              }
+            }}
             className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-bold shadow-sm hover:bg-slate-800 active:scale-95 transition"
           >
             <Plus className="w-4 h-4" />
-            <span>Add New Item</span>
+            <span>{isProductAcc ? "List New Product" : "Add New Item"}</span>
           </button>
         </div>
       </div>
+
+      {/* Inline Quick Product Listing Form */}
+      {(showQuickProductBar || (isProductAcc && locScopedInventory.length === 0 && onQuickAddProduct)) && onQuickAddProduct && (
+        <form
+          onSubmit={handleSubmitInlineProduct}
+          className="bg-white rounded-2xl border-2 border-indigo-200 p-4 sm:p-5 shadow-xs space-y-3"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-extrabold text-slate-950 flex items-center gap-1.5">
+                <Package className="w-4 h-4 text-indigo-600" />
+                <span>
+                  {isProductAcc
+                    ? isSimpleProd
+                      ? "Add Product to Catalog (Naya Product Likho)"
+                      : "Quick Add Product to Catalog"
+                    : "Quick Add Stock Item"}
+                </span>
+              </h2>
+              <p className="text-[11px] text-slate-500">
+                Add products one after another in seconds — saved products auto-appear in Counter POS, Orders &amp; Purchases.
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setModalOpen("inventory")}
+                className="text-[11px] font-bold text-indigo-700 hover:underline px-2 py-1 rounded-lg bg-indigo-50 border border-indigo-200"
+              >
+                Pick Branch / Godown Form
+              </button>
+              {showQuickProductBar && (
+                <button
+                  type="button"
+                  onClick={() => setShowQuickProductBar(false)}
+                  className="text-[11px] font-semibold text-slate-500 hover:text-slate-900"
+                >
+                  Hide
+                </button>
+              )}
+            </div>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-12 gap-2.5 text-xs">
+            <div className="col-span-2 sm:col-span-4">
+              <label className="block font-semibold text-slate-600 mb-1 text-[11px]">Product Name *</label>
+              <input
+                type="text"
+                required
+                placeholder="e.g. LED Bulb 9W / Cotton T-Shirt / Steel Rod"
+                value={newProdName}
+                onChange={(e) => setNewProdName(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900 font-medium"
+              />
+            </div>
+            <div className="col-span-1 sm:col-span-2">
+              <label className="block font-semibold text-slate-600 mb-1 text-[11px]">Category</label>
+              <select
+                value={newProdCategory}
+                onChange={(e) => setNewProdCategory(e.target.value)}
+                className="w-full px-2.5 py-2 rounded-xl border border-slate-200 bg-white font-semibold"
+              >
+                {STOCK_CATEGORIES.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="col-span-1 sm:col-span-1">
+              <label className="block font-semibold text-slate-600 mb-1 text-[11px]">Unit</label>
+              <input
+                type="text"
+                placeholder="Pcs"
+                value={newProdUnit}
+                onChange={(e) => setNewProdUnit(e.target.value)}
+                className="w-full px-2.5 py-2 rounded-xl border border-slate-200 font-semibold"
+              />
+            </div>
+            <div className="col-span-1 sm:col-span-2">
+              <label className="block font-semibold text-slate-600 mb-1 text-[11px]">Selling Rate (₹)</label>
+              <input
+                type="number"
+                min="0"
+                placeholder="e.g. 120"
+                value={newProdPrice}
+                onChange={(e) => setNewProdPrice(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 font-bold"
+              />
+            </div>
+            <div className="col-span-1 sm:col-span-1">
+              <label className="block font-semibold text-slate-600 mb-1 text-[11px]">Opening Qty</label>
+              <input
+                type="number"
+                min="0"
+                placeholder="50"
+                value={newProdStock}
+                onChange={(e) => setNewProdStock(e.target.value)}
+                className="w-full px-2.5 py-2 rounded-xl border border-slate-200 font-bold"
+              />
+            </div>
+            <div className="col-span-2 sm:col-span-2 flex items-end">
+              <button
+                type="submit"
+                className="w-full py-2 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold shadow-xs transition flex items-center justify-center gap-1"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Add Product</span>
+              </button>
+            </div>
+          </div>
+        </form>
+      )}
 
       {/* 3 Plain-Language Summary Cards */}
       <div className="grid grid-cols-3 gap-2.5 sm:gap-4">
@@ -518,8 +715,10 @@ export const EasyStockView: React.FC<EasyStockViewProps> = ({
             !lowOnly && categoryFilter === "all" ? "border-slate-900 ring-1 ring-slate-900/10" : "border-slate-200"
           }`}
         >
-          <span className="text-[11px] sm:text-xs font-semibold text-slate-500">Total Items</span>
-          <p className="text-lg sm:text-2xl font-extrabold text-slate-950 mt-1">{filteredInventory.length}</p>
+          <span className="text-[11px] sm:text-xs font-semibold text-slate-500">
+            {isProductAcc ? "Products Listed" : "Total Items"}
+          </span>
+          <p className="text-lg sm:text-2xl font-extrabold text-slate-950 mt-1">{locScopedInventory.length}</p>
           <p className="text-[10px] sm:text-[11px] text-slate-500 mt-0.5 hidden sm:block">
             Across {categoriesPresent.length || 0} {categoriesPresent.length === 1 ? "category" : "categories"}
           </p>
@@ -753,7 +952,7 @@ export const EasyStockView: React.FC<EasyStockViewProps> = ({
                 onClick={() => setLowOnly(false)}
                 className={`px-3 py-1.5 rounded-lg transition ${!lowOnly ? "bg-white text-slate-950 shadow-xs" : "text-slate-600"}`}
               >
-                All ({filteredInventory.length})
+                All ({locScopedInventory.length})
               </button>
               <button
                 type="button"
@@ -848,14 +1047,22 @@ export const EasyStockView: React.FC<EasyStockViewProps> = ({
         <div className="bg-white rounded-2xl border border-dashed border-slate-200 p-10 text-center space-y-3">
           <Package className="w-10 h-10 text-slate-400 mx-auto" />
           <h3 className="font-bold text-slate-900 text-base">
-            {lowOnly ? "No Low Stock Items!" : search || categoryFilter !== "all" || locationFilter !== "all" ? "No Matching Items" : "Your Stock List is Empty"}
+            {lowOnly
+              ? "No Low Stock Items!"
+              : search || categoryFilter !== "all" || locationFilter !== "all"
+                ? "No Matching Products"
+                : isProductAcc
+                  ? "No Products Listed Yet"
+                  : "Your Stock List is Empty"}
           </h3>
           <p className="text-xs text-slate-500 max-w-sm mx-auto">
             {lowOnly
               ? "All your items have healthy stock right now."
               : search || categoryFilter !== "all" || locationFilter !== "all"
-                ? "Clear your search, location, or category filter to see all stock items."
-                : "Tap Add New Item or load 5 starter items below to track your stock in seconds."}
+                ? "Clear your search, location, or category filter to see all products."
+                : isProductAcc
+                  ? "Use the quick form above, pick a branch via Add Product Form, or load 5 sample products below."
+                  : "Tap Add New Item or load 5 starter items below to track your stock in seconds."}
           </p>
           {(search || categoryFilter !== "all" || locationFilter !== "all" || lowOnly) && (
             <button
@@ -879,7 +1086,7 @@ export const EasyStockView: React.FC<EasyStockViewProps> = ({
                 onClick={() => setModalOpen("inventory")}
                 className="px-5 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-bold hover:bg-slate-800 shadow-sm"
               >
-                + Add First Item
+                {isProductAcc ? "+ Detailed Product Form" : "+ Add First Item"}
               </button>
               <button
                 type="button"
@@ -949,6 +1156,16 @@ export const EasyStockView: React.FC<EasyStockViewProps> = ({
                       </td>
                       <td className="px-4 py-3 text-right">
                         <div className="inline-flex items-center gap-1">
+                          {isProductAcc && onQuickBillProduct && (
+                            <button
+                              type="button"
+                              onClick={() => onQuickBillProduct(item)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-900 text-white font-bold hover:bg-slate-800"
+                            >
+                              <Receipt className="w-3 h-3" />
+                              <span>Bill</span>
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => handleQuickAdjustStock(item.id, -1)}
@@ -1125,12 +1342,12 @@ export const EasyStockView: React.FC<EasyStockViewProps> = ({
                     </button>
                   </div>
 
-                  {/* Inline Custom Qty Adjuster */}
+                  {/* Inline Custom Qty Adjuster + Quick Bill */}
                   <div className="flex items-center gap-1.5 text-xs">
                     <input
                       type="number"
                       min="1"
-                      placeholder="Enter qty..."
+                      placeholder="Qty..."
                       value={customVal}
                       onChange={(e) =>
                         setCustomDeltas((prev) => ({ ...prev, [item.id]: e.target.value }))
@@ -1145,9 +1362,9 @@ export const EasyStockView: React.FC<EasyStockViewProps> = ({
                         handleQuickAdjustStock(item.id, amt);
                         setCustomDeltas((prev) => ({ ...prev, [item.id]: "" }));
                       }}
-                      className="px-3 py-1.5 rounded-xl bg-slate-900 text-white font-bold hover:bg-slate-800 active:scale-95 transition shrink-0"
+                      className="px-2.5 py-1.5 rounded-xl bg-slate-900 text-white font-bold hover:bg-slate-800 active:scale-95 transition shrink-0"
                     >
-                      + Stock In
+                      + In
                     </button>
                     <button
                       type="button"
@@ -1157,10 +1374,20 @@ export const EasyStockView: React.FC<EasyStockViewProps> = ({
                         handleQuickAdjustStock(item.id, -amt);
                         setCustomDeltas((prev) => ({ ...prev, [item.id]: "" }));
                       }}
-                      className="px-3 py-1.5 rounded-xl border border-red-200 bg-red-50 text-red-700 font-bold hover:bg-red-100 active:scale-95 transition shrink-0"
+                      className="px-2.5 py-1.5 rounded-xl border border-red-200 bg-red-50 text-red-700 font-bold hover:bg-red-100 active:scale-95 transition shrink-0"
                     >
-                      {isMfgFocused ? "- Used" : "- Sold"}
+                      {isMfgFocused ? "- Out" : "- Sold"}
                     </button>
+                    {isProductAcc && onQuickBillProduct && (
+                      <button
+                        type="button"
+                        onClick={() => onQuickBillProduct(item)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-indigo-600 text-white font-bold hover:bg-indigo-700 active:scale-95 transition shrink-0"
+                      >
+                        <Receipt className="w-3 h-3" />
+                        <span>Bill</span>
+                      </button>
+                    )}
                   </div>
                 </div>
               </div>

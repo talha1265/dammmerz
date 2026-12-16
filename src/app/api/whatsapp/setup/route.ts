@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { whatsappService } from "@/lib/whatsapp";
+import { getSessionFromRequest } from "@/lib/auth";
+import { sql } from "@/lib/db";
 import { loadWorkspaceState, saveWorkspaceState, upsertPhoneRoute } from "@/lib/db/workspace-store";
 import { initialMockState } from "@/lib/data/mock-db";
 
@@ -7,13 +9,28 @@ export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
   const workspaceId = req.nextUrl.searchParams.get("workspace") || "default";
+  const session = getSessionFromRequest(req);
+  const isAuthorizedOwner = Boolean(
+    session && session.role === "owner" && (session.workspaceId || "default") === workspaceId
+  );
+
+  if (sql && workspaceId !== "default" && (!session || (session.workspaceId || "default") !== workspaceId)) {
+    return NextResponse.json(
+      { success: false, error: "Unauthorized" },
+      { status: 401, headers: { "Cache-Control": "no-store" } }
+    );
+  }
+
   const gateway = whatsappService.getGatewayInfo();
   const state = await loadWorkspaceState(workspaceId);
   return NextResponse.json(
     {
       provider: gateway.provider,
-      savedOwnerPhone: state?.businessProfile?.phone || "",
-      verifyToken: process.env.WHATSAPP_VERIFY_TOKEN || "dammerz_secure_webhook_verify_token",
+      savedOwnerPhone: isAuthorizedOwner || workspaceId === "default" ? state?.businessProfile?.phone || "" : "",
+      verifyTokenConfigured: Boolean(process.env.WHATSAPP_VERIFY_TOKEN),
+      ...(isAuthorizedOwner
+        ? { verifyToken: process.env.WHATSAPP_VERIFY_TOKEN || "dammerz_secure_webhook_verify_token" }
+        : {}),
     },
     { status: 200, headers: { "Cache-Control": "no-store" } }
   );
@@ -34,6 +51,16 @@ export async function POST(req: NextRequest) {
         staffCount?: number;
       };
     };
+
+    const session = getSessionFromRequest(req);
+    if (sql) {
+      if (!session || session.role !== "owner" || (session.workspaceId || "default") !== workspaceId) {
+        return NextResponse.json(
+          { success: false, error: "Forbidden: only the logged-in workspace Owner can bind a WhatsApp number." },
+          { status: 403 }
+        );
+      }
+    }
 
     const rawPhone = (phone || "").trim();
     const digits = rawPhone.replace(/\D/g, "");

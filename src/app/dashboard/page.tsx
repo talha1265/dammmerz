@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, Suspense } from "react";
+import React, { useState, useEffect, useRef, Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import {
@@ -72,18 +72,54 @@ import {
   Factory,
   Wrench,
 } from "lucide-react";
-import { initialMockState, sampleTemplateState, productTemplateState, MockState, UserAccount, UserRole, defaultOwnerAccount, BusinessProfile, BusinessAccountType, ShopBranchType, defaultBusinessProfile, getBranchMeta } from "@/lib/data/mock-db";
+import { initialMockState, sampleTemplateState, productTemplateState, MockState, UserAccount, UserRole, defaultOwnerAccount, BusinessProfile, BusinessAccountType, ShopBranchType, defaultBusinessProfile, getBranchMeta, getSaleCollectibleDue } from "@/lib/data/mock-db";
 import { ResearchDossier } from "@/lib/agents/market-research";
 import { CallSimulationResult } from "@/lib/agents/calling-agent";
 import { MetaAdGenerationResult } from "@/lib/agents/meta-ads";
 import type { AgenticCopilotPlan, AgenticActionItem } from "@/app/api/ai/agentic-copilot/route";
 import { CustomSelect, ModernSelect } from "@/components/ui/select";
-import { SUBSCRIPTION_PLANS } from "@/lib/payu";
-import { DashboardModals, DashboardModalKey, DashboardViewKey } from "@/components/dashboard/DashboardModals";
+import { SUBSCRIPTION_PLANS } from "@/lib/payu/plans";
+import { applyApprovalToState, computeStockStatus } from "@/lib/crm/approvals";
+import {
+  exportDayBookCsv,
+  exportExpensesCsv,
+  exportGstr1SummaryCsv,
+  exportProfitLossReportCsv,
+  exportPurchasesLedgerCsv,
+  exportSalesLedgerCsv,
+  exportStaffPayrollCsv,
+  exportStockRegisterCsv,
+} from "@/lib/csv/export";
+import {
+  DashboardModals,
+  DashboardModalKey,
+  DashboardViewKey,
+  StaffOnboardingSubmitOpts,
+} from "@/components/dashboard/DashboardModals";
 import { SalesOrdersView } from "@/components/dashboard/SalesOrdersView";
 import { EasyStockView, EasyStockMovementLog, EasyStockEditPayload } from "@/components/dashboard/EasyStockView";
 import { SmallBusinessOverview } from "@/components/dashboard/SmallBusinessOverview";
+import { ServiceMidOverview } from "@/components/dashboard/ServiceMidOverview";
+import { MidAttendanceView } from "@/components/dashboard/MidAttendanceView";
+import { MidServiceProjectsView, SiteEditPatch } from "@/components/dashboard/MidServiceProjectsView";
+import { MidServiceDprView, DprEditPatch } from "@/components/dashboard/MidServiceDprView";
+import { MidServiceInventoryView } from "@/components/dashboard/MidServiceInventoryView";
+import { MidServiceSalesView } from "@/components/dashboard/MidServiceSalesView";
+import { MidServicePurchasesView } from "@/components/dashboard/MidServicePurchasesView";
+import { MidServiceTendersView, TenderUpdatePatch } from "@/components/dashboard/MidServiceTendersView";
+import { MidServiceSuppliersView, VendorUpdatePatch } from "@/components/dashboard/MidServiceSuppliersView";
+import { MidServiceReportsView } from "@/components/dashboard/MidServiceReportsView";
+import { SimpleAndProductReportsView } from "@/components/dashboard/SimpleAndProductReportsView";
 import { DashboardAnalyticsCharts } from "@/components/dashboard/DashboardAnalyticsCharts";
+import { WhatsAppAgentView } from "@/components/dashboard/WhatsAppAgentView";
+import { AiGrowthAgentsView } from "@/components/dashboard/AiGrowthAgentsView";
+import { DashboardPrintModals } from "@/components/dashboard/DashboardPrintModals";
+import {
+  TeamLoginsView,
+  SiteAiChatView,
+  StaffOnboardingUpdatePatch,
+  UserAccountUpdatePatch,
+} from "@/components/dashboard/TeamLoginsAndChatView";
 
 function DashboardContent() {
   const searchParams = useSearchParams();
@@ -99,10 +135,12 @@ function DashboardContent() {
   // CRM State with Multi-Business Workspace & LocalStorage Persistence
   const [workspaceId, setWorkspaceId] = useState<string>("default");
   const [data, setData] = useState<MockState>(initialMockState);
+  const dataRef = React.useRef<MockState>(initialMockState);
   const [isLoaded, setIsLoaded] = useState(false);
 
   // Authentication & Business Registration State
   const [currentUser, setCurrentUser] = useState<UserAccount | null>(null);
+  const [authMethod, setAuthMethod] = useState<"password" | "google" | "payu">("password");
   const [authTab, setAuthTab] = useState<"login" | "register">("login");
   const [loginUsername, setLoginUsername] = useState("");
   const [loginPassword, setLoginPassword] = useState("");
@@ -149,31 +187,23 @@ function DashboardContent() {
         const savedProfile = savedProfileRaw ? (JSON.parse(savedProfileRaw) as BusinessProfile) : null;
         if (saved) {
           const parsed = JSON.parse(saved) as MockState;
-          setData({
+          const initialHydrated: MockState = {
             ...initialMockState,
             ...parsed,
             users: parsed.users && parsed.users.length > 0 ? parsed.users : [defaultOwnerAccount],
             businessProfile: savedProfile || parsed.businessProfile || defaultBusinessProfile,
-          });
+          };
+          dataRef.current = initialHydrated;
+          setData(initialHydrated);
         } else if (savedProfile) {
-          setData((prev) => ({ ...prev, businessProfile: savedProfile }));
-        }
-
-        const savedUser = localStorage.getItem("dammerz_current_user");
-        if (savedUser) {
-          try {
-            const parsedUser = JSON.parse(savedUser);
-            if (parsedUser && parsedUser.username) {
-              setCurrentUser(parsedUser);
-            }
-          } catch {
-            localStorage.removeItem("dammerz_current_user");
-          }
+          const updatedInit = { ...dataRef.current, businessProfile: savedProfile };
+          dataRef.current = updatedInit;
+          setData(updatedInit);
         }
 
         // Hydrate multi-device state from Neon PostgreSQL & verify HTTP-only session cookie
         const [dbRes, sessionRes] = await Promise.allSettled([
-          fetch(`/api/crm/state?workspace=${encodeURIComponent(activeWs)}`, { cache: "no-store" }),
+          fetch(`/api/crm/state?workspace=${encodeURIComponent(activeWs)}`, { cache: "no-store", credentials: "include" }),
           fetch("/api/auth/session", { cache: "no-store", credentials: "include" }),
         ]);
 
@@ -182,6 +212,7 @@ function DashboardContent() {
           const sessionJson = await sessionRes.value.json();
           if (sessionJson.authenticated && sessionJson.user) {
             setCurrentUser(sessionJson.user);
+            setAuthMethod(sessionJson.authMethod || "password");
             if (sessionJson.workspaceId) {
               resolvedWs = sessionJson.workspaceId;
               setWorkspaceId(resolvedWs);
@@ -192,6 +223,25 @@ function DashboardContent() {
             try {
               localStorage.setItem("dammerz_current_user", JSON.stringify(sessionJson.user));
             } catch { }
+          } else {
+            // Session cookie missing/expired/disabled — ensure no ghost login persists
+            setCurrentUser(null);
+            try {
+              localStorage.removeItem("dammerz_current_user");
+            } catch { }
+          }
+        } else if (!cancelled) {
+          // Offline network fallback only if /api/auth/session could not be reached
+          const savedUser = localStorage.getItem("dammerz_current_user");
+          if (savedUser) {
+            try {
+              const parsedUser = JSON.parse(savedUser);
+              if (parsedUser && parsedUser.username) {
+                setCurrentUser(parsedUser);
+              }
+            } catch {
+              localStorage.removeItem("dammerz_current_user");
+            }
           }
         }
 
@@ -200,7 +250,10 @@ function DashboardContent() {
 
         if (resolvedWs !== activeWs) {
           try {
-            const wsRes = await fetch(`/api/crm/state?workspace=${encodeURIComponent(resolvedWs)}`, { cache: "no-store" });
+            const wsRes = await fetch(`/api/crm/state?workspace=${encodeURIComponent(resolvedWs)}`, {
+              cache: "no-store",
+              credentials: "include",
+            });
             if (wsRes.ok) finalDbJson = await wsRes.json();
           } catch { }
         }
@@ -212,10 +265,27 @@ function DashboardContent() {
             users: finalDbJson.state.users?.length ? finalDbJson.state.users : [defaultOwnerAccount],
             businessProfile: finalDbJson.state.businessProfile || savedProfile || defaultBusinessProfile,
           };
+          dataRef.current = merged;
           setData(merged);
           try {
             localStorage.setItem("dammerz_crm_state", JSON.stringify(merged));
             localStorage.setItem("dammerz_business_profile", JSON.stringify(merged.businessProfile));
+            sessionStorage.removeItem("dammerz_pending_checkout_profile");
+          } catch { }
+        } else if (!cancelled && paymentSuccess) {
+          try {
+            const pendingRaw = sessionStorage.getItem("dammerz_pending_checkout_profile");
+            if (pendingRaw) {
+              const pendingProfile = JSON.parse(pendingRaw) as BusinessProfile;
+              const updatedProf = { ...pendingProfile, paymentStatus: "active" as const, onboardingCompleted: true };
+              const nextState = { ...dataRef.current, businessProfile: updatedProf };
+              dataRef.current = nextState;
+              setData(nextState);
+              localStorage.setItem("dammerz_business_profile", JSON.stringify(updatedProf));
+              localStorage.setItem("dammerz_crm_state", JSON.stringify(nextState));
+              if (resolvedWs) localStorage.setItem("dammerz_workspace_id", resolvedWs);
+              sessionStorage.removeItem("dammerz_pending_checkout_profile");
+            }
           } catch { }
         }
       } catch (e) {
@@ -232,21 +302,24 @@ function DashboardContent() {
 
   const updateStateAndPersist = (updater: (prev: MockState) => MockState, overrideWorkspaceId?: string) => {
     const activeWs = overrideWorkspaceId || workspaceId || "default";
-    setData((prev) => {
-      const next = updater(prev);
-      try {
-        localStorage.setItem("dammerz_crm_state", JSON.stringify(next));
-      } catch (e) {
-        console.error("Failed to persist state", e);
+    const next = updater(dataRef.current);
+    dataRef.current = next;
+    setData(next);
+    try {
+      localStorage.setItem("dammerz_crm_state", JSON.stringify(next));
+      if (next.businessProfile) {
+        localStorage.setItem("dammerz_business_profile", JSON.stringify(next.businessProfile));
       }
-      // Multi-device PostgreSQL sync in background
-      fetch("/api/crm/state", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ workspaceId: activeWs, state: next }),
-      }).catch((err) => console.warn("Background DB sync skipped:", err));
-      return next;
-    });
+    } catch (e) {
+      console.error("Failed to persist state", e);
+    }
+    // Multi-device PostgreSQL sync outside React state updater (StrictMode safe)
+    fetch("/api/crm/state", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "include",
+      body: JSON.stringify({ workspaceId: activeWs, state: next }),
+    }).catch((err) => console.warn("Background DB sync skipped:", err));
   };
 
   const handleLogin = async (e: React.FormEvent) => {
@@ -278,11 +351,15 @@ function DashboardContent() {
 
       // Hydrate that business workspace's state if switching accounts
       try {
-        const wsRes = await fetch(`/api/crm/state?workspace=${encodeURIComponent(nextWs)}`, { cache: "no-store" });
+        const wsRes = await fetch(`/api/crm/state?workspace=${encodeURIComponent(nextWs)}`, {
+          cache: "no-store",
+          credentials: "include",
+        });
         if (wsRes.ok) {
           const wsJson = await wsRes.json();
           if (wsJson.syncedFromDb && wsJson.state) {
             const merged = { ...initialMockState, ...wsJson.state };
+            dataRef.current = merged;
             setData(merged);
             localStorage.setItem("dammerz_crm_state", JSON.stringify(merged));
             localStorage.setItem("dammerz_business_profile", JSON.stringify(merged.businessProfile));
@@ -290,6 +367,7 @@ function DashboardContent() {
         }
       } catch { }
 
+      setAuthMethod("password");
       setCurrentUser(result.user);
       try {
         localStorage.setItem("dammerz_current_user", JSON.stringify(result.user));
@@ -343,6 +421,7 @@ function DashboardContent() {
       const newState: MockState = regJson.state;
 
       setWorkspaceId(newWsId);
+      dataRef.current = newState;
       setData(newState);
       if (cleanPhone) setWhatsappOwnerPhone(cleanPhone);
       try {
@@ -356,6 +435,7 @@ function DashboardContent() {
         fetch("/api/whatsapp/setup", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
+          credentials: "include",
           body: JSON.stringify({
             phone: cleanPhone,
             sendTest: true,
@@ -365,6 +445,7 @@ function DashboardContent() {
         }).catch(() => { });
       }
 
+      setAuthMethod(googleSignupToken ? "google" : "password");
       setGoogleSignupToken("");
       setCurrentUser(regJson.user);
       setActiveView(cleanPhone ? "whatsapp" : "overview");
@@ -377,6 +458,21 @@ function DashboardContent() {
 
   const handleLogout = async () => {
     setCurrentUser(null);
+    setAuthMethod("password");
+    setLoginUsername("");
+    setLoginPassword("");
+    setLoginError("");
+    setWhatsappOwnerPhone("");
+    setWhatsappPhoneEdited(false);
+    setWhatsappSetupFeedback(null);
+    setSelectedInvoiceForBill(null);
+    setSelectedPoForBill(null);
+    setSelectedStaffForPayslip(null);
+    setSelectedShopBillForPrint(null);
+    setResearchDossier(null);
+    setCallResult(null);
+    setMetaAdResult(null);
+    setMobileMenuOpen(false);
     try {
       localStorage.removeItem("dammerz_current_user");
       await fetch("/api/auth/logout", { method: "POST", credentials: "include" });
@@ -435,6 +531,10 @@ function DashboardContent() {
   };
 
   const [activeView, setActiveView] = useState<DashboardViewKey>("overview");
+  const mainScrollRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    mainScrollRef.current?.scrollTo({ top: 0 });
+  }, [activeView]);
 
   // Selected site filter & warehouse location filter
   const [selectedSiteFilter, setSelectedSiteFilter] = useState<number | "all">("all");
@@ -445,6 +545,11 @@ function DashboardContent() {
   const [inventoryTab, setInventoryTab] = useState<"stock" | "warehouses" | "transfers" | "grn" | "issues">("stock");
   const [salesTab, setSalesTab] = useState<"orders" | "invoices" | "pos" | "customers" | "estimates">("orders");
   const [selectedPoForPayId, setSelectedPoForPayId] = useState<number | null>(null);
+  const [selectedCustomerForPay, setSelectedCustomerForPay] = useState<{
+    name: string;
+    phone?: string;
+    dueAmount?: number;
+  } | null>(null);
 
   // Modals Open State
   const [modalOpen, setModalOpen] = useState<DashboardModalKey>("none");
@@ -538,17 +643,35 @@ function DashboardContent() {
     narration: "Material supplies adjusted against running bill measurement",
     referenceDoc: "JV-REF-001",
   });
+  const [tdsForm, setTdsForm] = useState({
+    section: "194C" as "194C" | "194J" | "194I",
+    partyName: "",
+    pan: "",
+    billAmount: "",
+    tdsRatePct: "2",
+  });
+  const [showTdsAddForm, setShowTdsAddForm] = useState(false);
+  const [showVoucherAddForm, setShowVoucherAddForm] = useState(false);
 
   // Invoice Bill & PO Bill Viewer State
   const [selectedInvoiceForBill, setSelectedInvoiceForBill] = useState<MockState["sales"][0] | null>(null);
   const [selectedPoForBill, setSelectedPoForBill] = useState<MockState["purchases"][0] | null>(null);
   const [selectedStaffForPayslip, setSelectedStaffForPayslip] = useState<MockState["staff"][0] | null>(null);
+  const [staffAdvOpenId, setStaffAdvOpenId] = useState<number | null>(null);
+  const [staffAdvInput, setStaffAdvInput] = useState("");
+  const [staffOtOpenId, setStaffOtOpenId] = useState<number | null>(null);
+  const [staffOtInput, setStaffOtInput] = useState("");
+  const [varSiteId, setVarSiteId] = useState("");
+  const [varKind, setVarKind] = useState<"extra_work" | "snag_task">("extra_work");
+  const [varTitle, setVarTitle] = useState("");
+  const [varAmount, setVarAmount] = useState("");
 
   // Site Staff AI Chatbot & Owner WhatsApp Setup State
   const [chatSiteId, setChatSiteId] = useState<string>("");
   const [whatsappSyncToPhone, setWhatsappSyncToPhone] = useState(true);
   const [isWhatsappAgentLoading, setIsWhatsappAgentLoading] = useState(false);
   const [whatsappOwnerPhone, setWhatsappOwnerPhone] = useState<string>("");
+  const [whatsappPhoneEdited, setWhatsappPhoneEdited] = useState(false);
   const [whatsappSaving, setWhatsappSaving] = useState(false);
   const [whatsappSetupFeedback, setWhatsappSetupFeedback] = useState<{
     type: "success" | "warning" | "error";
@@ -596,7 +719,10 @@ function DashboardContent() {
   useEffect(() => {
     if (activeView !== "whatsapp") return;
     let cancelled = false;
-    fetch(`/api/whatsapp/setup?workspace=${encodeURIComponent(workspaceId)}`, { cache: "no-store" })
+    fetch(`/api/whatsapp/setup?workspace=${encodeURIComponent(workspaceId)}`, {
+      cache: "no-store",
+      credentials: "include",
+    })
       .then((r) => (r.ok ? r.json() : null))
       .then((info) => {
         if (!cancelled && info) {
@@ -604,7 +730,7 @@ function DashboardContent() {
             provider: info.provider || "sandbox",
             verifyToken: info.verifyToken || "dammerz_secure_webhook_verify_token",
           });
-          if (info.savedOwnerPhone && !whatsappOwnerPhone) {
+          if (info.savedOwnerPhone && !whatsappOwnerPhone && !whatsappPhoneEdited) {
             setWhatsappOwnerPhone(info.savedOwnerPhone);
           }
         }
@@ -613,15 +739,20 @@ function DashboardContent() {
 
     // Keep dashboard synced with live CRM operations triggered from real WhatsApp phone
     const syncTimer = setInterval(() => {
-      fetch(`/api/crm/state?workspace=${encodeURIComponent(workspaceId)}`, { cache: "no-store" })
+      fetch(`/api/crm/state?workspace=${encodeURIComponent(workspaceId)}`, {
+        cache: "no-store",
+        credentials: "include",
+      })
         .then((r) => (r.ok ? r.json() : null))
         .then((dbJson) => {
           if (!cancelled && dbJson?.syncedFromDb && dbJson?.state) {
-            setData((prev) => ({
-              ...prev,
+            const merged = {
+              ...dataRef.current,
               ...dbJson.state,
-              users: dbJson.state.users?.length ? dbJson.state.users : prev.users,
-            }));
+              users: dbJson.state.users?.length ? dbJson.state.users : dataRef.current.users,
+            };
+            dataRef.current = merged;
+            setData(merged);
           }
         })
         .catch(() => { });
@@ -631,7 +762,7 @@ function DashboardContent() {
       cancelled = true;
       clearInterval(syncTimer);
     };
-  }, [activeView]);
+  }, [activeView, workspaceId]);
 
   const todayIsoDate = new Date().toISOString().split("T")[0];
   const currentYearMonth = todayIsoDate.slice(0, 7);
@@ -642,38 +773,91 @@ function DashboardContent() {
   ).getDate();
   const currentDayOfMonth = Number(todayIsoDate.slice(8, 10));
 
-  const getStaffDayStatus = (
+  const getStaffDayStatusForDate = (
     st: MockState["staff"][0],
-    dayNum: number
+    dateKey: string
   ): "present" | "half_day" | "absent" | "unmarked" | "future" => {
-    const dateKey = `${currentYearMonth}-${String(dayNum).padStart(2, "0")}`;
     if (st.attendanceLog && st.attendanceLog[dateKey]) {
       return st.attendanceLog[dateKey];
     }
-    if (dayNum === currentDayOfMonth) {
+    if (dateKey === todayIsoDate) {
       return st.attendanceToday;
     }
-    if (dayNum > currentDayOfMonth) {
+    if (dateKey > todayIsoDate) {
       return "future";
     }
     return "unmarked";
   };
 
-  const getStaffAttendanceSummary = (st: MockState["staff"][0]) => {
+  const getStaffDayStatus = (
+    st: MockState["staff"][0],
+    dayNum: number,
+    yearMonth = currentYearMonth
+  ): "present" | "half_day" | "absent" | "unmarked" | "future" => {
+    const dateKey = `${yearMonth}-${String(dayNum).padStart(2, "0")}`;
+    return getStaffDayStatusForDate(st, dateKey);
+  };
+
+  const getStaffAttendanceSummary = (st: MockState["staff"][0], yearMonth = currentYearMonth) => {
+    const [yrStr, moStr] = yearMonth.split("-");
+    const daysInMonth = new Date(Number(yrStr) || 2026, Number(moStr) || 12, 0).getDate();
     let present = 0;
     let half = 0;
     let absent = 0;
-    for (let d = 1; d <= daysInCurrentMonth; d++) {
-      const status = getStaffDayStatus(st, d);
+    for (let d = 1; d <= daysInMonth; d++) {
+      const status = getStaffDayStatus(st, d, yearMonth);
       if (status === "present") present += 1;
       else if (status === "half_day") half += 1;
       else if (status === "absent") absent += 1;
     }
     const effectiveDays = present + half * 0.5;
-    const earnedSalary = st.dailyWage
+    const baseEarned = st.dailyWage
       ? Math.round(effectiveDays * st.dailyWage)
-      : Math.round(((st.monthlySalary || 0) / daysInCurrentMonth) * effectiveDays);
-    return { present, half, absent, effectiveDays, earnedSalary };
+      : Math.round(((st.monthlySalary || 0) / daysInMonth) * effectiveDays);
+    const overtimePay = st.overtimePay || 0;
+    const earnedSalary = baseEarned + overtimePay;
+    const pfDeduction = st.dailyWage ? 0 : Math.round(earnedSalary * 0.5 * 0.12);
+    const advancePaid = st.advancePaid || 0;
+    const netPayable = Math.max(0, earnedSalary - pfDeduction - advancePaid);
+    return {
+      present,
+      half,
+      absent,
+      effectiveDays,
+      daysInMonth,
+      baseEarned,
+      overtimePay,
+      earnedSalary,
+      pfDeduction,
+      advancePaid,
+      netPayable,
+    };
+  };
+
+  /** Unified live cost and billing calculation for a project site. */
+  const getSiteFinancials = (site: MockState["sites"][number]) => {
+    const sitePurchasesInr = data.purchases
+      .filter((p) => p.siteId === site.id || p.siteName === site.name)
+      .reduce((acc, p) => acc + p.totalAmount, 0);
+    const siteWagesInr = data.staff
+      .filter((st) => st.siteId === site.id || st.siteName === site.name)
+      .reduce((acc, st) => acc + getStaffAttendanceSummary(st).earnedSalary, 0);
+    const siteExpensesInr = (data.expenses || [])
+      .filter((ex) => ex.branchName === site.name)
+      .reduce((acc, ex) => acc + ex.amount, 0);
+    const siteBilledInr = data.sales
+      .filter((s) => s.siteId === site.id || s.siteName === site.name)
+      .reduce((acc, s) => acc + s.totalAmount, 0);
+    const liveSpentInr = Math.max(site.spent || 0, sitePurchasesInr + siteWagesInr + siteExpensesInr);
+    const netMarginInr = siteBilledInr - liveSpentInr;
+    return {
+      sitePurchasesInr,
+      siteWagesInr,
+      siteExpensesInr,
+      siteBilledInr,
+      liveSpentInr,
+      netMarginInr,
+    };
   };
 
   const handleSetStaffAttendance = (
@@ -885,9 +1069,47 @@ function DashboardContent() {
     updateStateAndPersist((prev) => ({
       ...prev,
       users: [...(prev.users || [defaultOwnerAccount]), newUser],
+      staff: prev.staff.map((st) =>
+        st.name.trim().toLowerCase() === newUser.name.toLowerCase()
+          ? {
+              ...st,
+              linkedUserId: newUser.id,
+              onboardingChecklist: {
+                idVerified: Boolean(st.onboardingChecklist?.idVerified || st.idProofLast4),
+                bankKycAdded: Boolean(st.onboardingChecklist?.bankKycAdded || st.bankAccount || st.panNumber),
+                siteInductionDone: Boolean(st.onboardingChecklist?.siteInductionDone),
+                safetyGearIssued: Boolean(st.onboardingChecklist?.safetyGearIssued),
+                crmLoginGranted: true,
+              },
+            }
+          : st
+      ),
     }));
     setUserForm({ name: "", username: "", password: "", role: "supervisor", assignedSite: "", phone: "" });
     setModalOpen("none");
+    showToast(`Portal login created for ${newUser.name} (${newUser.username})!`);
+  };
+
+  const handleUpdateUserAccount = (userId: number, patch: UserAccountUpdatePatch) => {
+    if (currentUser?.role !== "owner") return;
+    const cleanName = patch.name.trim();
+    if (!cleanName) return;
+    updateStateAndPersist((prev) => ({
+      ...prev,
+      users: (prev.users || []).map((u) =>
+        u.id === userId
+          ? {
+              ...u,
+              name: cleanName,
+              role: patch.role,
+              assignedSite: patch.assignedSite.trim() || u.assignedSite,
+              phone: patch.phone.trim() || u.phone,
+              ...(patch.password && patch.password.trim() ? { password: patch.password.trim() } : {}),
+            }
+          : u
+      ),
+    }));
+    showToast(`Updated portal access for ${cleanName}.`);
   };
 
   const handleToggleUserStatus = (userId: number) => {
@@ -1072,237 +1294,50 @@ function DashboardContent() {
   const [metaAdResult, setMetaAdResult] = useState<MetaAdGenerationResult | null>(null);
 
   // 1. Handle Owner Approval / Rejection (Strictly Owner Only)
-  const handleApprovalAction = async (id: number, action: "approve" | "reject") => {
+  const handleApprovalAction = async (
+    id: number,
+    action: "approve" | "reject",
+    overrideItem?: MockState["approvalQueue"][0]
+  ): Promise<boolean> => {
     if (currentUser?.role !== "owner") {
       alert("Access Denied: Only the Owner can approve or reject requests.");
-      return;
+      return false;
     }
     try {
-      const itemToApprove = data.approvalQueue.find((q) => q.id === id);
-      if (!itemToApprove) return;
+      const itemToApprove = overrideItem || dataRef.current.approvalQueue.find((q) => q.id === id);
+      if (!itemToApprove) return false;
 
       const res = await fetch("/api/approvals", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ approvalId: id, action }),
+        credentials: "include",
+        body: JSON.stringify({ approvalId: id, action, workspaceId }),
       });
       const result = await res.json();
 
-      if (result.success) {
-        updateStateAndPersist((prev) => {
-          const updatedQueue = prev.approvalQueue.map((item) =>
-            item.id === id ? { ...item, status: action === "approve" ? ("approved" as const) : ("rejected" as const) } : item
-          );
-
-          let updatedInventory = prev.inventory;
-          let updatedStaff = prev.staff;
-          let updatedSales = prev.sales;
-          let updatedPurchases = prev.purchases;
-          let updatedDpr = prev.dailyReports;
-          const details = (itemToApprove.details || {}) as Record<string, unknown>;
-
-          if (action === "approve") {
-            if (itemToApprove.entityType === "inventory_log") {
-              const rawText = `${itemToApprove.rawAiInput || ""} ${itemToApprove.summary || ""}`;
-              const qtyMatch = rawText.match(/\b(\d+(?:\.\d+)?)\b/);
-              const qty = Number(details.quantity || details.qty || (qtyMatch ? qtyMatch[1] : 50)) || 50;
-              const isOutward =
-                String(details.type || "").toLowerCase() === "outward" ||
-                /\b(outward|issued|used|dispatched|lag gaya|nikala)\b/i.test(rawText);
-              const itemNameRaw = String(
-                details.item || details.itemName || details.material || itemToApprove.summary || "Material Item"
-              ).trim();
-              const itemTokens = itemNameRaw
-                .toLowerCase()
-                .split(/\s+/)
-                .filter((t) => t.length > 2 && !["bags", "tons", "inward", "outward", "received", "from"].includes(t));
-
-              let matchedExisting = false;
-              updatedInventory = prev.inventory.map((inv) => {
-                const invNameLower = inv.name.toLowerCase();
-                const nameMatches =
-                  invNameLower.includes(itemNameRaw.toLowerCase()) ||
-                  itemTokens.some((tok) => invNameLower.includes(tok));
-                if (nameMatches && (inv.siteId === itemToApprove.siteId || !matchedExisting)) {
-                  matchedExisting = true;
-                  const nextStock = Math.max(0, inv.currentStock + (isOutward ? -qty : qty));
-                  return {
-                    ...inv,
-                    currentStock: nextStock,
-                    status: nextStock <= inv.minThreshold ? ("low_stock" as const) : ("healthy" as const),
-                  };
-                }
-                return inv;
-              });
-
-              if (!matchedExisting) {
-                const unitStr = String(details.unit || (rawText.toLowerCase().includes("ton") ? "Tons" : rawText.toLowerCase().includes("bag") ? "Bags" : "Units"));
-                const newStock = isOutward ? 0 : qty;
-                updatedInventory = [
-                  {
-                    id: Date.now(),
-                    siteId: itemToApprove.siteId,
-                    siteName: itemToApprove.siteName,
-                    name: itemNameRaw.length > 48 ? `${itemNameRaw.slice(0, 45)}...` : itemNameRaw,
-                    category: itemNameRaw.toLowerCase().includes("steel")
-                      ? "TMT Steel"
-                      : itemNameRaw.toLowerCase().includes("cement")
-                        ? "Cement"
-                        : "Materials",
-                    unit: unitStr,
-                    currentStock: newStock,
-                    minThreshold: Math.max(10, Math.round(qty * 0.2)),
-                    unitCost: Number(details.unitCost || 420),
-                    status: "healthy" as const,
-                  },
-                  ...prev.inventory,
-                ];
-              }
-            } else if (itemToApprove.entityType === "attendance") {
-              const rawAndSummary = `${itemToApprove.rawAiInput || ""} ${itemToApprove.summary || ""}`.toLowerCase();
-              const statusFromDetails = String(details.attendanceStatus || "").toLowerCase();
-              const targetStatus: "present" | "half_day" | "absent" =
-                statusFromDetails === "absent" || /\b(absent|chutti|nahi aaya)\b/i.test(rawAndSummary)
-                  ? "absent"
-                  : statusFromDetails === "half_day" || /\b(half\s*day|aadha din)\b/i.test(rawAndSummary)
-                    ? "half_day"
-                    : "present";
-
-              const dayFromDetails = Number(details.dayOfMonth || 0);
-              const dayRegexMatch = rawAndSummary.match(/(\d{1,2})\s*(?:tareek|tarikh|tareekh|date|th|st|nd|rd)/i);
-              const parsedDay = dayFromDetails >= 1 && dayFromDetails <= 31
-                ? dayFromDetails
-                : dayRegexMatch
-                  ? Number(dayRegexMatch[1])
-                  : 0;
-              const targetDateKey =
-                parsedDay >= 1 && parsedDay <= 31
-                  ? `${currentYearMonth}-${String(parsedDay).padStart(2, "0")}`
-                  : todayIsoDate;
-
-              const staffNameHint = String(details.staffName || "").trim().toLowerCase();
-              const matchedStaff = prev.staff.find((st) => {
-                const stLower = st.name.toLowerCase();
-                const stClean = stLower.replace(/^er\.\s*/i, "").trim();
-                if (staffNameHint && (stLower.includes(staffNameHint) || staffNameHint.includes(stClean))) {
-                  return true;
-                }
-                return rawAndSummary.includes(stLower) || (stClean.length > 3 && rawAndSummary.includes(stClean));
-              });
-
-              if (matchedStaff) {
-                updatedStaff = prev.staff.map((st) =>
-                  st.id === matchedStaff.id
-                    ? {
-                      ...st,
-                      attendanceToday: targetDateKey === todayIsoDate ? targetStatus : st.attendanceToday,
-                      attendanceLog: {
-                        ...(st.attendanceLog || {}),
-                        [targetDateKey]: targetStatus,
-                      },
-                    }
-                    : st
-                );
-              } else {
-                const presentCount = Number(details.presentCount || 1);
-                updatedStaff = [
-                  {
-                    id: Date.now(),
-                    siteId: itemToApprove.siteId,
-                    siteName: itemToApprove.siteName,
-                    name: staffNameHint
-                      ? String(details.staffName)
-                      : `${String(details.trade || "Site Labor Gang")} (${presentCount} Present)`,
-                    roleType: "daily_labor" as const,
-                    trade: String(details.trade || "Mason / Helper"),
-                    phone: "+91 98000 00000",
-                    dailyWage: 650,
-                    attendanceToday: targetStatus,
-                    attendanceLog: { [targetDateKey]: targetStatus },
-                  },
-                  ...prev.staff,
-                ];
-              }
-            } else if (itemToApprove.entityType === "sales") {
-              const total = Number(details.totalAmount || 25000);
-              const tax = Math.round(total * (18 / 118));
-              updatedSales = [
-                {
-                  id: Date.now(),
-                  invoiceNumber: `INV-AI-${Math.floor(1000 + Math.random() * 9000)}`,
-                  siteId: itemToApprove.siteId,
-                  siteName: itemToApprove.siteName,
-                  clientName: String(details.clientName || "AI Logged Customer"),
-                  amount: total - tax,
-                  taxGst: tax,
-                  totalAmount: total,
-                  paymentStatus: "unpaid" as const,
-                  dueDate: new Date().toISOString().split("T")[0],
-                },
-                ...prev.sales,
-              ];
-            } else if (itemToApprove.entityType === "purchase_order") {
-              const total = Number(details.totalAmount || 50000);
-              updatedPurchases = [
-                {
-                  id: Date.now(),
-                  poNumber: `PO-AI-${Math.floor(1000 + Math.random() * 9000)}`,
-                  siteId: itemToApprove.siteId,
-                  siteName: itemToApprove.siteName,
-                  vendorName: String(details.vendorName || "AI Logged Supplier"),
-                  vendorGstin: "27AABCU9603R1ZM",
-                  itemsSummary: itemToApprove.summary,
-                  totalAmount: total,
-                  paymentStatus: "pending" as const,
-                  deliveryStatus: "ordered" as const,
-                },
-                ...prev.purchases,
-              ];
-            } else if (itemToApprove.entityType === "daily_progress") {
-              updatedDpr = [
-                {
-                  id: Date.now(),
-                  siteId: itemToApprove.siteId,
-                  siteName: itemToApprove.siteName,
-                  date: new Date().toISOString().split("T")[0],
-                  weather: "Clear",
-                  laborCount: Number(details.laborCount || 20),
-                  machineryActive: "Standard Site Equipment",
-                  workCompleted: itemToApprove.summary,
-                  blockers: "None",
-                  engineerName: itemToApprove.submitterName,
-                  approvalStatus: "approved" as const,
-                },
-                ...prev.dailyReports,
-              ];
-            }
-          }
-
-          return {
-            ...prev,
-            approvalQueue: updatedQueue,
-            inventory: updatedInventory,
-            staff: updatedStaff,
-            sales: updatedSales,
-            purchases: updatedPurchases,
-            dailyReports: updatedDpr,
-          };
-        });
-        showToast(
-          action === "approve"
-            ? `Request #${id} approved and saved to database.`
-            : `Request #${id} declined.`
-        );
-        triggerMotionConfirm(
-          action === "approve" ? "approved" : "declined",
-          action === "approve" ? "CONFIRMED & APPROVED" : "REQUEST DECLINED",
-          action === "approve"
-            ? `Request #${id} committed to live database`
-            : `Request #${id} has been declined`
-        );
+      if (!res.ok || !result.success) {
+        showToast(result.error || "Failed to process approval.");
+        return false;
       }
+
+      updateStateAndPersist((prev) => applyApprovalToState(prev, id, action, overrideItem));
+      showToast(
+        action === "approve"
+          ? `Request #${id} approved and saved to database.`
+          : `Request #${id} declined.`
+      );
+      triggerMotionConfirm(
+        action === "approve" ? "approved" : "declined",
+        action === "approve" ? "CONFIRMED & APPROVED" : "REQUEST DECLINED",
+        action === "approve"
+          ? `Request #${id} committed to live database`
+          : `Request #${id} has been declined`
+      );
+      return true;
     } catch (err) {
       console.error(err);
+      showToast("Network error processing approval.");
+      return false;
     }
   };
 
@@ -1329,36 +1364,38 @@ function DashboardContent() {
     if (currentUser?.role !== "owner" || !editingApprovalId) return;
 
     const targetId = editingApprovalId;
+    const existingItem = dataRef.current.approvalQueue.find((q) => q.id === targetId);
+    if (!existingItem) return;
+
+    const nextDetails: Record<string, unknown> = { ...(existingItem.details || {}) };
+    if (approvalEditForm.item.trim()) nextDetails.item = approvalEditForm.item.trim();
+    if (approvalEditForm.quantity.trim()) {
+      const numQty = Number(approvalEditForm.quantity);
+      if (existingItem.entityType === "attendance") nextDetails.presentCount = numQty;
+      else nextDetails.quantity = numQty;
+    }
+    if (approvalEditForm.totalAmount.trim()) nextDetails.totalAmount = Number(approvalEditForm.totalAmount);
+    if (approvalEditForm.partyName.trim()) {
+      if (existingItem.entityType === "attendance") nextDetails.staffName = approvalEditForm.partyName.trim();
+      else if (existingItem.entityType === "sales") nextDetails.clientName = approvalEditForm.partyName.trim();
+      else nextDetails.vendorName = approvalEditForm.partyName.trim();
+    }
+    const updatedItem: MockState["approvalQueue"][0] = {
+      ...existingItem,
+      summary: approvalEditForm.summary.trim() || existingItem.summary,
+      siteName: approvalEditForm.siteName.trim() || existingItem.siteName,
+      details: nextDetails,
+    };
+
     updateStateAndPersist((prev) => ({
       ...prev,
-      approvalQueue: prev.approvalQueue.map((q) => {
-        if (q.id !== targetId) return q;
-        const nextDetails: Record<string, unknown> = { ...(q.details || {}) };
-        if (approvalEditForm.item.trim()) nextDetails.item = approvalEditForm.item.trim();
-        if (approvalEditForm.quantity.trim()) {
-          const numQty = Number(approvalEditForm.quantity);
-          if (q.entityType === "attendance") nextDetails.presentCount = numQty;
-          else nextDetails.quantity = numQty;
-        }
-        if (approvalEditForm.totalAmount.trim()) nextDetails.totalAmount = Number(approvalEditForm.totalAmount);
-        if (approvalEditForm.partyName.trim()) {
-          if (q.entityType === "attendance") nextDetails.staffName = approvalEditForm.partyName.trim();
-          else if (q.entityType === "sales") nextDetails.clientName = approvalEditForm.partyName.trim();
-          else nextDetails.vendorName = approvalEditForm.partyName.trim();
-        }
-        return {
-          ...q,
-          summary: approvalEditForm.summary.trim() || q.summary,
-          siteName: approvalEditForm.siteName.trim() || q.siteName,
-          details: nextDetails,
-        };
-      }),
+      approvalQueue: prev.approvalQueue.map((q) => (q.id === targetId ? updatedItem : q)),
     }));
     setModalOpen("none");
     setEditingApprovalId(null);
 
     if (andApprove) {
-      await handleApprovalAction(targetId, "approve");
+      await handleApprovalAction(targetId, "approve", updatedItem);
     } else {
       showToast(`Request #${targetId} updated by Owner.`);
     }
@@ -1391,7 +1428,9 @@ function DashboardContent() {
       const res = await fetch("/api/ai/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        credentials: "include",
         body: JSON.stringify({
+          workspaceId,
           message: userText,
           submitterName: subName,
           submitterRole: subRole,
@@ -1402,24 +1441,38 @@ function DashboardContent() {
       });
       const result = await res.json();
 
-      if (result.success && result.queuedItem) {
-        updateStateAndPersist((prev) => ({
-          ...prev,
-          approvalQueue: [result.queuedItem, ...prev.approvalQueue],
-        }));
-
+      if (result.success) {
+        if (result.queuedItem) {
+          updateStateAndPersist((prev) => ({
+            ...prev,
+            approvalQueue: [result.queuedItem, ...prev.approvalQueue],
+          }));
+        }
         setChatMessages((prev) => [
           ...prev,
           {
             sender: "ai",
-            text: `✅ ${result.aiResponse}\n\n[Record #${result.queuedItem.id} Staged for Owner Confirmation]`,
+            text: result.queuedItem
+              ? `✅ ${result.aiResponse}\n\n[Record #${result.queuedItem.id} Staged for Owner Confirmation]`
+              : `${result.aiResponse || "Logged."}`,
             time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
             queuedItem: result.queuedItem,
+          },
+        ]);
+      } else {
+        showToast(result.error || "Could not process message.");
+        setChatMessages((prev) => [
+          ...prev,
+          {
+            sender: "ai",
+            text: `⚠️ ${result.error || "Unable to parse request right now. Please try again."}`,
+            time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
           },
         ]);
       }
     } catch (err) {
       console.error(err);
+      showToast("Network error contacting AI assistant.");
     } finally {
       setIsAiChatLoading(false);
     }
@@ -1461,8 +1514,12 @@ function DashboardContent() {
         return;
       }
       const pendingItems = data.approvalQueue.filter((q) => q.status === "pending");
-      pendingItems.forEach((q) => handleApprovalAction(q.id, "approve"));
-      pushBotReply(`✅ Batch Confirmed: All ${pendingItems.length} pending requests have been APPROVED and synced to your live database!`);
+      let approvedCount = 0;
+      for (const q of pendingItems) {
+        const ok = await handleApprovalAction(q.id, "approve");
+        if (ok) approvedCount += 1;
+      }
+      pushBotReply(`✅ Batch Confirmed: ${approvedCount} of ${pendingItems.length} pending requests have been APPROVED and synced to your live database!`);
       return;
     }
 
@@ -1473,8 +1530,12 @@ function DashboardContent() {
         return;
       }
       const id = parseInt(approveMatch[1], 10);
-      handleApprovalAction(id, "approve");
-      pushBotReply(`✅ Status Updated: Request #${id} has been APPROVED and committed to the live database.`);
+      const ok = await handleApprovalAction(id, "approve");
+      pushBotReply(
+        ok
+          ? `✅ Status Updated: Request #${id} has been APPROVED and committed to the live database.`
+          : `⚠️ Could not find or approve pending request #${id}.`
+      );
       return;
     }
 
@@ -1485,8 +1546,12 @@ function DashboardContent() {
         return;
       }
       const id = parseInt(rejectMatch[1], 10);
-      handleApprovalAction(id, "reject");
-      pushBotReply(`❌ Status Updated: Request #${id} has been DECLINED.`);
+      const ok = await handleApprovalAction(id, "reject");
+      pushBotReply(
+        ok
+          ? `❌ Status Updated: Request #${id} has been DECLINED.`
+          : `⚠️ Could not find or decline request #${id}.`
+      );
       return;
     }
 
@@ -1496,19 +1561,26 @@ function DashboardContent() {
       const lowStockNames = data.inventory
         .filter((i) => i.currentStock <= i.minThreshold)
         .map((i) => `${i.name} (${i.currentStock} ${i.unit})`);
+      const posTotal =
+        data.businessProfile?.accountType === "product_based"
+          ? (data.shopSales || []).reduce((acc, s) => acc + s.totalAmount, 0)
+          : 0;
       const res = await fetch("/api/whatsapp/agent", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        credentials: "include",
         body: JSON.stringify({
+          workspaceId,
           message: msg,
           ownerPhone,
           sendToWhatsapp: whatsappSyncToPhone && Boolean(ownerPhone),
           crmContext: {
             companyName: data.businessProfile?.companyName,
-            totalSalesInr,
+            totalSalesInr: totalSalesInr + posTotal,
             totalPurchasesInr,
             inventoryCount: data.inventory.length,
             staffCount: data.staff.length,
+            ordersCount: (data.customerOrders || []).length,
             inventoryNames: data.inventory.map((i) => `${i.name} (${i.currentStock} ${i.unit})`),
             staffNames: data.staff.map((s) => `${s.name} (${s.attendanceToday})`),
             lowStockNames,
@@ -1519,7 +1591,7 @@ function DashboardContent() {
         }),
       });
       const result = await res.json();
-      if (result.success && result.reply) {
+      if (res.ok && result.success && result.reply) {
         const mut = result.mutation;
         if (mut && mut.action && mut.action !== "none") {
           const loc =
@@ -1535,7 +1607,12 @@ function DashboardContent() {
               const idx = prev.inventory.findIndex((i) => i.name.toLowerCase().includes(itemLower));
               if (idx >= 0) {
                 const copy = [...prev.inventory];
-                copy[idx] = { ...copy[idx], currentStock: copy[idx].currentStock + qty };
+                const nextQty = Math.max(0, copy[idx].currentStock + qty);
+                copy[idx] = {
+                  ...copy[idx],
+                  currentStock: nextQty,
+                  status: computeStockStatus(nextQty, copy[idx].minThreshold),
+                };
                 return { ...prev, inventory: copy };
               }
               return {
@@ -1551,7 +1628,7 @@ function DashboardContent() {
                     currentStock: qty,
                     minThreshold: Math.max(10, Math.round(qty * 0.2)),
                     unitCost: Number(mut.unitCost) || 400,
-                    status: "healthy" as const,
+                    status: computeStockStatus(qty, Math.max(10, Math.round(qty * 0.2))),
                   },
                   ...prev.inventory,
                 ],
@@ -1559,8 +1636,8 @@ function DashboardContent() {
             });
           } else if (mut.action === "add_sale" && (mut.amount || mut.itemsSummary)) {
             const totalAmt = Number(mut.amount) || 0;
-            const baseAmt = Math.round(totalAmt / 1.18);
-            const gstAmt = totalAmt - baseAmt;
+            const gstAmt = isSimpleMode ? 0 : Math.max(0, totalAmt - Math.round(totalAmt / 1.18));
+            const baseAmt = totalAmt - gstAmt;
             updateStateAndPersist((prev) => ({
               ...prev,
               sales: [
@@ -1632,6 +1709,7 @@ function DashboardContent() {
       const res = await fetch("/api/ai/market-research", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        credentials: "include",
         body: JSON.stringify({
           keyword: researchKeyword,
           city: researchCity,
@@ -1639,11 +1717,14 @@ function DashboardContent() {
         }),
       });
       const result = await res.json();
-      if (result.success) {
+      if (res.ok && result.success) {
         setResearchDossier(result.dossier);
+      } else {
+        showToast(result.error || "Unable to run Market Research agent.");
       }
     } catch (err) {
       console.error(err);
+      showToast("Network error running Market Research agent.");
     } finally {
       setIsResearchLoading(false);
     }
@@ -1656,6 +1737,7 @@ function DashboardContent() {
       const res = await fetch("/api/ai/calling-agent", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        credentials: "include",
         body: JSON.stringify({
           leadName: callLeadName,
           phone: callLeadPhone,
@@ -1664,11 +1746,14 @@ function DashboardContent() {
         }),
       });
       const result = await res.json();
-      if (result.success) {
+      if (res.ok && result.success) {
         setCallResult(result.callResult);
+      } else {
+        showToast(result.error || "Unable to run AI Calling agent.");
       }
     } catch (err) {
       console.error(err);
+      showToast("Network error running AI Calling agent.");
     } finally {
       setIsCallLoading(false);
     }
@@ -1681,6 +1766,7 @@ function DashboardContent() {
       const res = await fetch("/api/ai/meta-ads", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        credentials: "include",
         body: JSON.stringify({
           videoTitle,
           prompt: adPrompt,
@@ -1689,118 +1775,116 @@ function DashboardContent() {
         }),
       });
       const result = await res.json();
-      if (result.success) {
+      if (res.ok && result.success) {
         setMetaAdResult(result.adResult);
+      } else {
+        showToast(result.error || "Unable to run Meta Ads agent.");
       }
     } catch (err) {
       console.error(err);
+      showToast("Network error running Meta Ads agent.");
     } finally {
       setIsMetaLoading(false);
     }
   };
 
-  // CSV Exporters for Sales & Purchases
+  // CSV Exporters (UTF-8 BOM, Formula-Safe, Excel/CA Ready)
   const exportSalesCSV = () => {
-    if (data.sales.length === 0) {
-      alert("No sales records available to export.");
+    const res = exportSalesLedgerCsv(data, { includePosBills: true });
+    if (!res) {
+      showToast("No sales invoices or counter bills available to export.");
       return;
     }
-    const headers = ["Invoice Number", "Client Name", "Site", "Base Amount (INR)", "GST 18% (INR)", "Total Amount (INR)", "Payment Status", "Due Date"];
-    const rows = data.sales.map((s) => [
-      s.invoiceNumber,
-      `"${s.clientName.replace(/"/g, '""')}"`,
-      `"${s.siteName.replace(/"/g, '""')}"`,
-      s.amount,
-      s.taxGst,
-      s.totalAmount,
-      s.paymentStatus,
-      s.dueDate,
-    ]);
-    const csvContent = "data:text/csv;charset=utf-8," + [headers.join(","), ...rows.map((e) => e.join(","))].join("\n");
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement("a");
-    link.setAttribute("href", encodedUri);
-    link.setAttribute("download", `Sales_Ledger_${new Date().toISOString().split("T")[0]}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    showToast(`Exported ${res.exportedCount} sales records to CSV.`);
   };
 
   const exportPurchasesCSV = () => {
-    if (data.purchases.length === 0) {
-      alert("No purchase records available to export.");
+    const res = exportPurchasesLedgerCsv(data);
+    if (!res) {
+      showToast("No purchase records available to export.");
       return;
     }
-    const headers = ["PO Number", "Vendor Name", "Vendor GSTIN", "Site", "Materials Summary", "Total Amount (INR)", "Payment Status", "Delivery Status"];
-    const rows = data.purchases.map((p) => [
-      p.poNumber,
-      `"${p.vendorName.replace(/"/g, '""')}"`,
-      p.vendorGstin,
-      `"${p.siteName.replace(/"/g, '""')}"`,
-      `"${p.itemsSummary.replace(/"/g, '""')}"`,
-      p.totalAmount,
-      p.paymentStatus,
-      p.deliveryStatus,
-    ]);
-    const csvContent = "data:text/csv;charset=utf-8," + [headers.join(","), ...rows.map((e) => e.join(","))].join("\n");
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement("a");
-    link.setAttribute("href", encodedUri);
-    link.setAttribute("download", `Purchases_Ledger_${new Date().toISOString().split("T")[0]}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    showToast(`Exported ${res.exportedCount} purchase orders to CSV.`);
   };
 
   const exportGstr1CSV = () => {
-    const posRows = data.shopSales || [];
-    if (data.sales.length === 0 && posRows.length === 0) {
-      alert("No GST invoices or counter bills available to export for GSTR-1.");
+    const res = exportGstr1SummaryCsv(data);
+    if (!res) {
+      showToast("No GST invoices or counter bills available to export for GSTR-1.");
       return;
     }
-    const headers = [
-      "Document Type",
-      "Invoice / Bill Number",
-      "Customer / Party",
-      "Location / Branch",
-      "Taxable Base (INR)",
-      "GST Tax (INR)",
-      "Invoice Total (INR)",
-      "Payment Status",
-      "Date",
-    ];
-    const b2bRows = data.sales.map((s) => [
-      "B2B / Credit Invoice",
-      s.invoiceNumber,
-      `"${s.clientName.replace(/"/g, '""')}"`,
-      `"${s.siteName.replace(/"/g, '""')}"`,
-      s.amount,
-      s.taxGst,
-      s.totalAmount,
-      s.paymentStatus,
-      s.dueDate,
-    ]);
-    const b2cRows = posRows.map((b) => [
-      `POS Counter (${b.paymentMode})`,
-      b.billNumber,
-      `"${b.customerName.replace(/"/g, '""')}"`,
-      `"${b.shopName.replace(/"/g, '""')}"`,
-      Math.max(0, b.totalAmount - b.taxGst),
-      b.taxGst,
-      b.totalAmount,
-      b.paymentMode === "CREDIT" ? "unpaid" : "paid",
-      b.date,
-    ]);
-    const csvContent =
-      "data:text/csv;charset=utf-8," +
-      [headers.join(","), ...b2bRows.map((e) => e.join(",")), ...b2cRows.map((e) => e.join(","))].join("\n");
-    const link = document.createElement("a");
-    link.setAttribute("href", encodeURI(csvContent));
-    link.setAttribute("download", `GSTR1_Summary_${new Date().toISOString().split("T")[0]}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    showToast("Downloaded GSTR-1 Summary CSV!");
+    showToast(`Downloaded GSTR-1 Tax CSV (${res.exportedCount} records).`);
+  };
+
+  const exportMidStockCSV = () => {
+    const res = exportStockRegisterCsv(filteredInventory, data.businessProfile?.companyName);
+    if (!res) {
+      showToast("No stock items available to export.");
+      return;
+    }
+    showToast(`Exported ${res.exportedCount} stock items to CSV.`);
+  };
+
+  const exportExpensesCSV = () => {
+    const res = exportExpensesCsv(data);
+    if (!res) {
+      showToast("No expenses recorded to export.");
+      return;
+    }
+    showToast(`Exported ${res.exportedCount} expenses to CSV.`);
+  };
+
+  const exportStaffCSV = (yearMonth = currentYearMonth) => {
+    const targetMonth = typeof yearMonth === "string" && yearMonth ? yearMonth : currentYearMonth;
+    const payrollRows = data.staff.map((st) => {
+      const cal = getStaffAttendanceSummary(st, targetMonth);
+      return {
+        name: st.name,
+        roleType: st.roleType,
+        trade: st.trade,
+        siteName: st.siteName,
+        phone: st.phone,
+        presentDays: cal.present,
+        halfDays: cal.half,
+        absentDays: cal.absent,
+        effectiveDays: cal.effectiveDays,
+        baseRateLabel: st.dailyWage
+          ? `Rs ${st.dailyWage}/day`
+          : `Rs ${(st.monthlySalary || 0).toLocaleString("en-IN")}/mo`,
+        earnedSalary: cal.earnedSalary,
+        pfDeduction: cal.pfDeduction,
+        advancePaid: cal.advancePaid,
+        netPayable: cal.netPayable,
+      };
+    });
+    const res = exportStaffPayrollCsv(payrollRows, targetMonth, data.businessProfile?.companyName);
+    if (!res) {
+      showToast("No staff or labor records available to export.");
+      return;
+    }
+    showToast(`Exported ${res.exportedCount} staff payroll records (${targetMonth}) to CSV.`);
+  };
+
+  const exportPnLCSV = () => {
+    const isProductAccount = data.businessProfile?.accountType === "product_based";
+    const posTotalInr = (data.shopSales || []).reduce((acc, s) => acc + s.totalAmount, 0);
+    const posCreditTotal = isProductAccount
+      ? (data.shopSales || []).filter((b) => b.paymentMode === "CREDIT").reduce((acc, b) => acc + b.totalAmount, 0)
+      : 0;
+    const combinedSalesInr = isProductAccount ? totalSalesInr + posTotalInr : totalSalesInr;
+    exportProfitLossReportCsv(data, {
+      invoiceSalesInr: totalSalesInr,
+      posSalesInr: posTotalInr,
+      combinedSalesInr,
+      purchasesInr: totalPurchasesInr,
+      expensesInr: totalExpensesInr,
+      netProfitInr: combinedSalesInr - totalPurchasesInr - totalExpensesInr,
+      receivablesInr: totalDebtorsReceivablesInr + posCreditTotal,
+      payablesInr: totalCreditorsPayablesInr,
+      netGstPayableInr,
+      inventoryWorthInr: totalInventoryValuationInr,
+    });
+    showToast("Downloaded Financial P&L Report CSV!");
   };
 
   // Creation Submissions
@@ -1830,6 +1914,77 @@ function DashboardContent() {
     setModalOpen("none");
   };
 
+  const handleUpdateSiteProgress = (
+    siteId: number,
+    nextProgress: number,
+    nextStatus?: MockState["sites"][number]["status"]
+  ) => {
+    const clamped = Math.max(0, Math.min(100, Math.round(nextProgress)));
+    updateStateAndPersist((prev) => ({
+      ...prev,
+      sites: prev.sites.map((s) => {
+        if (s.id !== siteId) return s;
+        const resolvedStatus =
+          nextStatus || (clamped >= 100 ? "completed" : clamped > 0 && s.status === "planning" ? "in_progress" : s.status);
+        return { ...s, progressPercent: clamped, status: resolvedStatus };
+      }),
+    }));
+    showToast(`Site updated: ${clamped}% complete`);
+  };
+
+  const handleUpdateSiteDetails = (siteId: number, patch: SiteEditPatch) => {
+    const cleanName = patch.name.trim();
+    const cleanCode = patch.code.trim().toUpperCase();
+    if (!cleanName || !cleanCode) return;
+    updateStateAndPersist((prev) => {
+      const prevSite = prev.sites.find((s) => s.id === siteId);
+      const oldName = prevSite?.name;
+      const syncSiteName = <T extends { siteId?: number; siteName: string }>(arr: T[]): T[] =>
+        arr.map((row) =>
+          row.siteId === siteId || (oldName && row.siteName === oldName) ? { ...row, siteName: cleanName } : row
+        );
+      return {
+        ...prev,
+        sites: prev.sites.map((s) =>
+          s.id === siteId
+            ? {
+              ...s,
+              name: cleanName,
+              code: cleanCode,
+              clientName: patch.clientName.trim() || "Direct Client",
+              managerName: patch.managerName.trim() || s.managerName,
+              location: patch.location.trim() || s.location,
+              city: patch.city.trim() || s.city,
+              state: patch.state.trim() || s.state,
+              budget: Math.max(0, Number(patch.budget) || 0),
+              status: patch.status,
+            }
+            : s
+        ),
+        sales: syncSiteName(prev.sales),
+        purchases: syncSiteName(prev.purchases),
+        staff: syncSiteName(prev.staff),
+        inventory: syncSiteName(prev.inventory),
+        dailyReports: syncSiteName(prev.dailyReports),
+        siteVariations: prev.siteVariations ? syncSiteName(prev.siteVariations) : prev.siteVariations,
+        expenses: (prev.expenses || []).map((ex) =>
+          oldName && ex.branchName === oldName ? { ...ex, branchName: cleanName } : ex
+        ),
+      };
+    });
+    showToast(`Updated project "${cleanName}"!`);
+  };
+
+  const handleDeleteSite = (siteId: number, siteName: string) => {
+    if (!confirm(`Delete site "${siteName}"? Records referencing it remain in history.`)) return;
+    updateStateAndPersist((prev) => ({
+      ...prev,
+      sites: prev.sites.filter((s) => s.id !== siteId),
+    }));
+    if (selectedSiteFilter === siteId) setSelectedSiteFilter("all");
+    showToast(`Site "${siteName}" deleted.`);
+  };
+
   const handleCreateWarehouse = (e: React.FormEvent) => {
     e.preventDefault();
     if (!warehouseForm.name.trim()) return;
@@ -1838,7 +1993,7 @@ function DashboardContent() {
       name: warehouseForm.name.trim(),
       code: warehouseForm.code.trim().toUpperCase() || `WH-${Math.floor(100 + Math.random() * 900)}`,
       type: warehouseForm.type,
-      location: warehouseForm.location.trim() || "Main Godown / Yard",
+      location: warehouseForm.location.trim() || (isSimpleMode ? "Main Godown / Yard" : "Main Stockyard / Store"),
       city: warehouseForm.city.trim() || data.businessProfile?.city || "Delhi NCR",
       managerName: warehouseForm.managerName.trim() || data.businessProfile?.ownerName || "Store In-Charge",
       contactPhone: warehouseForm.contactPhone.trim() || data.businessProfile?.phone || "+91 98000 00000",
@@ -1872,6 +2027,45 @@ function DashboardContent() {
       setSelectedWarehouseFilter("all");
     }
     triggerMotionConfirm("saved", "WAREHOUSE REMOVED", `${whName} deleted`);
+  };
+
+  const handleUpdateWarehouse = (
+    whId: number,
+    patch: {
+      name: string;
+      code: string;
+      type: "central_hub" | "site_store";
+      location: string;
+      city: string;
+      managerName: string;
+      contactPhone: string;
+      capacitySqft: number;
+    }
+  ) => {
+    const cleanName = patch.name.trim();
+    if (!cleanName) return;
+    updateStateAndPersist((prev) => ({
+      ...prev,
+      warehouses: (prev.warehouses || []).map((w) =>
+        w.id === whId
+          ? {
+              ...w,
+              name: cleanName,
+              code: patch.code.trim().toUpperCase() || w.code,
+              type: patch.type,
+              location: patch.location.trim() || w.location,
+              city: patch.city.trim() || w.city,
+              managerName: patch.managerName.trim() || w.managerName,
+              contactPhone: patch.contactPhone.trim() || w.contactPhone,
+              capacitySqft: Number(patch.capacitySqft) || w.capacitySqft,
+            }
+          : w
+      ),
+      inventory: prev.inventory.map((item) =>
+        item.warehouseId === whId ? { ...item, warehouseName: cleanName, siteName: cleanName } : item
+      ),
+    }));
+    showToast(`Storehouse "${cleanName}" updated!`);
   };
 
   const handleCreateInventory = (e: React.FormEvent) => {
@@ -1939,9 +2133,55 @@ function DashboardContent() {
       ...prev,
       inventory: [newItem, ...prev.inventory],
     }));
-    setInventoryForm({ siteId: "", name: "", category: "Cement", unit: "Bags", currentStock: "", minThreshold: "50", unitCost: "" });
+    setInventoryForm({
+      siteId: "",
+      name: "",
+      category: isProduct ? "General Store" : "Cement",
+      unit: isProduct ? "Pcs" : "Bags",
+      currentStock: "",
+      minThreshold: isProduct ? "10" : "50",
+      unitCost: "",
+    });
     setModalOpen("none");
-    triggerMotionConfirm("saved", "STOCK ITEM ADDED", `${newItem.name} (${newItem.currentStock} ${newItem.unit})`);
+    triggerMotionConfirm("saved", isProduct ? "PRODUCT ADDED" : "STOCK ITEM ADDED", `${newItem.name} (${newItem.currentStock} ${newItem.unit})`);
+  };
+
+  const handleQuickAddProduct = (payload: {
+    name: string;
+    category?: string;
+    unit: string;
+    unitCost: number;
+    currentStock: number;
+    minThreshold?: number;
+  }) => {
+    const cleanName = payload.name.trim();
+    if (!cleanName) return null;
+    const isProduct = dataRef.current.businessProfile?.accountType === "product_based";
+    const defaultBranch = isProduct
+      ? (dataRef.current.shops || [])[0] || (dataRef.current.warehouses || [])[0]
+      : dataRef.current.sites[0] || (dataRef.current.warehouses || [])[0];
+    const qty = Math.max(0, Number(payload.currentStock) || 0);
+    const threshold = Math.max(1, Number(payload.minThreshold) || 10);
+    const computedStatus: "healthy" | "low_stock" | "critical" =
+      qty === 0 ? "critical" : qty <= threshold ? "low_stock" : "healthy";
+    const newItem = {
+      id: Date.now(),
+      siteId: defaultBranch?.id || 1,
+      siteName: defaultBranch?.name || (isProduct ? "Main Shop" : "Main Site"),
+      name: cleanName,
+      category: payload.category || "General Store",
+      unit: payload.unit.trim() || "Pcs",
+      currentStock: qty,
+      minThreshold: threshold,
+      unitCost: Math.max(0, Number(payload.unitCost) || 0),
+      status: computedStatus,
+    };
+    updateStateAndPersist((prev) => ({
+      ...prev,
+      inventory: [newItem, ...prev.inventory],
+    }));
+    showToast(`Product "${newItem.name}" added to listing!`);
+    return newItem;
   };
 
   const handleQuickAdjustStock = (itemId: number, delta: number) => {
@@ -2043,11 +2283,51 @@ function DashboardContent() {
   };
 
   const handleMarkSalePaid = (saleId: number) => {
+    const targetSale = dataRef.current.sales.find((s) => s.id === saleId);
     updateStateAndPersist((prev) => ({
       ...prev,
       sales: prev.sales.map((s) => (s.id === saleId ? { ...s, paymentStatus: "paid" as const } : s)),
+      customerOrders: targetSale
+        ? (prev.customerOrders || []).map((o) =>
+          o.convertedToInvoice === targetSale.invoiceNumber
+            ? { ...o, paymentStatus: "paid" as const }
+            : o
+        )
+        : prev.customerOrders,
+      shopSales: targetSale
+        ? (prev.shopSales || []).map((b) =>
+          b.billNumber === targetSale.invoiceNumber && b.paymentMode === "CREDIT"
+            ? { ...b, paymentMode: "UPI" as const }
+            : b
+        )
+        : prev.shopSales,
     }));
     showToast("Payment received — Invoice marked Paid!");
+  };
+
+  const handleReleaseRetention = (saleId: number) => {
+    const target = dataRef.current.sales.find((s) => s.id === saleId);
+    updateStateAndPersist((prev) => ({
+      ...prev,
+      sales: prev.sales.map((s) => (s.id === saleId ? { ...s, retentionReleased: true } : s)),
+    }));
+    showToast(`Released DLP retention for ${target?.invoiceNumber || "invoice"}.`);
+  };
+
+  const handleMarkShopSalePaid = (saleId: number) => {
+    const targetBill = (dataRef.current.shopSales || []).find((b) => b.id === saleId);
+    updateStateAndPersist((prev) => ({
+      ...prev,
+      shopSales: (prev.shopSales || []).map((b) =>
+        b.id === saleId ? { ...b, paymentMode: "UPI" as const } : b
+      ),
+      sales: targetBill
+        ? prev.sales.map((s) =>
+          s.invoiceNumber === targetBill.billNumber ? { ...s, paymentStatus: "paid" as const } : s
+        )
+        : prev.sales,
+    }));
+    showToast("Credit POS bill settled & marked Paid!");
   };
 
   const handleMarkPurchasePaid = (poId: number) => {
@@ -2060,6 +2340,32 @@ function DashboardContent() {
     showToast("Supplier bill marked Paid!");
   };
 
+  const handleDeleteSale = (saleId: number, invoiceNumber: string) => {
+    if (userRole !== "owner") {
+      showToast("Only the Owner can delete invoices.");
+      return;
+    }
+    if (!confirm(`Delete invoice "${invoiceNumber}"?`)) return;
+    updateStateAndPersist((prev) => ({
+      ...prev,
+      sales: prev.sales.filter((s) => s.id !== saleId),
+    }));
+    showToast(`Deleted ${invoiceNumber}.`);
+  };
+
+  const handleDeletePurchase = (poId: number, poNumber: string) => {
+    if (userRole !== "owner") {
+      showToast("Only the Owner can delete purchase orders.");
+      return;
+    }
+    if (!confirm(`Delete purchase order "${poNumber}"?`)) return;
+    updateStateAndPersist((prev) => ({
+      ...prev,
+      purchases: prev.purchases.filter((p) => p.id !== poId),
+    }));
+    showToast(`Deleted ${poNumber}.`);
+  };
+
   const handleDeleteExpense = (expId: number) => {
     updateStateAndPersist((prev) => ({
       ...prev,
@@ -2068,18 +2374,55 @@ function DashboardContent() {
     showToast("Expense removed.");
   };
 
-  const handleConvertQuotation = (quoteId: number, target: "order" | "sale") => {
+  const handleConvertQuotation = (quoteId: number, target: "order" | "sale" | "site") => {
     const q = (data.quotations || []).find((item) => item.id === quoteId);
     if (!q) return;
     const todayStr = new Date().toISOString().split("T")[0];
-    const primaryBranch = (data.shops || [])[0];
+    const isProduct = data.businessProfile?.accountType === "product_based";
+    const primaryLoc = isProduct
+      ? (selectedShopFilter !== "all"
+        ? (data.shops || []).find((s) => s.id === selectedShopFilter)
+        : (data.shops || [])[0])
+      : (selectedSiteFilter !== "all"
+        ? data.sites.find((s) => s.id === selectedSiteFilter)
+        : data.sites[0]);
+
+    if (target === "site") {
+      const code = `PRJ-${Math.floor(100 + Math.random() * 900)}`;
+      const newSite = {
+        id: Date.now(),
+        name: `${q.customerName} — ${q.itemsSummary.slice(0, 32)}`,
+        code,
+        clientName: q.customerName,
+        location: "Client Site",
+        city: data.businessProfile?.city || "Delhi NCR",
+        state: data.businessProfile?.state || "India",
+        budget: q.totalAmount || 100000,
+        spent: 0,
+        status: "in_progress" as const,
+        progressPercent: 5,
+        managerName: data.businessProfile?.ownerName || "Owner",
+        activeLabor: 0,
+      };
+      updateStateAndPersist((prev) => ({
+        ...prev,
+        sites: [newSite, ...prev.sites],
+        quotations: (prev.quotations || []).map((it) =>
+          it.id === quoteId ? { ...it, status: "converted" as const, convertedToBill: code } : it
+        ),
+      }));
+      setActiveView("sites");
+      triggerMotionConfirm("saved", "QUOTE TO PROJECT SITE", `${q.quoteNumber} → ${newSite.name}`);
+      return;
+    }
+
     if (target === "order") {
       const orderNum = `ORD-${new Date().getFullYear()}-${Math.floor(100 + Math.random() * 900)}`;
       const newOrd = {
         id: Date.now(),
         orderNumber: orderNum,
-        shopId: primaryBranch?.id || 1,
-        shopName: primaryBranch?.name || "Main Branch",
+        shopId: primaryLoc?.id || 1,
+        shopName: primaryLoc?.name || "Main Branch",
         customerName: q.customerName,
         customerPhone: q.customerPhone,
         deliveryAddress: "Pickup / Local Delivery",
@@ -2106,12 +2449,12 @@ function DashboardContent() {
     }
 
     const invNum = `INV-${new Date().getFullYear()}-${Math.floor(100 + Math.random() * 900)}`;
-    const baseAmt = Math.round(q.totalAmount / 1.18);
-    const gstAmt = Math.max(0, q.totalAmount - baseAmt);
+    const gstAmt = isSimpleMode ? 0 : Math.max(0, q.totalAmount - Math.round(q.totalAmount / 1.18));
+    const baseAmt = q.totalAmount - gstAmt;
     const newSale = {
       id: Date.now(),
-      siteId: primaryBranch?.id || 1,
-      siteName: primaryBranch?.name || "Main Branch",
+      siteId: primaryLoc?.id || 1,
+      siteName: primaryLoc?.name || (isProduct ? "Main Branch" : "Main Site"),
       invoiceNumber: invNum,
       clientName: q.customerName,
       amount: baseAmt,
@@ -2179,13 +2522,24 @@ function DashboardContent() {
           warehouseId,
           warehouseName,
           status,
+          ...(payload.hsnCode !== undefined ? { hsnCode: payload.hsnCode || undefined } : {}),
+          ...(payload.batchNo !== undefined ? { batchNo: payload.batchNo || undefined } : {}),
+          ...(payload.storageBay !== undefined ? { storageBay: payload.storageBay || undefined } : {}),
         };
       }),
     }));
     showToast("Item details, rate & location updated!");
   };
 
-  const handleCreateSale = (e: React.FormEvent) => {
+  const handleCreateSale = (
+    e: React.FormEvent,
+    raOpts?: {
+      billType?: "tax_invoice" | "ra_bill" | "milestone" | "amc";
+      workDescription?: string;
+      retentionPct?: number;
+      tdsPct?: number;
+    }
+  ) => {
     e.preventDefault();
     if (!saleForm.amount) return;
     const isProduct = data.businessProfile?.accountType === "product_based";
@@ -2195,17 +2549,24 @@ function DashboardContent() {
     const targetLoc = isProduct
       ? (data.shops || []).find((s) => s.id === sId)
       : data.sites.find((s) => s.id === sId);
-    const invNo = saleForm.invoiceNumber.trim() || `INV-${String(Date.now()).slice(-4)}`;
+    const fallbackPrefix = raOpts?.billType === "ra_bill" ? "RA" : raOpts?.billType === "milestone" ? "MIL" : raOpts?.billType === "amc" ? "AMC" : "INV";
+    const invNo = saleForm.invoiceNumber.trim() || `${fallbackPrefix}-${String(Date.now()).slice(-4)}`;
+    const retentionHeld = raOpts?.retentionPct && raOpts.retentionPct > 0 ? Math.round((amt * raOpts.retentionPct) / 100) : undefined;
+    const tdsDeducted = raOpts?.tdsPct && raOpts.tdsPct > 0 ? Math.round((amt * raOpts.tdsPct) / 100) : undefined;
 
-    const newSale = {
+    const newSale: MockState["sales"][number] = {
       id: Date.now(),
       siteId: sId,
       siteName: targetLoc?.name || (isProduct ? "Main Shop" : "Main Site"),
       invoiceNumber: invNo,
       clientName: saleForm.clientName.trim() || "Walk-In Customer",
+      ...(raOpts?.billType ? { billType: raOpts.billType } : {}),
+      ...(raOpts?.workDescription ? { workDescription: raOpts.workDescription } : {}),
       amount: amt,
       taxGst: tax,
       totalAmount: amt + tax,
+      ...(retentionHeld ? { retentionHeld, retentionReleased: false } : {}),
+      ...(tdsDeducted ? { tdsDeducted } : {}),
       paymentStatus: saleForm.paymentStatus,
       dueDate: saleForm.dueDate || new Date().toISOString().split("T")[0],
     };
@@ -2218,63 +2579,188 @@ function DashboardContent() {
     triggerMotionConfirm("saved", "SALE RECORDED", `${invNo} (₹${newSale.totalAmount.toLocaleString("en-IN")}) saved`);
   };
 
-  const handleCreatePurchase = (e: React.FormEvent) => {
+  const handleCreatePurchase = (
+    e: React.FormEvent,
+    restockOpts?: { itemId?: number; qty?: number; autoRestock?: boolean }
+  ) => {
     e.preventDefault();
     if (!purchaseForm.poNumber || !purchaseForm.totalAmount) return;
     const isProduct = data.businessProfile?.accountType === "product_based";
-    const sId =
-      Number(purchaseForm.siteId) ||
-      (isProduct ? data.shops?.[0]?.id || data.warehouses?.[0]?.id : data.sites[0]?.id) ||
-      1;
-    const targetLoc = isProduct
-      ? (data.shops || []).find((s) => s.id === sId) || (data.warehouses || []).find((w) => w.id === sId)
-      : data.sites.find((s) => s.id === sId);
+    const rawSiteStr = String(purchaseForm.siteId || "");
+    const isWhPo = rawSiteStr.startsWith("wh:");
+    const sId = isWhPo
+      ? Number(rawSiteStr.slice(3)) || data.warehouses?.[0]?.id || 1
+      : Number(rawSiteStr) ||
+        (isProduct ? data.shops?.[0]?.id || data.warehouses?.[0]?.id : data.sites[0]?.id) ||
+        1;
+    const targetLoc = isWhPo
+      ? (data.warehouses || []).find((w) => w.id === sId)
+      : isProduct
+        ? (data.shops || []).find((s) => s.id === sId) || (data.warehouses || []).find((w) => w.id === sId)
+        : data.sites.find((s) => s.id === sId);
+
+    const restockId = restockOpts?.itemId && restockOpts.itemId > 0 ? restockOpts.itemId : undefined;
+    const restockQty = restockOpts?.qty && restockOpts.qty > 0 ? restockOpts.qty : undefined;
+    const restockNow = Boolean(
+      restockOpts?.autoRestock && restockId && restockQty && purchaseForm.deliveryStatus === "delivered"
+    );
 
     const newPurchase = {
       id: Date.now(),
       siteId: sId,
       siteName: targetLoc?.name || (isProduct ? "Main Shop / Godown" : "Main Site"),
       poNumber: purchaseForm.poNumber,
-      vendorName: purchaseForm.vendorName || "Approved Vendor",
+      vendorName: purchaseForm.vendorName || (isProduct ? "Approved Supplier" : "Approved Vendor"),
       vendorGstin: purchaseForm.vendorGstin || "07AAACS1234F1Z5",
       itemsSummary: purchaseForm.itemsSummary || "Materials supplied",
       totalAmount: Number(purchaseForm.totalAmount) || 0,
       paymentStatus: purchaseForm.paymentStatus,
       deliveryStatus: purchaseForm.deliveryStatus,
+      restockItemId: restockOpts?.autoRestock ? restockId : undefined,
+      restockQuantity: restockOpts?.autoRestock ? restockQty : undefined,
+      restocked: restockNow,
     };
     updateStateAndPersist((prev) => ({
       ...prev,
       purchases: [newPurchase, ...prev.purchases],
+      inventory: restockNow && restockId && restockQty
+        ? prev.inventory.map((item) => {
+          if (item.id !== restockId) return item;
+          const nextQty = item.currentStock + restockQty;
+          return {
+            ...item,
+            currentStock: nextQty,
+            status: computeStockStatus(nextQty, item.minThreshold),
+          };
+        })
+        : prev.inventory,
     }));
     setPurchaseForm({ siteId: "", poNumber: "", vendorName: "", vendorGstin: "", itemsSummary: "", totalAmount: "", paymentStatus: "pending", deliveryStatus: "ordered" });
     setModalOpen("none");
+    if (restockNow && restockQty) {
+      showToast(`PO ${newPurchase.poNumber} saved & +${restockQty} added to stock!`);
+    }
     triggerMotionConfirm("saved", "PURCHASE ORDER SAVED", `PO ${newPurchase.poNumber} saved & synced`);
   };
 
-  const handleCreateStaff = (e: React.FormEvent) => {
+  const handleCreateStaff = (e: React.FormEvent, onboardingOpts?: StaffOnboardingSubmitOpts) => {
     e.preventDefault();
     if (!staffForm.name) return;
-    const sId = Number(staffForm.siteId) || data.sites[0]?.id || 1;
-    const targetSite = data.sites.find((s) => s.id === sId);
+    const isProductAcc = data.businessProfile?.accountType === "product_based";
+    const pool = isProductAcc
+      ? [...(data.shops || []), ...(data.warehouses || []), ...data.sites]
+      : data.sites;
+    const sId = Number(staffForm.siteId) || pool[0]?.id || 1;
+    const targetSite = pool.find((s) => s.id === sId);
+    const resolvedSiteName =
+      targetSite?.name || (isProductAcc ? data.businessProfile?.companyName || "Main Branch" : "Main Site");
 
-    const newStaff = {
+    let createdUser: UserAccount | null = null;
+    if (
+      onboardingOpts?.grantCrmLogin &&
+      currentUser?.role === "owner" &&
+      onboardingOpts.loginUsername &&
+      onboardingOpts.loginPassword
+    ) {
+      const uname = onboardingOpts.loginUsername.trim();
+      const dup = (data.users || []).some((u) => u.username.toLowerCase() === uname.toLowerCase());
+      if (!dup) {
+        createdUser = {
+          id: Date.now() + 1,
+          name: staffForm.name.trim(),
+          username: uname,
+          password: onboardingOpts.loginPassword,
+          role: onboardingOpts.loginRole || "site_engineer",
+          assignedSite: resolvedSiteName,
+          phone: staffForm.phone.trim() || "+91 98000 00000",
+          status: "active",
+          createdAt: todayIsoDate,
+        };
+      }
+    }
+
+    const cl = onboardingOpts?.onboardingChecklist || {
+      idVerified: false,
+      bankKycAdded: false,
+      siteInductionDone: false,
+      safetyGearIssued: false,
+      crmLoginGranted: Boolean(createdUser),
+    };
+    if (createdUser) cl.crmLoginGranted = true;
+    const isComplete =
+      staffForm.roleType === "monthly_staff"
+        ? cl.idVerified && cl.bankKycAdded && cl.siteInductionDone && cl.safetyGearIssued && cl.crmLoginGranted
+        : cl.idVerified && cl.bankKycAdded && cl.siteInductionDone && cl.safetyGearIssued;
+
+    const newStaff: MockState["staff"][number] = {
       id: Date.now(),
       siteId: sId,
-      siteName: targetSite?.name || "Main Site",
-      name: staffForm.name,
+      siteName: resolvedSiteName,
+      name: staffForm.name.trim(),
       roleType: staffForm.roleType,
-      trade: staffForm.trade,
+      trade: staffForm.trade || (isProductAcc ? "Counter / Helper" : "Mason"),
       phone: staffForm.phone || "+91 98000 00000",
+      employeeCode: onboardingOpts?.employeeCode || `EMP-${101 + data.staff.length}`,
+      joiningDate: onboardingOpts?.joiningDate || todayIsoDate,
+      ...(onboardingOpts?.email ? { email: onboardingOpts.email } : {}),
+      ...(onboardingOpts?.emergencyPhone ? { emergencyPhone: onboardingOpts.emergencyPhone } : {}),
+      ...(onboardingOpts?.department ? { department: onboardingOpts.department } : {}),
+      ...(onboardingOpts?.reportingTo ? { reportingTo: onboardingOpts.reportingTo } : {}),
+      ...(onboardingOpts?.idProofType ? { idProofType: onboardingOpts.idProofType } : {}),
+      ...(onboardingOpts?.idProofLast4 ? { idProofLast4: onboardingOpts.idProofLast4 } : {}),
+      ...(onboardingOpts?.panNumber ? { panNumber: onboardingOpts.panNumber } : {}),
+      ...(onboardingOpts?.bankAccount ? { bankAccount: onboardingOpts.bankAccount } : {}),
+      ...(onboardingOpts?.ifscCode ? { ifscCode: onboardingOpts.ifscCode } : {}),
+      ...(onboardingOpts?.pfUan ? { pfUan: onboardingOpts.pfUan } : {}),
+      onboardingChecklist: cl,
+      onboardingStatus: isComplete ? "completed" : "in_progress",
+      ...(createdUser ? { linkedUserId: createdUser.id } : {}),
       dailyWage: staffForm.dailyWage ? Number(staffForm.dailyWage) : undefined,
       monthlySalary: staffForm.monthlySalary ? Number(staffForm.monthlySalary) : undefined,
       attendanceToday: "present" as const,
+      attendanceLog: { [todayIsoDate]: "present" as const },
     };
     updateStateAndPersist((prev) => ({
       ...prev,
       staff: [newStaff, ...prev.staff],
+      ...(createdUser ? { users: [...(prev.users || [defaultOwnerAccount]), createdUser] } : {}),
     }));
-    setStaffForm({ siteId: "", name: "", roleType: "daily_labor", trade: "Mason", phone: "", dailyWage: "", monthlySalary: "" });
+    setStaffForm({
+      siteId: "",
+      name: "",
+      roleType: "daily_labor",
+      trade: isProductAcc ? "Counter / Helper" : "Mason",
+      phone: "",
+      dailyWage: "",
+      monthlySalary: "",
+    });
     setModalOpen("none");
+    showToast(
+      createdUser
+        ? `${newStaff.name} onboarded + CRM login (${createdUser.username}) created!`
+        : `${newStaff.name} (${newStaff.employeeCode}) onboarded & marked Present today.`
+    );
+  };
+
+  const handleUpdateStaffOnboarding = (staffId: number, patch: StaffOnboardingUpdatePatch) => {
+    updateStateAndPersist((prev) => ({
+      ...prev,
+      staff: prev.staff.map((st) => {
+        if (st.id !== staffId) return st;
+        const cl = patch.onboardingChecklist;
+        const done =
+          st.roleType === "monthly_staff"
+            ? cl.idVerified && cl.bankKycAdded && cl.siteInductionDone && cl.safetyGearIssued && cl.crmLoginGranted
+            : cl.idVerified && cl.bankKycAdded && cl.siteInductionDone && cl.safetyGearIssued;
+        return {
+          ...st,
+          ...patch,
+          onboardingChecklist: cl,
+          onboardingStatus: done ? ("completed" as const) : ("in_progress" as const),
+        };
+      }),
+    }));
+    showToast("Employee onboarding checklist & KYC saved!");
   };
 
   const handleCreateVendor = (e: React.FormEvent) => {
@@ -2300,6 +2786,31 @@ function DashboardContent() {
     setModalOpen("none");
   };
 
+  const handleUpdateVendor = (vendorId: number, patch: VendorUpdatePatch) => {
+    const cleanName = patch.name.trim();
+    if (!cleanName) return;
+    updateStateAndPersist((prev) => ({
+      ...prev,
+      vendors: prev.vendors.map((v) =>
+        v.id === vendorId ? { ...v, ...patch, name: cleanName } : v
+      ),
+    }));
+    showToast(`Vendor "${cleanName}" updated!`);
+  };
+
+  const handleDeleteVendor = (vendorId: number, name: string) => {
+    if (userRole !== "owner") {
+      showToast("Only the Owner can delete vendors.");
+      return;
+    }
+    if (!confirm(`Delete vendor "${name}"?`)) return;
+    updateStateAndPersist((prev) => ({
+      ...prev,
+      vendors: prev.vendors.filter((v) => v.id !== vendorId),
+    }));
+    showToast(`Vendor "${name}" deleted.`);
+  };
+
   const handleCreateTender = (e: React.FormEvent) => {
     e.preventDefault();
     if (!tenderForm.title || !tenderForm.tenderNumber) return;
@@ -2321,6 +2832,245 @@ function DashboardContent() {
     setModalOpen("none");
   };
 
+  const handleUpdateTenderStatus = (
+    tenderId: number,
+    nextStatus: MockState["tenders"][number]["status"]
+  ) => {
+    updateStateAndPersist((prev) => ({
+      ...prev,
+      tenders: prev.tenders.map((t) => (t.id === tenderId ? { ...t, status: nextStatus } : t)),
+    }));
+    showToast(`Tender status updated to "${nextStatus.replace("_", " ")}".`);
+  };
+
+  const handleConvertTenderToSite = (tender: MockState["tenders"][number]) => {
+    const newSite = {
+      id: Date.now(),
+      name: tender.title,
+      code: tender.tenderNumber.slice(0, 12).toUpperCase() || `TND-${Math.floor(100 + Math.random() * 900)}`,
+      clientName: tender.authority || "Tender Client",
+      location: "Project Site",
+      city: data.businessProfile?.city || "Delhi NCR",
+      state: data.businessProfile?.state || "India",
+      budget: tender.estimatedValue || 1000000,
+      spent: 0,
+      status: "in_progress" as const,
+      progressPercent: 5,
+      managerName: data.businessProfile?.ownerName || "Project Lead",
+      activeLabor: 0,
+    };
+    updateStateAndPersist((prev) => ({
+      ...prev,
+      sites: [newSite, ...prev.sites],
+      tenders: prev.tenders.map((t) => (t.id === tender.id ? { ...t, status: "awarded" as const } : t)),
+    }));
+    setActiveView("sites");
+    triggerMotionConfirm("saved", "TENDER CONVERTED TO SITE", `${newSite.name} is now active in Sites`);
+  };
+
+  const handleDeleteTender = (tenderId: number, title: string) => {
+    if (!confirm(`Delete tender "${title}"?`)) return;
+    updateStateAndPersist((prev) => ({
+      ...prev,
+      tenders: prev.tenders.filter((t) => t.id !== tenderId),
+    }));
+    showToast(`Tender "${title}" deleted.`);
+  };
+
+  const handleUpdateTender = (tenderId: number, patch: TenderUpdatePatch) => {
+    const cleanTitle = patch.title.trim();
+    if (!cleanTitle) return;
+    updateStateAndPersist((prev) => ({
+      ...prev,
+      tenders: prev.tenders.map((t) =>
+        t.id === tenderId ? { ...t, ...patch, title: cleanTitle } : t
+      ),
+    }));
+    showToast(`Tender "${cleanTitle}" updated!`);
+  };
+
+  const handleAddStaffAdvance = (staffId: number, delta: number, reset = false) => {
+    updateStateAndPersist((prev) => ({
+      ...prev,
+      staff: prev.staff.map((st) => {
+        if (st.id !== staffId) return st;
+        const nextAdv = reset ? 0 : Math.max(0, (st.advancePaid || 0) + delta);
+        return { ...st, advancePaid: nextAdv };
+      }),
+    }));
+    showToast(
+      reset
+        ? "Staff advance cleared."
+        : isSimpleMode
+          ? `Recorded ₹${Math.abs(delta).toLocaleString("en-IN")} advance (Kharchi).`
+          : `Recorded ₹${Math.abs(delta).toLocaleString("en-IN")} staff advance.`
+    );
+  };
+
+  const handleAddStaffOvertime = (staffId: number, delta: number, reset = false) => {
+    updateStateAndPersist((prev) => ({
+      ...prev,
+      staff: prev.staff.map((st) => {
+        if (st.id !== staffId) return st;
+        const nextOt = reset ? 0 : Math.max(0, (st.overtimePay || 0) + delta);
+        return { ...st, overtimePay: nextOt };
+      }),
+    }));
+    showToast(
+      reset
+        ? "Overtime cleared."
+        : isSimpleMode
+          ? `Added +₹${Math.abs(delta).toLocaleString("en-IN")} Overtime / Bhatta.`
+          : `Added +₹${Math.abs(delta).toLocaleString("en-IN")} overtime pay.`
+    );
+  };
+
+  const handleMarkAllPresentToday = (scopedStaffIds: number[], dateKey = todayIsoDate) => {
+    if (scopedStaffIds.length === 0) return;
+    const idSet = new Set(scopedStaffIds);
+    updateStateAndPersist((prev) => ({
+      ...prev,
+      staff: prev.staff.map((st) =>
+        idSet.has(st.id)
+          ? {
+            ...st,
+            attendanceToday: dateKey === todayIsoDate ? ("present" as const) : st.attendanceToday,
+            attendanceLog: { ...(st.attendanceLog || {}), [dateKey]: "present" as const },
+          }
+          : st
+      ),
+    }));
+    showToast(
+      `Marked ${scopedStaffIds.length} staff Present for ${dateKey === todayIsoDate ? "today" : dateKey}!`
+    );
+  };
+
+  const handleFillUnmarkedMonthPresent = (staffId: number, yearMonth = currentYearMonth) => {
+    const [yrStr, moStr] = yearMonth.split("-");
+    const daysCount = new Date(Number(yrStr) || 2026, Number(moStr) || 12, 0).getDate();
+    const cutoffDay = yearMonth === currentYearMonth ? currentDayOfMonth : daysCount;
+    let filled = 0;
+    updateStateAndPersist((prev) => ({
+      ...prev,
+      staff: prev.staff.map((st) => {
+        if (st.id !== staffId) return st;
+        const nextLog = { ...(st.attendanceLog || {}) };
+        for (let d = 1; d <= cutoffDay; d++) {
+          const dKey = `${yearMonth}-${String(d).padStart(2, "0")}`;
+          if (!nextLog[dKey]) {
+            nextLog[dKey] = d === currentDayOfMonth && yearMonth === currentYearMonth ? st.attendanceToday : "present";
+            filled += 1;
+          }
+        }
+        return {
+          ...st,
+          attendanceToday: yearMonth === currentYearMonth ? nextLog[todayIsoDate] || st.attendanceToday : st.attendanceToday,
+          attendanceLog: nextLog,
+        };
+      }),
+    }));
+    showToast(filled > 0 ? `Filled ${filled} unmarked past days as Present (${yearMonth}).` : "All past days are already marked.");
+  };
+
+  const handleDeleteStaff = (staffId: number, staffName: string) => {
+    if (!confirm(`Remove "${staffName}" from Staff & Attendance?`)) return;
+    updateStateAndPersist((prev) => ({
+      ...prev,
+      staff: prev.staff.filter((st) => st.id !== staffId),
+    }));
+    showToast(`Removed "${staffName}".`);
+  };
+
+  const handleCreateSiteVariation = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!varTitle.trim()) return;
+    const pickedSiteId = Number(varSiteId) || (activeServiceSite?.id || data.sites[0]?.id || 1);
+    const targetSite = data.sites.find((s) => s.id === pickedSiteId);
+    const newItem = {
+      id: Date.now(),
+      siteId: pickedSiteId,
+      siteName: targetSite?.name || "Main Site",
+      kind: varKind,
+      title: varTitle.trim(),
+      amount: varKind === "extra_work" ? Math.max(0, Number(varAmount) || 0) : 0,
+      status: "pending" as const,
+      date: todayIsoDate,
+    };
+    updateStateAndPersist((prev) => ({
+      ...prev,
+      siteVariations: [newItem, ...(prev.siteVariations || [])],
+    }));
+    setVarTitle("");
+    setVarAmount("");
+    showToast(varKind === "extra_work" ? "Extra work variation logged!" : "Snag / site task logged!");
+  };
+
+  const handleToggleVariationDone = (id: number) => {
+    updateStateAndPersist((prev) => ({
+      ...prev,
+      siteVariations: (prev.siteVariations || []).map((v) =>
+        v.id === id ? { ...v, status: v.status === "done" ? ("pending" as const) : ("done" as const) } : v
+      ),
+    }));
+  };
+
+  const handleBillVariationToClient = (item: NonNullable<MockState["siteVariations"]>[number]) => {
+    const matchedSite = data.sites.find((s) => s.id === item.siteId || s.name === item.siteName);
+    const invNo = `VAR-${Math.floor(1000 + Math.random() * 9000)}`;
+    const total = Math.max(0, item.amount || 0);
+    if (total <= 0) {
+      showToast("Enter a ₹ amount on Extra Work before billing.");
+      return;
+    }
+    const tax = isSimpleMode ? 0 : Math.round(total * (18 / 118));
+    const newSale = {
+      id: Date.now(),
+      siteId: matchedSite?.id || item.siteId || 1,
+      siteName: matchedSite?.name || item.siteName,
+      invoiceNumber: invNo,
+      clientName: matchedSite?.clientName || `${item.siteName} (Extra Work)`,
+      amount: total - tax,
+      taxGst: tax,
+      totalAmount: total,
+      paymentStatus: "unpaid" as const,
+      dueDate: todayIsoDate,
+    };
+    updateStateAndPersist((prev) => ({
+      ...prev,
+      sales: [newSale, ...prev.sales],
+      siteVariations: (prev.siteVariations || []).map((v) =>
+        v.id === item.id ? { ...v, status: "billed" as const } : v
+      ),
+    }));
+    showToast(`Billed Extra Work (${item.title}) → ${invNo}!`);
+    triggerMotionConfirm("saved", "EXTRA WORK BILLED", `${invNo} • ₹${total.toLocaleString("en-IN")} added to Client Ledger`);
+  };
+
+  const handleDeleteVariation = (id: number) => {
+    updateStateAndPersist((prev) => ({
+      ...prev,
+      siteVariations: (prev.siteVariations || []).filter((v) => v.id !== id),
+    }));
+  };
+
+  const handleOpenDprModal = (siteIdParam?: number) => {
+    const pickedId = siteIdParam || activeServiceSite?.id || data.sites[0]?.id || 1;
+    const pickedSite = data.sites.find((s) => s.id === pickedId);
+    const presentTodayOnSite = data.staff.filter(
+      (st) =>
+        (st.siteId === pickedId || (pickedSite && st.siteName === pickedSite.name)) &&
+        getStaffDayStatus(st, currentDayOfMonth) === "present"
+    ).length;
+    setDprForm((prev) => ({
+      ...prev,
+      siteId: String(pickedId),
+      date: todayIsoDate,
+      laborCount: presentTodayOnSite > 0 ? String(presentTodayOnSite) : prev.laborCount || "",
+      engineerName: currentUser?.name || prev.engineerName || "Site Engineer",
+    }));
+    setModalOpen("dpr");
+  };
+
   const handleCreateDpr = (e: React.FormEvent) => {
     e.preventDefault();
     if (!dprForm.workCompleted) return;
@@ -2333,7 +3083,7 @@ function DashboardContent() {
       siteName: targetSite?.name || "Main Site",
       date: dprForm.date,
       weather: dprForm.weather,
-      laborCount: Number(dprForm.laborCount) || 25,
+      laborCount: dprForm.laborCount.trim() !== "" ? Math.max(0, Number(dprForm.laborCount) || 0) : (isSimpleMode ? 25 : 0),
       machineryActive: dprForm.machineryActive || "None",
       workCompleted: dprForm.workCompleted,
       blockers: dprForm.blockers || "",
@@ -2346,19 +3096,80 @@ function DashboardContent() {
     }));
     setDprForm({ siteId: "", date: new Date().toISOString().split("T")[0], weather: "Clear / 28°C", laborCount: "", machineryActive: "", workCompleted: "", blockers: "", engineerName: "" });
     setModalOpen("none");
+    showToast(`Saved Daily Progress Report for ${targetSite?.name || "Main Site"}.`);
+  };
+
+  const handleApproveDpr = (reportId: number) => {
+    updateStateAndPersist((prev) => ({
+      ...prev,
+      dailyReports: prev.dailyReports.map((r) =>
+        r.id === reportId ? { ...r, approvalStatus: "approved" as const } : r
+      ),
+    }));
+    showToast("Daily Progress Report verified & approved!");
+  };
+
+  const handleUpdateDpr = (reportId: number, patch: DprEditPatch) => {
+    updateStateAndPersist((prev) => ({
+      ...prev,
+      dailyReports: prev.dailyReports.map((r) =>
+        r.id === reportId
+          ? {
+            ...r,
+            date: patch.date || r.date,
+            weather: patch.weather || r.weather,
+            laborCount: Math.max(0, Number(patch.laborCount) || 0),
+            machineryActive: patch.machineryActive.trim() || "None",
+            workCompleted: patch.workCompleted.trim() || r.workCompleted,
+            blockers: patch.blockers.trim(),
+            engineerName: patch.engineerName.trim() || r.engineerName,
+            approvalStatus: patch.approvalStatus,
+          }
+          : r
+      ),
+    }));
+    showToast("Updated Daily Progress Report.");
+  };
+
+  const handleDeleteDpr = (reportId: number) => {
+    if (!confirm("Delete this Daily Progress Report permanently?")) return;
+    updateStateAndPersist((prev) => ({
+      ...prev,
+      dailyReports: prev.dailyReports.filter((r) => r.id !== reportId),
+    }));
+    showToast("Daily Progress Report deleted.");
+  };
+
+  const handleConvertDprBlockerToSnag = (siteId: number, siteName: string, blockerText: string) => {
+    const newItem = {
+      id: Date.now(),
+      siteId: siteId || 1,
+      siteName: siteName || "Main Site",
+      kind: "snag_task" as const,
+      title: `DPR Blocker: ${blockerText.trim()}`,
+      amount: 0,
+      status: "pending" as const,
+      date: todayIsoDate,
+    };
+    updateStateAndPersist((prev) => ({
+      ...prev,
+      siteVariations: [newItem, ...(prev.siteVariations || [])],
+    }));
+    showToast(`Added blocker to Snag Punch-List for "${siteName}".`);
   };
 
   // Warehouse & Accounting Handlers
   const handleCreateTransfer = (e: React.FormEvent) => {
     e.preventDefault();
     if (!transferForm.itemName || !transferForm.quantity) return;
+    const transferQty = Number(transferForm.quantity) || 10;
     const newTransfer = {
       id: Date.now(),
       transferNo: `MTN-${new Date().toISOString().slice(0, 7).replace("-", "")}-${Math.floor(100 + Math.random() * 900)}`,
       fromLocation: transferForm.fromLocation,
       toLocation: transferForm.toLocation,
       itemName: transferForm.itemName,
-      quantity: Number(transferForm.quantity) || 10,
+      quantity: transferQty,
       unit: transferForm.unit,
       transferDate: new Date().toISOString().split("T")[0],
       status: "in_transit" as const,
@@ -2366,10 +3177,26 @@ function DashboardContent() {
       challanNo: transferForm.challanNo,
       driverPhone: "+91 98711 00991",
     };
-    updateStateAndPersist((prev) => ({
-      ...prev,
-      stockTransfers: [newTransfer, ...(prev.stockTransfers || [])],
-    }));
+    let deductedFromSource = false;
+    updateStateAndPersist((prev) => {
+      const { nextInventory, matchedItem } = adjustInventoryStockByMatch(
+        prev.inventory,
+        transferForm.itemName,
+        transferForm.fromLocation,
+        -transferQty
+      );
+      deductedFromSource = Boolean(matchedItem);
+      return {
+        ...prev,
+        inventory: nextInventory,
+        stockTransfers: [newTransfer, ...(prev.stockTransfers || [])],
+      };
+    });
+    showToast(
+      deductedFromSource
+        ? `MTN ${newTransfer.transferNo} dispatched (${transferQty} ${transferForm.unit}) — source stock updated!`
+        : `MTN ${newTransfer.transferNo} dispatched & marked In Transit!`
+    );
     setTransferForm({
       fromLocation: "Central Warehouse & Yard - Manesar",
       toLocation: "CyberCity Site Store & Shed",
@@ -2382,22 +3209,68 @@ function DashboardContent() {
     setModalOpen("none");
   };
 
+  const adjustInventoryStockByMatch = (
+    inventory: MockState["inventory"],
+    itemName: string,
+    locationHint: string,
+    deltaQty: number
+  ) => {
+    const needle = itemName.trim().toLowerCase();
+    const locNeedle = locationHint.trim().toLowerCase();
+    if (!needle || !deltaQty) return { nextInventory: inventory, matchedItem: null as MockState["inventory"][number] | null };
+    const exactLocMatch = inventory.find(
+      (i) =>
+        (i.name.toLowerCase().includes(needle) || needle.includes(i.name.toLowerCase())) &&
+        locNeedle &&
+        ((i.siteName || "").toLowerCase().includes(locNeedle) || (i.warehouseName || "").toLowerCase().includes(locNeedle))
+    );
+    const targetItem =
+      exactLocMatch ||
+      inventory.find((i) => i.name.toLowerCase().includes(needle) || needle.includes(i.name.toLowerCase())) ||
+      null;
+    if (!targetItem) return { nextInventory: inventory, matchedItem: null };
+    const nextInventory = inventory.map((item) => {
+      if (item.id !== targetItem.id) return item;
+      const nextQty = Math.max(0, item.currentStock + deltaQty);
+      return {
+        ...item,
+        currentStock: nextQty,
+        status: computeStockStatus(nextQty, item.minThreshold),
+      };
+    });
+    const updatedItem = nextInventory.find((i) => i.id === targetItem.id) || targetItem;
+    return { nextInventory, matchedItem: updatedItem };
+  };
+
   const handleReceiveTransfer = (transferId: number) => {
+    let feedbackMsg = "Material transfer marked received.";
     updateStateAndPersist((prev) => {
       const target = (prev.stockTransfers || []).find((t) => t.id === transferId);
       if (!target) return prev;
+      const { nextInventory, matchedItem } = adjustInventoryStockByMatch(
+        prev.inventory,
+        target.itemName,
+        target.toLocation,
+        target.quantity
+      );
+      if (matchedItem) {
+        feedbackMsg = `${target.transferNo} received • +${target.quantity} ${target.unit} added to ${matchedItem.name}.`;
+      }
       return {
         ...prev,
+        inventory: nextInventory,
         stockTransfers: (prev.stockTransfers || []).map((t) =>
           t.id === transferId ? { ...t, status: "received" as const } : t
         ),
       };
     });
+    showToast(feedbackMsg);
   };
 
   const handleCreateGRN = (e: React.FormEvent) => {
     e.preventDefault();
     if (!grnForm.itemName || !grnForm.quantity) return;
+    const qty = Number(grnForm.quantity) || 1;
     const newGrn = {
       id: Date.now(),
       grnNo: `GRN-${new Date().toISOString().slice(0, 7).replace("-", "")}-${Math.floor(100 + Math.random() * 900)}`,
@@ -2405,17 +3278,37 @@ function DashboardContent() {
       vendorName: grnForm.vendorName,
       destination: grnForm.destination,
       itemName: grnForm.itemName,
-      quantity: Number(grnForm.quantity) || 1,
+      quantity: qty,
       unit: grnForm.unit,
       date: new Date().toISOString().split("T")[0],
       qcStatus: grnForm.qcStatus,
-      receivedBy: userRole === "owner" ? "Vikram Malhotra" : "Store In-Charge",
+      receivedBy: userRole === "owner" ? (currentUser?.name || "Owner") : "Store In-Charge",
       invoiceNo: grnForm.invoiceNo,
     };
-    updateStateAndPersist((prev) => ({
-      ...prev,
-      goodsReceiptNotes: [newGrn, ...(prev.goodsReceiptNotes || [])],
-    }));
+    let grnFeedback = `${newGrn.grnNo} logged (${newGrn.qcStatus.toUpperCase()}).`;
+    updateStateAndPersist((prev) => {
+      const poMatch = (grnForm.poNumber || "").trim().toLowerCase();
+      const stockSync =
+        grnForm.qcStatus === "passed"
+          ? adjustInventoryStockByMatch(prev.inventory, grnForm.itemName, grnForm.destination, qty)
+          : { nextInventory: prev.inventory, matchedItem: null };
+      if (stockSync.matchedItem) {
+        grnFeedback = `${newGrn.grnNo} QC passed • +${qty} ${grnForm.unit} added to ${stockSync.matchedItem.name}.`;
+      }
+      return {
+        ...prev,
+        goodsReceiptNotes: [newGrn, ...(prev.goodsReceiptNotes || [])],
+        inventory: stockSync.nextInventory,
+        purchases:
+          grnForm.qcStatus === "passed" && poMatch
+            ? prev.purchases.map((po) =>
+              po.poNumber.toLowerCase() === poMatch
+                ? { ...po, deliveryStatus: "delivered" as const }
+                : po
+            )
+            : prev.purchases,
+      };
+    });
     setGrnForm({
       poNumber: "PO-2026-089",
       vendorName: "Jindal Steel & Power Ltd",
@@ -2427,11 +3320,45 @@ function DashboardContent() {
       qcStatus: "passed",
     });
     setModalOpen("none");
+    showToast(grnFeedback);
+  };
+
+  const handleUpdateGrnQcStatus = (grnId: number, nextStatus: "passed" | "conditional" | "rejected") => {
+    let feedback = `GRN updated to ${nextStatus.toUpperCase()}.`;
+    updateStateAndPersist((prev) => {
+      const target = (prev.goodsReceiptNotes || []).find((g) => g.id === grnId);
+      if (!target || target.qcStatus === nextStatus) return prev;
+      let nextInventory = prev.inventory;
+      let nextPurchases = prev.purchases;
+      if (target.qcStatus !== "passed" && nextStatus === "passed") {
+        const res = adjustInventoryStockByMatch(prev.inventory, target.itemName, target.destination, target.quantity);
+        nextInventory = res.nextInventory;
+        const poMatch = (target.poNumber || "").trim().toLowerCase();
+        if (poMatch) {
+          nextPurchases = prev.purchases.map((po) =>
+            po.poNumber.toLowerCase() === poMatch ? { ...po, deliveryStatus: "delivered" as const } : po
+          );
+        }
+        feedback = res.matchedItem
+          ? `${target.grnNo} QC passed • +${target.quantity} ${target.unit} added to ${res.matchedItem.name}.`
+          : `${target.grnNo} marked QC Passed!`;
+      }
+      return {
+        ...prev,
+        inventory: nextInventory,
+        purchases: nextPurchases,
+        goodsReceiptNotes: (prev.goodsReceiptNotes || []).map((g) =>
+          g.id === grnId ? { ...g, qcStatus: nextStatus } : g
+        ),
+      };
+    });
+    showToast(feedback);
   };
 
   const handleCreateIssue = (e: React.FormEvent) => {
     e.preventDefault();
     if (!issueForm.itemName || !issueForm.quantity) return;
+    const qty = Number(issueForm.quantity) || 10;
     const newIssue = {
       id: Date.now(),
       misNo: `MIS-${new Date().toISOString().slice(0, 7).replace("-", "")}-${Math.floor(100 + Math.random() * 900)}`,
@@ -2439,15 +3366,28 @@ function DashboardContent() {
       contractorOrGang: issueForm.contractorOrGang,
       workPackage: issueForm.workPackage,
       itemName: issueForm.itemName,
-      quantity: Number(issueForm.quantity) || 10,
+      quantity: qty,
       unit: issueForm.unit,
       date: new Date().toISOString().split("T")[0],
-      issuedBy: userRole === "owner" ? "Vikram Malhotra" : "Site Store Lead",
+      issuedBy: userRole === "owner" ? (currentUser?.name || "Owner") : "Site Store Lead",
     };
-    updateStateAndPersist((prev) => ({
-      ...prev,
-      materialIssues: [newIssue, ...(prev.materialIssues || [])],
-    }));
+    let issueFeedback = `${newIssue.misNo} issued (${qty} ${issueForm.unit}).`;
+    updateStateAndPersist((prev) => {
+      const { nextInventory, matchedItem } = adjustInventoryStockByMatch(
+        prev.inventory,
+        issueForm.itemName,
+        issueForm.location,
+        -qty
+      );
+      if (matchedItem) {
+        issueFeedback = `${newIssue.misNo} issued • ${matchedItem.name} balance: ${matchedItem.currentStock} ${matchedItem.unit}.`;
+      }
+      return {
+        ...prev,
+        materialIssues: [newIssue, ...(prev.materialIssues || [])],
+        inventory: nextInventory,
+      };
+    });
     setIssueForm({
       location: "CyberCity Site Store & Shed",
       contractorOrGang: "Shree Ganesh Civil Subcontractors",
@@ -2457,6 +3397,7 @@ function DashboardContent() {
       unit: "Bags",
     });
     setModalOpen("none");
+    showToast(issueFeedback);
   };
 
   const handleCreateVoucher = (e: React.FormEvent) => {
@@ -2485,34 +3426,63 @@ function DashboardContent() {
       narration: "Material supplies adjusted against running bill measurement",
       referenceDoc: "JV-REF-001",
     });
+    setShowVoucherAddForm(false);
     setModalOpen("none");
+    showToast(`Posted voucher ${newVoucher.voucherNo} to Day Book.`);
+  };
+
+  const handleCreateTdsRecord = (e: React.FormEvent) => {
+    e.preventDefault();
+    const billAmt = Number(tdsForm.billAmount) || 0;
+    const rate = Number(tdsForm.tdsRatePct) || 0;
+    if (!tdsForm.partyName.trim() || billAmt <= 0) {
+      showToast("Enter contractor/party name and bill amount.");
+      return;
+    }
+    const tdsAmt = Math.round((billAmt * rate) / 100);
+    const newTds: MockState["tdsRecords"][number] = {
+      id: Date.now(),
+      section: tdsForm.section,
+      partyName: tdsForm.partyName.trim(),
+      pan: (tdsForm.pan || "PENDINGPAN").trim().toUpperCase(),
+      billAmount: billAmt,
+      tdsRatePct: rate,
+      tdsAmount: tdsAmt,
+      status: "deducted",
+      date: todayIsoDate,
+    };
+    updateStateAndPersist((prev) => ({
+      ...prev,
+      tdsRecords: [newTds, ...(prev.tdsRecords || [])],
+    }));
+    setTdsForm({ section: "194C", partyName: "", pan: "", billAmount: "", tdsRatePct: "2" });
+    setShowTdsAddForm(false);
+    showToast(`TDS ₹${tdsAmt.toLocaleString("en-IN")} recorded under Section ${newTds.section}.`);
+  };
+
+  const handleMarkTdsDeposited = (tdsId: number) => {
+    updateStateAndPersist((prev) => ({
+      ...prev,
+      tdsRecords: (prev.tdsRecords || []).map((rec) =>
+        rec.id === tdsId
+          ? {
+            ...rec,
+            status: "deposited",
+            challanBSR: rec.challanBSR || `ITNS-281/${todayIsoDate.replace(/-/g, "").slice(2)}`,
+          }
+          : rec
+      ),
+    }));
+    showToast("TDS marked as deposited to Government Challan (ITNS-281).");
   };
 
   const exportDayBookCSV = () => {
-    const vouchers = data.journalVouchers || [];
-    if (vouchers.length === 0) {
-      alert("No journal vouchers available to export.");
+    const res = exportDayBookCsv(data);
+    if (!res) {
+      showToast("No journal vouchers available to export.");
       return;
     }
-    const rows = vouchers.map((j) => ({
-      VoucherNo: `"${j.voucherNo}"`,
-      Date: `"${j.date}"`,
-      Type: `"${j.type.toUpperCase()}"`,
-      DebitAccount: `"${j.debitAccount}"`,
-      CreditAccount: `"${j.creditAccount}"`,
-      AmountINR: j.amount,
-      Narration: `"${j.narration.replace(/"/g, '""')}"`,
-      ReferenceDoc: `"${j.referenceDoc || ""}"`,
-    }));
-    const headers = "VoucherNo,Date,Type,DebitAccount,CreditAccount,AmountINR,Narration,ReferenceDoc\n";
-    const csvContent = "data:text/csv;charset=utf-8," + headers + rows.map((r) => Object.values(r).join(",")).join("\n");
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement("a");
-    link.setAttribute("href", encodedUri);
-    link.setAttribute("download", `dammerz_tally_daybook_${new Date().toISOString().split("T")[0]}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    showToast(`Exported ${res.exportedCount} Day Book vouchers to CSV.`);
   };
 
   // Shops, Manufacturing Units & POS Counter Handlers
@@ -2606,7 +3576,16 @@ function DashboardContent() {
     amount: number;
     entryType: "cash" | "upi" | "udhar" | "expense";
   }) => {
-    const primaryBranch = (data.shops || [])[0];
+    const isProduct = data.businessProfile?.accountType === "product_based";
+    const activeBranch = isProduct
+      ? (selectedShopFilter !== "all"
+        ? (data.shops || []).find((s) => s.id === selectedShopFilter)
+        : (data.shops || [])[0])
+      : (selectedSiteFilter !== "all"
+        ? data.sites.find((s) => s.id === selectedSiteFilter)
+        : data.sites[0]);
+    const locId = activeBranch?.id || 1;
+    const locName = activeBranch?.name || (isProduct ? "Main Shop" : "Main Site");
     const todayStr = new Date().toISOString().split("T")[0];
     if (entryType === "expense") {
       const cat = /rent/i.test(partyName)
@@ -2615,7 +3594,7 @@ function DashboardContent() {
           ? "Transport / Freight"
           : /elec|bijli|water/i.test(partyName)
             ? "Electricity & Water"
-            : /salary|tea|chai|staff/i.test(partyName)
+            : /salary|tea|chai|staff|diesel/i.test(partyName)
               ? "Staff Salary & Welfare"
               : "Other Petty Expense";
       const newExp = {
@@ -2625,7 +3604,7 @@ function DashboardContent() {
         amount,
         paymentMode: "CASH" as const,
         date: todayStr,
-        branchName: primaryBranch?.name || "Main Business",
+        branchName: activeBranch?.name || (isProduct ? "Main Shop" : "Main Site"),
       };
       updateStateAndPersist((prev) => ({
         ...prev,
@@ -2638,8 +3617,8 @@ function DashboardContent() {
     if (entryType === "udhar") {
       const newSale = {
         id: Date.now(),
-        siteId: primaryBranch?.id || 1,
-        siteName: primaryBranch?.name || "Main Shop",
+        siteId: locId,
+        siteName: locName,
         invoiceNumber: `UDH-${Math.floor(1000 + Math.random() * 9000)}`,
         clientName: partyName,
         amount,
@@ -2657,10 +3636,33 @@ function DashboardContent() {
       return;
     }
 
+    if (!isProduct) {
+      const newPaidSale = {
+        id: Date.now(),
+        siteId: locId,
+        siteName: locName,
+        invoiceNumber: `RCP-${Math.floor(1000 + Math.random() * 9000)}`,
+        clientName: partyName,
+        amount,
+        taxGst: 0,
+        totalAmount: amount,
+        paidAmount: amount,
+        paymentStatus: "paid" as const,
+        dueDate: todayStr,
+      };
+      updateStateAndPersist((prev) => ({
+        ...prev,
+        sales: [newPaidSale, ...prev.sales],
+      }));
+      showToast(`${entryType.toUpperCase()} received: ₹${amount.toLocaleString("en-IN")}`);
+      triggerMotionConfirm("saved", `${entryType.toUpperCase()} RECEIVED`, `₹${amount.toLocaleString("en-IN")} from ${partyName}`);
+      return;
+    }
+
     const newPos = {
       id: Date.now(),
-      shopId: primaryBranch?.id || 1,
-      shopName: primaryBranch?.name || "Main Counter",
+      shopId: locId,
+      shopName: locName,
       billNumber: `POS-${Math.floor(1000 + Math.random() * 9000)}`,
       customerName: partyName,
       customerPhone: "",
@@ -2678,61 +3680,85 @@ function DashboardContent() {
     triggerMotionConfirm("saved", `${entryType.toUpperCase()} RECEIVED`, `₹${amount.toLocaleString("en-IN")} saved to register`);
   };
 
-  const handleCreateShopSale = (e: React.FormEvent) => {
+  const handleCreateShopSale = (
+    e: React.FormEvent,
+    lineItems?: Array<{ inventoryItemId: number; name: string; quantity: number; unit: string; unitPrice: number }>
+  ) => {
     e.preventDefault();
     if (!posForm.totalAmount) return;
-    const sId = Number(posForm.shopId) || data.shops?.[0]?.id || 1;
-    const targetShop = (data.shops || []).find((s) => s.id === sId);
+    const sId = Number(posForm.shopId) || data.shops?.[0]?.id || data.warehouses?.[0]?.id || 1;
+    const targetShop =
+      (data.shops || []).find((s) => s.id === sId) ||
+      (data.warehouses || []).find((w) => w.id === sId);
     const total = Number(posForm.totalAmount) || 0;
     const tax = isSimpleMode ? 0 : Math.round(total * (18 / 118));
     const billNo = `POS-${new Date().toISOString().slice(0, 7).replace("-", "")}-${Math.floor(1000 + Math.random() * 9000)}`;
     const custName = posForm.customerName.trim() || "Walk-In Customer (Nakad)";
     const soldItemId = Number(posForm.inventoryItemId || 0);
     const soldQty = Number(posForm.quantity || 0);
-    let lowStockWarning = "";
+
+    const matchedInvItem =
+      (!lineItems || lineItems.length === 0) && soldItemId > 0 && soldQty > 0
+        ? dataRef.current.inventory.find((item) => item.id === soldItemId)
+        : null;
+    const effectiveLines =
+      lineItems && lineItems.length > 0
+        ? lineItems
+        : matchedInvItem
+          ? [
+            {
+              inventoryItemId: matchedInvItem.id,
+              name: matchedInvItem.name,
+              quantity: soldQty,
+              unit: matchedInvItem.unit,
+              unitPrice: matchedInvItem.unitCost,
+            },
+          ]
+          : [];
+
+    const deductMap = new Map<number, number>();
+    for (const li of effectiveLines) {
+      deductMap.set(li.inventoryItemId, (deductMap.get(li.inventoryItemId) || 0) + li.quantity);
+    }
+
+    const lowWarnings: string[] = [];
+    for (const [id, qtyOut] of deductMap.entries()) {
+      const inv = dataRef.current.inventory.find((item) => item.id === id);
+      if (inv) {
+        const nextInvQty = Math.max(0, inv.currentStock - qtyOut);
+        if (nextInvQty <= inv.minThreshold) {
+          lowWarnings.push(`${inv.name} (${nextInvQty} ${inv.unit} left)`);
+        }
+      }
+    }
 
     const newSale = {
       id: Date.now(),
       shopId: sId,
-      shopName: targetShop?.name || "Main Shop",
+      shopName: targetShop?.name || data.businessProfile?.companyName || "Main Shop",
       billNumber: billNo,
       customerName: custName,
       customerPhone: posForm.customerPhone || "+91 98000 00000",
       itemsSummary: posForm.itemsSummary || "Counter retail sale",
+      lineItems: effectiveLines.length > 0 ? effectiveLines : undefined,
       paymentMode: posForm.paymentMode,
       taxGst: tax,
       totalAmount: total,
       date: new Date().toISOString().split("T")[0],
     };
 
-    const creditSaleRecord =
-      posForm.paymentMode === "CREDIT"
-        ? {
-          id: Date.now() + 1,
-          siteId: sId,
-          siteName: targetShop?.name || "Main Shop",
-          invoiceNumber: billNo,
-          clientName: custName,
-          amount: total - tax,
-          taxGst: tax,
-          totalAmount: total,
-          paymentStatus: "unpaid" as const,
-          dueDate: new Date().toISOString().split("T")[0],
-        }
-        : null;
-
     updateStateAndPersist((prev) => {
       const nextInventory =
-        soldItemId > 0 && soldQty > 0
+        deductMap.size > 0
           ? prev.inventory.map((item) => {
-            if (item.id !== soldItemId) return item;
-            const nextQty = Math.max(0, item.currentStock - soldQty);
-            const nextStatus: "healthy" | "low_stock" | "critical" =
-              nextQty === 0 ? "critical" : nextQty <= item.minThreshold ? "low_stock" : "healthy";
-            if (nextQty <= item.minThreshold) {
-              lowStockWarning = `${item.name} is now low (${nextQty} ${item.unit} left)`;
-            }
-            return { ...item, currentStock: nextQty, status: nextStatus };
+            const qtyOut = deductMap.get(item.id);
+            if (!qtyOut) return item;
+            const nextQty = Math.max(0, item.currentStock - qtyOut);
+            return {
+              ...item,
+              currentStock: nextQty,
+              status: computeStockStatus(nextQty, item.minThreshold),
+            };
           })
           : prev.inventory;
 
@@ -2740,7 +3766,6 @@ function DashboardContent() {
         ...prev,
         shopSales: [newSale, ...(prev.shopSales || [])],
         inventory: nextInventory,
-        sales: creditSaleRecord ? [creditSaleRecord, ...prev.sales] : prev.sales,
       };
     });
 
@@ -2755,14 +3780,17 @@ function DashboardContent() {
       totalAmount: "",
     });
     setModalOpen("none");
-    if (lowStockWarning) {
-      showToast(`Bill saved & stock deducted! ⚠️ ${lowStockWarning}`);
+    if (lowWarnings.length > 0) {
+      showToast(`Bill saved & stock deducted! ⚠️ Low stock: ${lowWarnings.slice(0, 2).join(", ")}`);
     }
     triggerMotionConfirm("saved", "POS BILL CONFIRMED", `Bill ${newSale.billNumber} (₹${total.toLocaleString("en-IN")}) generated`);
   };
 
   // Customer Order Management Handlers
-  const handleCreateCustomerOrder = (e: React.FormEvent) => {
+  const handleCreateCustomerOrder = (
+    e: React.FormEvent,
+    lineItems?: Array<{ inventoryItemId: number; name: string; quantity: number; unit: string; unitPrice: number }>
+  ) => {
     e.preventDefault();
     if (!orderForm.customerName.trim() || !orderForm.itemsSummary.trim() || !orderForm.totalAmount) return;
     const locId =
@@ -2774,19 +3802,56 @@ function DashboardContent() {
     const itemId = Number(orderForm.inventoryItemId || 0);
     const qty = Number(orderForm.quantity || 0);
     const orderNo = `ORD-${new Date().toISOString().slice(0, 7).replace("-", "")}-${Math.floor(100 + Math.random() * 900)}`;
-    let lowStockWarning = "";
+
+    const matchedInvItem =
+      (!lineItems || lineItems.length === 0) && itemId > 0 && qty > 0
+        ? dataRef.current.inventory.find((item) => item.id === itemId)
+        : null;
+    const effectiveLines =
+      lineItems && lineItems.length > 0
+        ? lineItems
+        : matchedInvItem
+          ? [
+            {
+              inventoryItemId: matchedInvItem.id,
+              name: matchedInvItem.name,
+              quantity: qty,
+              unit: matchedInvItem.unit,
+              unitPrice: matchedInvItem.unitCost,
+            },
+          ]
+          : [];
+
+    const deductMap = new Map<number, number>();
+    if (orderForm.deductStock) {
+      for (const li of effectiveLines) {
+        deductMap.set(li.inventoryItemId, (deductMap.get(li.inventoryItemId) || 0) + li.quantity);
+      }
+    }
+
+    const lowWarnings: string[] = [];
+    for (const [id, qtyOut] of deductMap.entries()) {
+      const inv = dataRef.current.inventory.find((item) => item.id === id);
+      if (inv) {
+        const nextInvQty = Math.max(0, inv.currentStock - qtyOut);
+        if (nextInvQty <= inv.minThreshold) {
+          lowWarnings.push(`${inv.name} (${nextInvQty} ${inv.unit} left)`);
+        }
+      }
+    }
 
     const newOrder = {
       id: Date.now(),
       orderNumber: orderNo,
       shopId: locId,
-      shopName: targetLoc?.name || "Main Store",
+      shopName: targetLoc?.name || data.businessProfile?.companyName || "Main Store",
       customerName: orderForm.customerName.trim(),
       customerPhone: orderForm.customerPhone.trim() || "+91 98000 00000",
       deliveryAddress: orderForm.deliveryAddress.trim() || "Counter Pickup",
       itemsSummary: orderForm.itemsSummary.trim(),
-      inventoryItemId: itemId > 0 ? itemId : undefined,
-      quantity: qty > 0 ? qty : undefined,
+      inventoryItemId: effectiveLines.length === 1 ? effectiveLines[0].inventoryItemId : itemId > 0 ? itemId : undefined,
+      quantity: effectiveLines.length === 1 ? effectiveLines[0].quantity : qty > 0 ? qty : undefined,
+      lineItems: effectiveLines.length > 0 ? effectiveLines : undefined,
       totalAmount: total,
       paymentStatus: orderForm.paymentStatus,
       orderStatus: "new_order" as const,
@@ -2797,16 +3862,16 @@ function DashboardContent() {
 
     updateStateAndPersist((prev) => {
       const nextInventory =
-        orderForm.deductStock && itemId > 0 && qty > 0
+        deductMap.size > 0
           ? prev.inventory.map((item) => {
-            if (item.id !== itemId) return item;
-            const nextQty = Math.max(0, item.currentStock - qty);
-            const nextStatus: "healthy" | "low_stock" | "critical" =
-              nextQty === 0 ? "critical" : nextQty <= item.minThreshold ? "low_stock" : "healthy";
-            if (nextQty <= item.minThreshold) {
-              lowStockWarning = `${item.name} is low (${nextQty} ${item.unit} left)`;
-            }
-            return { ...item, currentStock: nextQty, status: nextStatus };
+            const qtyOut = deductMap.get(item.id);
+            if (!qtyOut) return item;
+            const nextQty = Math.max(0, item.currentStock - qtyOut);
+            return {
+              ...item,
+              currentStock: nextQty,
+              status: computeStockStatus(nextQty, item.minThreshold),
+            };
           })
           : prev.inventory;
 
@@ -2834,8 +3899,8 @@ function DashboardContent() {
     setModalOpen("none");
     setActiveView("sales");
     setSalesTab("orders");
-    if (lowStockWarning) {
-      showToast(`Order ${orderNo} created! ⚠️ ${lowStockWarning}`);
+    if (lowWarnings.length > 0) {
+      showToast(`Order ${orderNo} created! ⚠️ Low stock: ${lowWarnings.slice(0, 2).join(", ")}`);
     } else {
       showToast(`Order ${orderNo} saved for ${newOrder.customerName}!`);
     }
@@ -2856,11 +3921,19 @@ function DashboardContent() {
   };
 
   const handleMarkOrderPaid = (orderId: number) => {
+    const targetOrder = (dataRef.current.customerOrders || []).find((o) => o.id === orderId);
     updateStateAndPersist((prev) => ({
       ...prev,
       customerOrders: (prev.customerOrders || []).map((o) =>
         o.id === orderId ? { ...o, paymentStatus: "paid" as const } : o
       ),
+      sales: targetOrder?.convertedToInvoice
+        ? prev.sales.map((s) =>
+          s.invoiceNumber === targetOrder.convertedToInvoice
+            ? { ...s, paymentStatus: "paid" as const }
+            : s
+        )
+        : prev.sales,
     }));
     showToast("Order payment marked Paid!");
   };
@@ -2897,18 +3970,136 @@ function DashboardContent() {
     poId: number,
     nextDeliveryStatus: "ordered" | "in_transit" | "delivered"
   ) => {
+    const targetPo = dataRef.current.purchases.find((p) => p.id === poId);
+    const shouldRestock = Boolean(
+      nextDeliveryStatus === "delivered" &&
+      targetPo?.restockItemId &&
+      (targetPo?.restockQuantity || 0) > 0 &&
+      !targetPo?.restocked
+    );
     updateStateAndPersist((prev) => ({
       ...prev,
       purchases: prev.purchases.map((p) =>
-        p.id === poId ? { ...p, deliveryStatus: nextDeliveryStatus } : p
+        p.id === poId
+          ? {
+            ...p,
+            deliveryStatus: nextDeliveryStatus,
+            restocked: shouldRestock ? true : p.restocked,
+          }
+          : p
       ),
+      inventory:
+        shouldRestock && targetPo?.restockItemId && targetPo?.restockQuantity
+          ? prev.inventory.map((item) => {
+            if (item.id !== targetPo.restockItemId) return item;
+            const nextQty = item.currentStock + (targetPo.restockQuantity || 0);
+            return {
+              ...item,
+              currentStock: nextQty,
+              status: computeStockStatus(nextQty, item.minThreshold),
+            };
+          })
+          : prev.inventory,
     }));
-    showToast(`Purchase Order marked ${nextDeliveryStatus.replace("_", " ")}.`);
+    if (shouldRestock && targetPo?.restockQuantity) {
+      showToast(`PO ${targetPo.poNumber} delivered & +${targetPo.restockQuantity} added to stock!`);
+    } else {
+      showToast(`Purchase Order marked ${nextDeliveryStatus.replace("_", " ")}.`);
+    }
   };
 
-  // Filtered Inventory (by Site & Warehouse/Godown)
+  const handleReceiveCustomerPayment = (payload: {
+    customerName: string;
+    amount: number;
+    paymentMode: "UPI" | "CASH" | "BANK";
+  }) => {
+    const cleanTarget = payload.customerName.trim().toLowerCase();
+    const receivedAmt = Math.max(0, payload.amount);
+    if (!cleanTarget || receivedAmt <= 0) return;
+
+    updateStateAndPersist((prev) => {
+      let remaining = receivedAmt;
+      const settledInvoiceNums = new Set<string>();
+
+      const nextSales = prev.sales.map((s) => {
+        if (remaining <= 0) return s;
+        if (s.clientName.trim().toLowerCase() !== cleanTarget || s.paymentStatus === "paid") return s;
+        const alreadyPaid = s.paidAmount || 0;
+        const due = getSaleCollectibleDue(s);
+        if (due <= 0) return s;
+        const take = Math.min(remaining, due);
+        remaining -= take;
+        const nextPaid = alreadyPaid + take;
+        const netPayableCap =
+          s.totalAmount - (!s.retentionReleased ? s.retentionHeld || 0 : 0) - (s.tdsDeducted || 0);
+        const nextStatus = nextPaid >= netPayableCap ? ("paid" as const) : ("partial" as const);
+        if (nextStatus === "paid") settledInvoiceNums.add(s.invoiceNumber);
+        return {
+          ...s,
+          paidAmount: nextPaid,
+          paymentStatus: nextStatus,
+        };
+      });
+
+      const posPaidMode = payload.paymentMode === "CASH" ? ("CASH" as const) : ("UPI" as const);
+      const nextShopSales = (prev.shopSales || []).map((b) => {
+        if (remaining <= 0) return b;
+        if (b.customerName.trim().toLowerCase() !== cleanTarget || b.paymentMode !== "CREDIT") return b;
+        if (remaining >= b.totalAmount) {
+          remaining -= b.totalAmount;
+          return { ...b, paymentMode: posPaidMode };
+        }
+        return b;
+      });
+
+      const nextOrders = (prev.customerOrders || []).map((o) => {
+        if (o.convertedToInvoice && settledInvoiceNums.has(o.convertedToInvoice)) {
+          return { ...o, paymentStatus: "paid" as const };
+        }
+        if (
+          remaining > 0 &&
+          !o.convertedToInvoice &&
+          o.customerName.trim().toLowerCase() === cleanTarget &&
+          o.paymentStatus !== "paid" &&
+          remaining >= o.totalAmount
+        ) {
+          remaining -= o.totalAmount;
+          return { ...o, paymentStatus: "paid" as const };
+        }
+        return o;
+      });
+
+      return {
+        ...prev,
+        sales: nextSales,
+        shopSales: nextShopSales,
+        customerOrders: nextOrders,
+      };
+    });
+
+    setSelectedCustomerForPay(null);
+    setModalOpen("none");
+    showToast(`Received ₹${receivedAmt.toLocaleString("en-IN")} from ${payload.customerName} (${payload.paymentMode})!`);
+    triggerMotionConfirm(
+      "saved",
+      "PAYMENT RECEIVED",
+      `₹${receivedAmt.toLocaleString("en-IN")} received from ${payload.customerName} via ${payload.paymentMode}`
+    );
+  };
+
+  // Filtered Inventory (by Site, Shop/Branch & Warehouse/Godown)
   const filteredInventory = data.inventory.filter((i) => {
-    if (selectedSiteFilter !== "all" && i.siteId !== selectedSiteFilter) {
+    if (data.businessProfile?.accountType === "product_based") {
+      if (selectedShopFilter !== "all") {
+        const targetShop =
+          (data.shops || []).find((s) => s.id === selectedShopFilter) ||
+          (data.warehouses || []).find((w) => w.id === selectedShopFilter);
+        const matchesShop =
+          i.siteId === selectedShopFilter ||
+          (targetShop ? i.siteName === targetShop.name || i.warehouseName === targetShop.name : false);
+        if (!matchesShop) return false;
+      }
+    } else if (selectedSiteFilter !== "all" && i.siteId !== selectedSiteFilter) {
       return false;
     }
     if (selectedWarehouseFilter !== "all") {
@@ -2922,26 +4113,92 @@ function DashboardContent() {
     return true;
   });
 
+  // Location Scoping for BOTH Product Branches & Service Sites when Header Filter is picked
+  const activeProductBranch =
+    data.businessProfile?.accountType === "product_based" && selectedShopFilter !== "all"
+      ? (data.shops || []).find((s) => s.id === selectedShopFilter) ||
+      (data.warehouses || []).find((w) => w.id === selectedShopFilter) ||
+      null
+      : null;
+
+  const activeServiceSite =
+    data.businessProfile?.accountType !== "product_based" && selectedSiteFilter !== "all"
+      ? data.sites.find((s) => s.id === selectedSiteFilter) || null
+      : null;
+
+  const activeLocationLabel = activeProductBranch?.name || activeServiceSite?.name || null;
+  const clearActiveLocationFilter = () => {
+    if (data.businessProfile?.accountType === "product_based") setSelectedShopFilter("all");
+    else setSelectedSiteFilter("all");
+  };
+
+  const branchScopedData = activeProductBranch
+    ? {
+      ...data,
+      inventory: filteredInventory,
+      sales: data.sales.filter(
+        (s) => s.siteId === activeProductBranch.id || s.siteName === activeProductBranch.name
+      ),
+      purchases: data.purchases.filter(
+        (p) => p.siteId === activeProductBranch.id || p.siteName === activeProductBranch.name
+      ),
+      shopSales: (data.shopSales || []).filter(
+        (b) => b.shopId === activeProductBranch.id || b.shopName === activeProductBranch.name
+      ),
+      customerOrders: (data.customerOrders || []).filter(
+        (o) => o.shopId === activeProductBranch.id || o.shopName === activeProductBranch.name
+      ),
+      staff: data.staff.filter(
+        (st) => st.siteId === activeProductBranch.id || st.siteName === activeProductBranch.name
+      ),
+      expenses: (data.expenses || []).filter(
+        (ex) => !ex.branchName || ex.branchName === activeProductBranch.name
+      ),
+    }
+    : activeServiceSite
+      ? {
+        ...data,
+        inventory: filteredInventory,
+        sales: data.sales.filter(
+          (s) => s.siteId === activeServiceSite.id || s.siteName === activeServiceSite.name
+        ),
+        purchases: data.purchases.filter(
+          (p) => p.siteId === activeServiceSite.id || p.siteName === activeServiceSite.name
+        ),
+        dailyReports: data.dailyReports.filter(
+          (r) => r.siteId === activeServiceSite.id || r.siteName === activeServiceSite.name
+        ),
+        staff: data.staff.filter(
+          (st) => st.siteId === activeServiceSite.id || st.siteName === activeServiceSite.name
+        ),
+        expenses: (data.expenses || []).filter(
+          (ex) => !ex.branchName || ex.branchName === activeServiceSite.name
+        ),
+      }
+      : data;
+
   // Metrics
   const pendingApprovalsCount = data.approvalQueue.filter((a) => a.status === "pending").length;
-  const totalSalesInr = data.sales.reduce((acc, s) => acc + s.totalAmount, 0);
-  const totalSalesBaseInr = data.sales.reduce((acc, s) => acc + s.amount, 0);
-  const totalSalesGstInr = data.sales.reduce((acc, s) => acc + s.taxGst, 0);
-  const totalPurchasesInr = data.purchases.reduce((acc, p) => acc + p.totalAmount, 0);
-  const totalExpensesInr = (data.expenses || []).reduce((acc, e) => acc + e.amount, 0);
+  const totalSalesInr = branchScopedData.sales.reduce((acc, s) => acc + s.totalAmount, 0);
+  const totalSalesBaseInr = branchScopedData.sales.reduce((acc, s) => acc + s.amount, 0);
+  const totalSalesGstInr = branchScopedData.sales.reduce((acc, s) => acc + s.taxGst, 0);
+  const totalPurchasesInr = branchScopedData.purchases.reduce((acc, p) => acc + p.totalAmount, 0);
+  const totalExpensesInr = (branchScopedData.expenses || []).reduce((acc, e) => acc + e.amount, 0);
   const estimatedInputTaxGstInr = Math.round(totalPurchasesInr * (18 / 118));
   const netGstPayableInr = Math.max(0, totalSalesGstInr - estimatedInputTaxGstInr);
   const grossProfitInr = totalSalesInr - totalPurchasesInr - totalExpensesInr;
-  const totalLaborActive = data.staff.filter((s) => s.attendanceToday === "present").length;
+  const totalLaborActive = branchScopedData.staff.filter((s) => s.attendanceToday === "present").length;
 
   // Indian Accounting & Warehouse Metrics
-  const totalInventoryValuationInr = data.inventory.reduce((acc, i) => acc + (i.currentStock * i.unitCost), 0);
-  const totalDebtorsReceivablesInr = data.sales.filter((s) => s.paymentStatus !== "paid").reduce((acc, s) => acc + s.totalAmount, 0);
-  const totalCreditorsPayablesInr = data.purchases
+  const totalInventoryValuationInr = branchScopedData.inventory.reduce((acc, i) => acc + (i.currentStock * i.unitCost), 0);
+  const totalDebtorsReceivablesInr = branchScopedData.sales.reduce(
+    (acc, s) => acc + getSaleCollectibleDue(s),
+    0
+  );
+  const totalCreditorsPayablesInr = branchScopedData.purchases
     .filter((p) => p.paymentStatus !== "paid")
     .reduce((acc, p) => acc + Math.max(0, p.totalAmount - (p.paidAmount || 0)), 0);
   const totalTdsDeductedInr = (data.tdsRecords || []).reduce((acc, t) => acc + t.tdsAmount, 0);
-  const cashAndBankBalanceInr = Math.max(1200000, 15000000 + totalSalesInr - totalPurchasesInr);
 
   if (!isLoaded) {
     return (
@@ -3275,9 +4532,10 @@ function DashboardContent() {
                     key={u.id}
                     type="button"
                     onClick={() => {
+                      const isHashed = !u.password || u.password === "__HASHED__" || u.password.startsWith("scrypt$");
                       setLoginUsername(u.username);
-                      setLoginPassword(u.password);
-                      setLoginError("");
+                      setLoginPassword(isHashed ? "" : u.password);
+                      setLoginError(isHashed ? "Account selected. Enter your password above or sign in with Google." : "");
                     }}
                     className="flex items-center justify-between px-3 py-2 rounded-xl border border-slate-200 hover:border-slate-900 hover:bg-slate-50 transition text-left"
                   >
@@ -3303,10 +4561,10 @@ function DashboardContent() {
   }
 
   return (
-    <div className="min-h-screen bg-[#FBFBFC] text-slate-900 flex flex-col antialiased">
+    <div className="min-h-screen md:h-screen md:overflow-hidden bg-[#FBFBFC] text-slate-900 flex flex-col antialiased">
       {/* Payment Success Banner if routed from PayU */}
       {paymentSuccess && (
-        <div className="bg-emerald-600 text-white px-4 py-2.5 text-xs font-semibold flex items-center justify-between shadow-sm">
+        <div className="shrink-0 bg-emerald-600 text-white px-4 py-2.5 text-xs font-semibold flex items-center justify-between shadow-sm">
           <div className="flex items-center justify-between gap-2 max-w-7xl mx-auto w-full">
             <div className="flex items-center gap-2">
               <CheckCircle2 className="w-4 h-4 text-emerald-200 shrink-0" />
@@ -3380,7 +4638,7 @@ function DashboardContent() {
       )}
 
       {/* Top Application Bar */}
-      <header className="sticky top-0 z-40 bg-white/90 backdrop-blur-lg border-b border-slate-200/90 pt-[env(safe-area-inset-top)]">
+      <header className="sticky top-0 md:static shrink-0 z-40 bg-white/90 backdrop-blur-lg border-b border-slate-200/90 pt-[env(safe-area-inset-top)]">
         <div className="h-14 flex items-center justify-between px-3.5 sm:px-6 gap-2 sm:gap-4">
           <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
             <button
@@ -3653,7 +4911,16 @@ function DashboardContent() {
                 [
                   ["overview", isSimpleMode ? "Business Home (Vyapar)" : "Home Overview"],
                   data.businessProfile?.accountType === "product_based" ? ["shops", branchSectionLabel] : ["sites", "Projects & Sites"],
-                  ["inventory", isSimpleMode ? "Easy Stock Register" : "Warehouse & Stock"],
+                  [
+                    "inventory",
+                    data.businessProfile?.accountType === "product_based"
+                      ? isSimpleMode
+                        ? "Products & Stock (Maal)"
+                        : "Products & Stock Catalog"
+                      : isSimpleMode
+                        ? "Easy Stock Register"
+                        : "Warehouse & Stock",
+                  ],
                   ["sales", isSimpleMode ? "Sales, Orders & Credit (Bikri)" : data.businessProfile?.accountType === "product_based" ? "Sales & Orders" : "Sales & Invoices"],
                   ["purchases", isSimpleMode ? "Purchases (Maal Kharid)" : "Purchases & POs"],
                   ["staff", isSimpleMode ? "Staff & Attendance (Hajri)" : "Staff & Attendance"],
@@ -3729,9 +4996,9 @@ function DashboardContent() {
       )}
 
       {/* Main Layout Body */}
-      <div className="flex-1 flex overflow-hidden">
+      <div className="flex-1 min-h-0 flex md:overflow-hidden">
         {/* Navigation Sidebar */}
-        <aside className="w-60 bg-white border-r border-slate-200 shrink-0 hidden md:flex flex-col justify-between py-4">
+        <aside className="w-60 bg-white border-r border-slate-200 shrink-0 hidden md:flex flex-col justify-between py-4 md:h-full md:overflow-y-auto overscroll-contain">
           <div className="space-y-6 px-3">
             {/* Primary Section — Adapted to Business Account Type */}
             {data.businessProfile?.accountType === "product_based" ? (
@@ -3778,7 +5045,15 @@ function DashboardContent() {
                         }`}
                     >
                       <Warehouse className="w-4 h-4 text-amber-500" />
-                      <span>{isSimpleMode ? "Easy Stock Register" : "Warehouse & Stock Ledger"}</span>
+                      <span>
+                        {data.businessProfile?.accountType === "product_based"
+                          ? isSimpleMode
+                            ? "Products & Stock (Maal)"
+                            : "Products & Stock Catalog"
+                          : isSimpleMode
+                            ? "Easy Stock Register"
+                            : "Warehouse & Stock Ledger"}
+                      </span>
                     </button>
                     <button
                       onClick={() => setActiveView("staff")}
@@ -3857,7 +5132,7 @@ function DashboardContent() {
                         }`}
                     >
                       <LayoutDashboard className="w-4 h-4" />
-                      <span>{isSimpleMode ? "Business Home (Vyapar)" : "Overview Dashboard"}</span>
+                      <span>{isSimpleMode ? "Business Home (Vyapar)" : "Home Dashboard"}</span>
                     </button>
                     <button
                       onClick={() => setActiveView("sites")}
@@ -3867,7 +5142,7 @@ function DashboardContent() {
                         }`}
                     >
                       <HardHat className="w-4 h-4" />
-                      <span>Projects &amp; Sites</span>
+                      <span>Projects &amp; Client Sites</span>
                     </button>
                     <button
                       onClick={() => setActiveView("staff")}
@@ -3877,7 +5152,7 @@ function DashboardContent() {
                         }`}
                     >
                       <Users className="w-4 h-4" />
-                      <span>{isSimpleMode ? "Staff & Attendance (Hajri)" : "Staff & Labor Attendance"}</span>
+                      <span>{isSimpleMode ? "Staff & Attendance (Hajri)" : "Team & Attendance"}</span>
                     </button>
                     <button
                       onClick={() => setActiveView("dpr")}
@@ -3887,7 +5162,7 @@ function DashboardContent() {
                         }`}
                     >
                       <ClipboardList className="w-4 h-4" />
-                      <span>Daily Progress (DPR)</span>
+                      <span>Daily Site Updates (DPR)</span>
                     </button>
                     <button
                       onClick={() => setActiveView("inventory")}
@@ -3897,14 +5172,14 @@ function DashboardContent() {
                         }`}
                     >
                       <Warehouse className="w-4 h-4 text-amber-500" />
-                      <span>{isSimpleMode ? "Easy Stock Register" : "Site Material & Stock"}</span>
+                      <span>{isSimpleMode ? "Easy Stock Register" : "Materials & Storehouses"}</span>
                     </button>
                   </div>
                 </div>
 
                 <div>
                   <p className="px-3 text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-2">
-                    Project Billing &amp; Tenders
+                    Money, Bills &amp; Suppliers
                   </p>
                   <div className="space-y-0.5">
                     <button
@@ -3915,7 +5190,7 @@ function DashboardContent() {
                         }`}
                     >
                       <Receipt className="w-4 h-4" />
-                      <span>{isSimpleMode ? "Billing & Credit (Bikri)" : "Client Billing & Invoices"}</span>
+                      <span>{isSimpleMode ? "Billing & Credit (Bikri)" : "Client Bills & Payments"}</span>
                     </button>
                     <button
                       onClick={() => setActiveView("purchases")}
@@ -3925,7 +5200,7 @@ function DashboardContent() {
                         }`}
                     >
                       <ShoppingCart className="w-4 h-4" />
-                      <span>{isSimpleMode ? "Purchases (Maal Kharid)" : "Subcontractor & Material POs"}</span>
+                      <span>{isSimpleMode ? "Purchases (Maal Kharid)" : "Purchases & Vendor Bills"}</span>
                     </button>
                     <button
                       onClick={() => setActiveView("tenders")}
@@ -3935,7 +5210,7 @@ function DashboardContent() {
                         }`}
                     >
                       <FileText className="w-4 h-4" />
-                      <span>Tenders &amp; EMD Bids</span>
+                      <span>Tenders &amp; Bids</span>
                     </button>
                     <button
                       onClick={() => setActiveView("vendors")}
@@ -3945,7 +5220,7 @@ function DashboardContent() {
                         }`}
                     >
                       <Store className="w-4 h-4" />
-                      <span>{isSimpleMode ? "Suppliers (Vyapari)" : "Vendors & Subcontractors"}</span>
+                      <span>{isSimpleMode ? "Suppliers (Vyapari)" : "Suppliers & Contractors"}</span>
                     </button>
                     <button
                       onClick={() => setActiveView("reports")}
@@ -3955,7 +5230,7 @@ function DashboardContent() {
                         }`}
                     >
                       <BarChart3 className="w-4 h-4 text-emerald-600" />
-                      <span>{isSimpleMode ? "Daily Account (Aaj Ka Hisab)" : "Reports & P&L Statement"}</span>
+                      <span>{isSimpleMode ? "Daily Account (Aaj Ka Hisab)" : "Profit, Tax & Reports"}</span>
                     </button>
                   </div>
                 </div>
@@ -4027,7 +5302,7 @@ function DashboardContent() {
                       }`}
                   >
                     <UserPlus className="w-4 h-4 text-blue-600" />
-                    <span>{isSimpleMode ? "Staff Passwords (Logins)" : "Team Logins & Access"}</span>
+                    <span>{isSimpleMode ? "Staff Passwords (Logins)" : "Employee Onboarding & Logins"}</span>
                   </button>
                 )}
               </div>
@@ -4035,7 +5310,7 @@ function DashboardContent() {
           </div>
 
           {/* Quick PayU Plan Badge & Demo Tools */}
-          <div className="px-4 pt-4 border-t border-slate-100 space-y-2.5">
+          <div className="px-4 pt-4 mt-4 border-t border-slate-100 space-y-2.5">
             {(() => {
               const activeTier =
                 SUBSCRIPTION_PLANS.find((p) => p.tierKey === data.businessProfile?.subscriptionTier) ||
@@ -4044,12 +5319,20 @@ function DashboardContent() {
                 <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
                   <div className="flex items-center justify-between text-xs font-bold text-slate-900">
                     <span className="truncate">{activeTier.name}</span>
-                    <span className="text-emerald-700 font-semibold capitalize shrink-0">
-                      {data.businessProfile?.paymentStatus === "active" ? "Active" : "Active"}
+                    <span
+                      className={`font-semibold capitalize shrink-0 ${data.businessProfile?.paymentStatus === "pending" ? "text-amber-700" : "text-emerald-700"
+                        }`}
+                    >
+                      {data.businessProfile?.paymentStatus === "pending"
+                        ? "Pending"
+                        : data.businessProfile?.paymentStatus === "trial"
+                          ? "Trial"
+                          : "Active"}
                     </span>
                   </div>
                   <p className="text-[11px] text-slate-500 mt-1">
-                    ₹{activeTier.priceInr.toLocaleString("en-IN")}/mo • CRM Unlocked
+                    ₹{activeTier.priceInr.toLocaleString("en-IN")}/mo •{" "}
+                    {data.businessProfile?.paymentStatus === "pending" ? "Awaiting PayU payment" : "CRM Unlocked"}
                   </p>
                   <Link href={`/checkout?tier=${activeTier.tierKey}`} className="text-[11px] text-blue-600 hover:underline font-medium block mt-1">
                     Manage PayU Billing →
@@ -4079,13 +5362,16 @@ function DashboardContent() {
         </aside>
 
         {/* Dynamic Content Panel */}
-        <main className={`flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8 pb-24 md:pb-8 ${isSimpleMode ? "bg-slate-50/70" : ""}`}>
+        <main
+          ref={mainScrollRef}
+          className={`flex-1 min-w-0 md:h-full md:overflow-y-auto overscroll-contain p-4 sm:p-6 lg:p-8 pb-24 md:pb-8 ${isSimpleMode ? "bg-slate-50/70" : ""}`}
+        >
           <div key={activeView} className="animate-crm-fade-up">
             {/* 1. OVERVIEW DASHBOARD */}
             {activeView === "overview" &&
               (isSimpleMode ? (
                 <SmallBusinessOverview
-                  data={data}
+                  data={branchScopedData}
                   userRole={userRole}
                   isMfgFocused={isMfgFocused}
                   totalSalesInr={totalSalesInr}
@@ -4102,6 +5388,64 @@ function DashboardContent() {
                   handleApprovalAction={handleApprovalAction}
                   handleQuickCashOrUdhar={handleQuickCashOrUdhar}
                   onOpenCreateShop={handleOpenCreateShop}
+                  activeBranchLabel={activeLocationLabel}
+                  onClearBranchFilter={clearActiveLocationFilter}
+                  onOpenReceiveCustomerPayment={() => {
+                    setSelectedCustomerForPay(null);
+                    setModalOpen("customer_payment");
+                  }}
+                  showToast={showToast}
+                />
+              ) : data.businessProfile?.accountType !== "product_based" ? (
+                <ServiceMidOverview
+                  data={branchScopedData}
+                  allSites={data.sites}
+                  allStaff={data.staff}
+                  userRole={userRole}
+                  todayIsoDate={todayIsoDate}
+                  currentDayOfMonth={currentDayOfMonth}
+                  activeLocationLabel={activeLocationLabel}
+                  selectedSiteFilter={selectedSiteFilter}
+                  onClearLocationFilter={clearActiveLocationFilter}
+                  onSelectSiteFilter={(siteId) => setSelectedSiteFilter(siteId)}
+                  totalSalesInr={totalSalesInr}
+                  totalPurchasesInr={totalPurchasesInr}
+                  totalExpensesInr={totalExpensesInr}
+                  totalDebtorsReceivablesInr={totalDebtorsReceivablesInr}
+                  totalCreditorsPayablesInr={totalCreditorsPayablesInr}
+                  grossProfitInr={grossProfitInr}
+                  netGstPayableInr={netGstPayableInr}
+                  pendingApprovalsCount={pendingApprovalsCount}
+                  getStaffDayStatus={getStaffDayStatus}
+                  getSiteFinancials={getSiteFinancials}
+                  setActiveView={setActiveView}
+                  setSalesTab={setSalesTab}
+                  setInventoryTab={setInventoryTab}
+                  setModalOpen={setModalOpen}
+                  onOpenDprModal={handleOpenDprModal}
+                  onOpenSaleForSite={(site) => {
+                    setSaleForm((prev) => ({
+                      ...prev,
+                      siteId: String(site.id),
+                      clientName: site.clientName || "",
+                    }));
+                    setModalOpen("sale");
+                  }}
+                  onOpenReceivePaymentForClient={(clientName, dueAmount) => {
+                    setSelectedCustomerForPay({ name: clientName, dueAmount });
+                    setModalOpen("customer_payment");
+                  }}
+                  onViewInvoiceSlip={(sale) => setSelectedInvoiceForBill(sale)}
+                  handleLoadSampleTemplate={handleLoadSampleTemplate}
+                  handleApprovalAction={handleApprovalAction}
+                  openEditApprovalModal={openEditApprovalModal}
+                  whatsappLogs={whatsappLogs}
+                  agenticGoal={agenticGoal}
+                  setAgenticGoal={setAgenticGoal}
+                  isAgenticLoading={isAgenticLoading}
+                  handleRunAgenticCopilot={handleRunAgenticCopilot}
+                  agenticPlan={agenticPlan}
+                  handleStageAgenticAction={handleStageAgenticAction}
                   showToast={showToast}
                 />
               ) : (
@@ -4141,6 +5485,20 @@ function DashboardContent() {
                         </button>
                       </div>
                     )}
+                  {activeLocationLabel && (
+                    <div className="rounded-xl border border-indigo-200 bg-indigo-50/70 px-4 py-2.5 flex items-center justify-between gap-2 text-xs">
+                      <span className="font-semibold text-indigo-950">
+                        Scoped to {data.businessProfile?.accountType === "product_based" ? "Branch" : "Project Site"}: <b>{activeLocationLabel}</b>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={clearActiveLocationFilter}
+                        className="px-2.5 py-1 rounded-lg bg-white border border-indigo-200 text-indigo-800 font-bold hover:bg-indigo-100 transition"
+                      >
+                        Show All Locations
+                      </button>
+                    </div>
+                  )}
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div>
                       <h1 className="text-xl sm:text-2xl font-extrabold text-slate-950">
@@ -4180,13 +5538,31 @@ function DashboardContent() {
                           </button>
                         </>
                       ) : (
-                        <button
-                          onClick={() => setModalOpen("site")}
-                          className="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold shadow-sm hover:bg-slate-800 active:scale-95 transition whitespace-nowrap"
-                        >
-                          <Plus className="w-3.5 h-3.5" />
-                          <span>Create Site</span>
-                        </button>
+                        <>
+                          {totalDebtorsReceivablesInr > 0 && (
+                            <button
+                              onClick={() => setModalOpen("customer_payment")}
+                              className="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-semibold shadow-xs hover:bg-amber-100 active:scale-95 transition whitespace-nowrap"
+                            >
+                              <Wallet className="w-3.5 h-3.5 text-amber-700" />
+                              <span>Receive Payment</span>
+                            </button>
+                          )}
+                          <button
+                            onClick={() => setModalOpen("purchase")}
+                            className="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-600 text-white text-xs font-semibold shadow-sm hover:bg-blue-700 active:scale-95 transition whitespace-nowrap"
+                          >
+                            <ShoppingCart className="w-3.5 h-3.5" />
+                            <span>Create PO</span>
+                          </button>
+                          <button
+                            onClick={() => setModalOpen("site")}
+                            className="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold shadow-sm hover:bg-slate-800 active:scale-95 transition whitespace-nowrap"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                            <span>Create Site</span>
+                          </button>
+                        </>
                       )}
                       <button
                         onClick={() => setModalOpen("sale")}
@@ -4217,15 +5593,15 @@ function DashboardContent() {
                         </div>
                       </div>
                       <p className="text-lg sm:text-2xl font-extrabold tracking-tight text-slate-950 mt-2 sm:mt-2.5 truncate">
-                        ₹{(data.businessProfile?.accountType === "product_based" ? totalSalesInr + (data.shopSales || []).reduce((acc, s) => acc + s.totalAmount, 0) : totalSalesInr).toLocaleString("en-IN")}
+                        ₹{(data.businessProfile?.accountType === "product_based" ? totalSalesInr + (branchScopedData.shopSales || []).reduce((acc, s) => acc + s.totalAmount, 0) : totalSalesInr).toLocaleString("en-IN")}
                       </p>
                       <div className="flex items-center justify-between text-[10px] sm:text-[11px] text-emerald-700 font-semibold mt-2 pt-2 border-t border-slate-100 gap-1">
                         <span className="truncate">
                           {isSimpleMode
-                            ? `${(data.customerOrders || []).length} Orders • ${data.sales.length + (data.shopSales || []).length} Bills`
+                            ? `${(branchScopedData.customerOrders || []).length} Orders • ${branchScopedData.sales.length + (branchScopedData.shopSales || []).length} Bills`
                             : data.businessProfile?.accountType === "product_based"
-                              ? `${(data.customerOrders || []).length} Orders • ${data.sales.length} Inv • ${(data.shopSales || []).length} POS`
-                              : `${data.sales.length} Client GST Invoices`}
+                              ? `${(branchScopedData.customerOrders || []).length} Orders • ${branchScopedData.sales.length} Inv • ${(branchScopedData.shopSales || []).length} POS`
+                              : `${branchScopedData.sales.length} Client GST Invoices`}
                         </span>
                         <ArrowRight className="w-3.5 h-3.5 opacity-60 group-hover:translate-x-0.5 group-hover:opacity-100 transition shrink-0" />
                       </div>
@@ -4253,10 +5629,10 @@ function DashboardContent() {
                       <div className="flex items-center justify-between text-[10px] sm:text-[11px] text-blue-700 font-semibold mt-2 pt-2 border-t border-slate-100 gap-1">
                         <span className="truncate">
                           {isSimpleMode
-                            ? `${data.inventory.length} Items • ${data.inventory.filter((i) => i.currentStock <= i.minThreshold).length} Low`
+                            ? `${branchScopedData.inventory.length} Items • ${branchScopedData.inventory.filter((i) => i.currentStock <= i.minThreshold).length} Low`
                             : data.businessProfile?.accountType === "product_based"
-                              ? `${data.inventory.length} SKUs in Warehouses`
-                              : `${data.purchases.length} Purchase Orders`}
+                              ? `${branchScopedData.inventory.length} SKUs in Warehouses`
+                              : `${branchScopedData.purchases.length} POs • Payable ₹${totalCreditorsPayablesInr.toLocaleString("en-IN")}`}
                         </span>
                         <ArrowRight className="w-3.5 h-3.5 opacity-60 group-hover:translate-x-0.5 group-hover:opacity-100 transition shrink-0" />
                       </div>
@@ -4290,8 +5666,8 @@ function DashboardContent() {
                           {isSimpleMode
                             ? `To Pay (Dena Hai): ₹${totalCreditorsPayablesInr.toLocaleString("en-IN")}`
                             : data.businessProfile?.accountType === "product_based"
-                              ? `${data.purchases.length} Supplier POs`
-                              : "Detailed P&L Statement"}
+                              ? `${branchScopedData.purchases.length} Supplier POs`
+                              : `Receivable: ₹${totalDebtorsReceivablesInr.toLocaleString("en-IN")}`}
                         </span>
                         <ArrowRight className="w-3.5 h-3.5 opacity-60 group-hover:translate-x-0.5 group-hover:opacity-100 transition shrink-0" />
                       </div>
@@ -4314,6 +5690,185 @@ function DashboardContent() {
                       </div>
                     </div>
                   </div>
+
+                  {/* Mid-Size Service Daily Operations Control Tower (Morning -> Execution -> Billing -> Compliance) */}
+                  {!isSimpleMode && data.businessProfile?.accountType !== "product_based" && (() => {
+                    const activeSitesList = data.sites.filter((s) => s.status === "in_progress");
+                    const sitesMissingDpr = activeSitesList.filter(
+                      (s) =>
+                        !data.dailyReports.some(
+                          (r) => (r.siteId === s.id || r.siteName === s.name) && r.date === todayIsoDate
+                        )
+                    );
+                    const unmarkedStaffCount = branchScopedData.staff.filter(
+                      (st) => !st.attendanceLog?.[todayIsoDate]
+                    ).length;
+                    const inTransitMtnCount = (data.stockTransfers || []).filter(
+                      (t) => t.status === "in_transit"
+                    ).length;
+                    const openPoCount = branchScopedData.purchases.filter(
+                      (p) => p.deliveryStatus !== "delivered"
+                    ).length;
+                    const unreleasedRetentionInr = branchScopedData.sales
+                      .filter((s) => (s.retentionHeld || 0) > 0 && !s.retentionReleased)
+                      .reduce((acc, s) => acc + (s.retentionHeld || 0), 0);
+                    const unbilledExtrasCount = (data.siteVariations || []).filter(
+                      (v) => v.kind === "extra_work" && v.amount > 0 && v.status !== "billed"
+                    ).length;
+                    const pendingTdsChallanInr = (data.tdsRecords || [])
+                      .filter((t) => t.status === "deducted")
+                      .reduce((acc, t) => acc + t.tdsAmount, 0);
+                    const activeTendersCount = data.tenders.filter(
+                      (t) => t.status !== "rejected" && t.status !== "awarded"
+                    ).length;
+
+                    return (
+                      <div className="bg-white rounded-2xl border border-slate-200/90 p-4 sm:p-5 shadow-xs space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <h2 className="text-xs sm:text-sm font-extrabold text-slate-900 uppercase tracking-wider flex items-center gap-2">
+                              <Clock className="w-4 h-4 text-indigo-600" />
+                              <span>Daily Service Operations Workflow</span>
+                            </h2>
+                            <p className="text-[11px] text-slate-500 mt-0.5">
+                              4-step execution loop across Site Mobilization, Procurement 3-Way Match, RA Billing, and Compliance
+                            </p>
+                          </div>
+                          <span className="text-[11px] font-semibold px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700">
+                            {todayIsoDate}
+                          </span>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+                          <div className="p-3.5 rounded-xl bg-slate-50/80 border border-slate-200/80 flex flex-col justify-between gap-2.5">
+                            <div>
+                              <span className="text-[10px] font-bold uppercase tracking-wider text-blue-700">
+                                1. Morning Roll Call &amp; DPR
+                              </span>
+                              <p className="font-extrabold text-slate-950 text-sm mt-1">
+                                {sitesMissingDpr.length} Sites Need DPR
+                              </p>
+                              <p className="text-[11px] text-slate-500 mt-0.5">
+                                {unmarkedStaffCount} staff pending attendance check
+                              </p>
+                            </div>
+                            <div className="flex items-center gap-1.5 font-bold text-[11px]">
+                              <button
+                                type="button"
+                                onClick={() => handleOpenDprModal(sitesMissingDpr[0]?.id)}
+                                className="px-2.5 py-1 rounded-lg bg-slate-900 text-white hover:bg-slate-800 transition"
+                              >
+                                Log DPR
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setActiveView("staff")}
+                                className="px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 transition"
+                              >
+                                Attendance
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="p-3.5 rounded-xl bg-slate-50/80 border border-slate-200/80 flex flex-col justify-between gap-2.5">
+                            <div>
+                              <span className="text-[10px] font-bold uppercase tracking-wider text-amber-700">
+                                2. Material &amp; 3-Way QC
+                              </span>
+                              <p className="font-extrabold text-slate-950 text-sm mt-1">
+                                {openPoCount} Open POs • {inTransitMtnCount} In Transit
+                              </p>
+                              <p className="text-[11px] text-slate-500 mt-0.5">
+                                Log inward GRNs &amp; issue slips (MIS)
+                              </p>
+                            </div>
+                            <div className="flex items-center gap-1.5 font-bold text-[11px]">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setInventoryTab("grn");
+                                  setActiveView("inventory");
+                                }}
+                                className="px-2.5 py-1 rounded-lg bg-amber-600 text-white hover:bg-amber-700 transition"
+                              >
+                                GRN &amp; Yard
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setActiveView("purchases")}
+                                className="px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 transition"
+                              >
+                                Purchase POs
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="p-3.5 rounded-xl bg-slate-50/80 border border-slate-200/80 flex flex-col justify-between gap-2.5">
+                            <div>
+                              <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-700">
+                                3. RA Billing &amp; Retention
+                              </span>
+                              <p className="font-extrabold text-slate-950 text-sm mt-1">
+                                ₹{unreleasedRetentionInr.toLocaleString("en-IN")} Retention Escrow
+                              </p>
+                              <p className="text-[11px] text-slate-500 mt-0.5">
+                                {unbilledExtrasCount} unbilled extras • ₹{totalDebtorsReceivablesInr.toLocaleString("en-IN")} collectible
+                              </p>
+                            </div>
+                            <div className="flex items-center gap-1.5 font-bold text-[11px]">
+                              <button
+                                type="button"
+                                onClick={() => setModalOpen("sale")}
+                                className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 transition"
+                              >
+                                + RA Bill
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSalesTab("invoices");
+                                  setActiveView("sales");
+                                }}
+                                className="px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 transition"
+                              >
+                                Invoices
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="p-3.5 rounded-xl bg-slate-50/80 border border-slate-200/80 flex flex-col justify-between gap-2.5">
+                            <div>
+                              <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-700">
+                                4. Approvals &amp; Compliance
+                              </span>
+                              <p className="font-extrabold text-slate-950 text-sm mt-1">
+                                {pendingApprovalsCount} Approvals • {activeTendersCount} Bids
+                              </p>
+                              <p className="text-[11px] text-slate-500 mt-0.5">
+                                Pending TDS Challan: ₹{pendingTdsChallanInr.toLocaleString("en-IN")}
+                              </p>
+                            </div>
+                            <div className="flex items-center gap-1.5 font-bold text-[11px]">
+                              <button
+                                type="button"
+                                onClick={() => setActiveView("approvals")}
+                                className="px-2.5 py-1 rounded-lg bg-indigo-600 text-white hover:bg-indigo-700 transition"
+                              >
+                                Review Queue
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setActiveView("reports")}
+                                className="px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 transition"
+                              >
+                                TDS &amp; P&amp;L
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })()}
 
                   {/* Priority Split: Pending Owner Confirmation & WhatsApp Two-Way Sync */}
                   <div className="grid md:grid-cols-2 gap-6">
@@ -4702,44 +6257,61 @@ function DashboardContent() {
                         </div>
                       ) : (
                         <div className="grid md:grid-cols-3 gap-4">
-                          {data.sites.map((site) => (
-                            <div
-                              key={site.id}
-                              onClick={() => {
-                                setSelectedSiteFilter(site.id);
-                                setActiveView("sites");
-                              }}
-                              className="p-4 rounded-xl border border-slate-100 bg-slate-50/50 cursor-pointer hover:border-blue-300 hover:shadow-md transition"
-                            >
-                              <div className="flex items-start justify-between">
-                                <div>
-                                  <span className="text-[10px] font-bold text-blue-700 px-2 py-0.5 rounded bg-blue-50 border border-blue-200">
-                                    {site.code}
-                                  </span>
-                                  <h3 className="font-bold text-slate-900 text-sm mt-2">{site.name}</h3>
-                                  <p className="text-xs text-slate-500">{site.city}, {site.state}</p>
+                          {data.sites.map((site) => {
+                            const fin = getSiteFinancials(site);
+                            return (
+                              <div
+                                key={site.id}
+                                onClick={() => {
+                                  setSelectedSiteFilter(site.id);
+                                  setActiveView("sites");
+                                }}
+                                className={`p-4 rounded-xl border cursor-pointer hover:border-blue-300 hover:shadow-md transition ${selectedSiteFilter === site.id
+                                    ? "border-blue-500 bg-blue-50/30 ring-1 ring-blue-200"
+                                    : "border-slate-100 bg-slate-50/50"
+                                  }`}
+                              >
+                                <div className="flex items-start justify-between">
+                                  <div>
+                                    <span className="text-[10px] font-bold text-blue-700 px-2 py-0.5 rounded bg-blue-50 border border-blue-200">
+                                      {site.code}
+                                    </span>
+                                    <h3 className="font-bold text-slate-900 text-sm mt-2">{site.name}</h3>
+                                    <p className="text-xs text-slate-500">{site.city}, {site.state}</p>
+                                  </div>
                                 </div>
-                              </div>
 
-                              <div className="mt-4">
-                                <div className="flex justify-between text-xs text-slate-600 mb-1">
-                                  <span>Work Completed</span>
-                                  <span className="font-bold">{site.progressPercent}%</span>
+                                <div className="mt-4">
+                                  <div className="flex justify-between text-xs text-slate-600 mb-1">
+                                    <span>Work Completed</span>
+                                    <span className="font-bold">{site.progressPercent}%</span>
+                                  </div>
+                                  <div className="w-full h-2 rounded-full bg-slate-200 overflow-hidden">
+                                    <div
+                                      className="h-full bg-slate-900 rounded-full"
+                                      style={{ width: `${site.progressPercent}%` }}
+                                    />
+                                  </div>
                                 </div>
-                                <div className="w-full h-2 rounded-full bg-slate-200 overflow-hidden">
-                                  <div
-                                    className="h-full bg-slate-900 rounded-full"
-                                    style={{ width: `${site.progressPercent}%` }}
-                                  />
-                                </div>
-                              </div>
 
-                              <div className="mt-4 pt-3 border-t border-slate-200/60 flex items-center justify-between text-xs text-slate-600">
-                                <span>Budget: <b>₹{(site.budget / 100000).toFixed(1)}L</b></span>
-                                <span>Manager: <b>{site.managerName}</b></span>
+                                <div className="mt-3 grid grid-cols-2 gap-2 text-[11px]">
+                                  <div className="rounded-lg bg-white border border-slate-200/70 px-2.5 py-1.5">
+                                    <span className="text-slate-400 block">Billed</span>
+                                    <b className="text-emerald-700">₹{(fin.siteBilledInr / 100000).toFixed(1)}L</b>
+                                  </div>
+                                  <div className="rounded-lg bg-white border border-slate-200/70 px-2.5 py-1.5">
+                                    <span className="text-slate-400 block">Spent</span>
+                                    <b className="text-slate-900">₹{(fin.liveSpentInr / 100000).toFixed(1)}L</b>
+                                  </div>
+                                </div>
+
+                                <div className="mt-3 pt-3 border-t border-slate-200/60 flex items-center justify-between text-xs text-slate-600">
+                                  <span>Budget: <b>₹{(site.budget / 100000).toFixed(1)}L</b></span>
+                                  <span>Manager: <b>{site.managerName}</b></span>
+                                </div>
                               </div>
-                            </div>
-                          ))}
+                            );
+                          })}
                         </div>
                       )}
                     </div>
@@ -4749,7 +6321,7 @@ function DashboardContent() {
                   {/* EXECUTIVE VISUAL ANALYTICS (CASHFLOW RING, PAYMENT DONUT, STOCK & ORDERS) */}
                   {/* ============================================================== */}
                   <DashboardAnalyticsCharts
-                    data={data}
+                    data={branchScopedData}
                     isSimpleMode={false}
                     totalSalesInr={totalSalesInr}
                     totalPurchasesInr={totalPurchasesInr}
@@ -4761,7 +6333,58 @@ function DashboardContent() {
               ))}
 
             {/* 2. SITES & PROJECTS */}
-            {activeView === "sites" && (
+            {activeView === "sites" && (!isSimpleMode && data.businessProfile?.accountType !== "product_based" ? (
+              <MidServiceProjectsView
+                data={data}
+                userRole={userRole}
+                todayIsoDate={todayIsoDate}
+                currentDayOfMonth={currentDayOfMonth}
+                selectedSiteFilter={selectedSiteFilter}
+                activeSiteName={activeServiceSite?.name || null}
+                onSelectSiteFilter={(siteId) => setSelectedSiteFilter(siteId)}
+                onClearLocationFilter={clearActiveLocationFilter}
+                getSiteFinancials={getSiteFinancials}
+                getStaffDayStatus={getStaffDayStatus}
+                handleUpdateSiteProgress={handleUpdateSiteProgress}
+                handleUpdateSiteDetails={handleUpdateSiteDetails}
+                handleDeleteSite={handleDeleteSite}
+                varSiteId={varSiteId}
+                setVarSiteId={setVarSiteId}
+                varKind={varKind}
+                setVarKind={setVarKind}
+                varTitle={varTitle}
+                setVarTitle={setVarTitle}
+                varAmount={varAmount}
+                setVarAmount={setVarAmount}
+                handleCreateSiteVariation={handleCreateSiteVariation}
+                handleToggleVariationDone={handleToggleVariationDone}
+                handleBillVariationToClient={handleBillVariationToClient}
+                handleDeleteVariation={handleDeleteVariation}
+                handleMarkSalePaid={handleMarkSalePaid}
+                handleReleaseRetention={handleReleaseRetention}
+                onOpenDprModal={handleOpenDprModal}
+                onOpenNewProjectModal={(prefillClientName) => {
+                  setSiteForm((prev) => ({ ...prev, clientName: prefillClientName || "" }));
+                  setModalOpen("site");
+                }}
+                onOpenSaleForSite={(siteId, clientName) => {
+                  setSaleForm((prev) => ({
+                    ...prev,
+                    siteId: String(siteId),
+                    clientName,
+                  }));
+                  setModalOpen("sale");
+                }}
+                onOpenReceivePaymentForClient={(clientName, dueAmount) => {
+                  setSelectedCustomerForPay({ name: clientName, dueAmount });
+                  setModalOpen("customer_payment");
+                }}
+                onViewInvoiceSlip={(sale) => setSelectedInvoiceForBill(sale)}
+                setActiveView={setActiveView}
+                setModalOpen={setModalOpen}
+                showToast={showToast}
+              />
+            ) : (
               <div className="space-y-6 max-w-7xl mx-auto">
                 <div className="flex items-center justify-between">
                   <div>
@@ -4769,6 +6392,16 @@ function DashboardContent() {
                     <p className="text-xs text-slate-500 mt-1">Manage sites, budgets, assigned engineers and completion milestones.</p>
                   </div>
                   <div className="flex items-center gap-2">
+                    {activeServiceSite && (
+                      <button
+                        type="button"
+                        onClick={clearActiveLocationFilter}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-indigo-200 bg-indigo-50 text-indigo-800 text-xs font-semibold hover:bg-indigo-100 transition"
+                      >
+                        <span>Filter: {activeServiceSite.name}</span>
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                     <button
                       onClick={() => setModalOpen("warehouse")}
                       className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-amber-200 bg-amber-50 text-amber-800 text-xs font-semibold hover:bg-amber-100 transition"
@@ -4801,52 +6434,319 @@ function DashboardContent() {
                     </button>
                   </div>
                 ) : (
-                  <div className="grid md:grid-cols-3 gap-6">
-                    {data.sites.map((site) => (
-                      <div key={site.id} className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm flex flex-col justify-between">
-                        <div>
-                          <div className="flex items-center justify-between">
-                            <span className="text-xs font-bold text-blue-700 px-2 py-0.5 rounded bg-blue-50 border border-blue-200">
-                              {site.code}
-                            </span>
-                            <span className="text-xs px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-semibold border border-emerald-200 capitalize">
-                              {site.status.replace("_", " ")}
-                            </span>
-                          </div>
-                          <h3 className="font-bold text-slate-950 text-lg mt-3">{site.name}</h3>
-                          <p className="text-xs text-slate-500 mt-0.5">{site.clientName}</p>
-                          <p className="text-xs text-slate-600 mt-2 font-medium flex items-center gap-1.5">
-                            <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                            <span>{site.location}, {site.city}</span>
-                          </p>
+                  <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-6">
+                    {data.sites.map((site) => {
+                      const {
+                        sitePurchasesInr,
+                        siteWagesInr,
+                        siteExpensesInr,
+                        siteBilledInr,
+                        liveSpentInr,
+                        netMarginInr: siteNetMarginInr,
+                      } = getSiteFinancials(site);
+                      const remainingBudgetInr = site.budget - liveSpentInr;
+                      const isOverBudget = remainingBudgetInr < 0;
+                      const isSiteScoped = selectedSiteFilter === site.id;
 
-                          <div className="mt-6 space-y-3 pt-4 border-t border-slate-100 text-xs">
-                            <div className="flex justify-between">
-                              <span className="text-slate-500">Contract Budget:</span>
-                              <span className="font-bold text-slate-900">₹{site.budget.toLocaleString("en-IN")}</span>
+                      return (
+                        <div
+                          key={site.id}
+                          className={`bg-white rounded-2xl border p-6 shadow-sm flex flex-col justify-between transition ${isSiteScoped ? "border-blue-500 ring-2 ring-blue-100" : "border-slate-200"
+                            }`}
+                        >
+                          <div>
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-bold text-blue-700 px-2 py-0.5 rounded bg-blue-50 border border-blue-200">
+                                {site.code}
+                              </span>
+                              <div className="flex items-center gap-1.5">
+                                <select
+                                  value={site.status}
+                                  onChange={(e) =>
+                                    handleUpdateSiteProgress(
+                                      site.id,
+                                      e.target.value === "completed" ? 100 : site.progressPercent,
+                                      e.target.value as MockState["sites"][number]["status"]
+                                    )
+                                  }
+                                  className="text-[11px] px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 font-bold border border-emerald-200 capitalize focus:outline-none"
+                                >
+                                  <option value="planning">Planning</option>
+                                  <option value="in_progress">In Progress</option>
+                                  <option value="on_hold">On Hold</option>
+                                  <option value="completed">Completed</option>
+                                </select>
+                                {userRole === "owner" && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteSite(site.id, site.name)}
+                                    title="Delete Site"
+                                    className="p-1 rounded-lg border border-slate-200 text-slate-400 hover:text-red-600 hover:bg-red-50 transition"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                              </div>
                             </div>
-                            <div className="flex justify-between">
-                              <span className="text-slate-500">Project Manager:</span>
-                              <span className="font-semibold text-slate-800">{site.managerName}</span>
+                            <h3 className="font-bold text-slate-950 text-lg mt-3">{site.name}</h3>
+                            <p className="text-xs text-slate-500 mt-0.5">{site.clientName}</p>
+                            <p className="text-xs text-slate-600 mt-2 font-medium flex items-center gap-1.5">
+                              <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                              <span>{site.location}, {site.city}</span>
+                            </p>
+
+                            <div className="mt-5 space-y-2 pt-4 border-t border-slate-100 text-xs">
+                              <div className="flex justify-between">
+                                <span className="text-slate-500">Contract Budget:</span>
+                                <span className="font-bold text-slate-900">₹{site.budget.toLocaleString("en-IN")}</span>
+                              </div>
+                              <div className="flex justify-between">
+                                <span className="text-slate-500">Actual Spent (Live):</span>
+                                <span className={`font-bold ${isOverBudget ? "text-red-600" : "text-slate-900"}`}>
+                                  ₹{liveSpentInr.toLocaleString("en-IN")}
+                                </span>
+                              </div>
+                              <div className="flex justify-between">
+                                <span className="text-slate-500">Client Billed vs Spent:</span>
+                                <span className="font-bold text-slate-900">
+                                  ₹{siteBilledInr.toLocaleString("en-IN")}{" "}
+                                  <span className={siteNetMarginInr >= 0 ? "text-emerald-700" : "text-rose-600"}>
+                                    ({siteNetMarginInr >= 0 ? "+" : ""}₹{siteNetMarginInr.toLocaleString("en-IN")})
+                                  </span>
+                                </span>
+                              </div>
+                              <div className="flex justify-between">
+                                <span className="text-slate-500">Remaining Budget:</span>
+                                <span className={`font-bold ${isOverBudget ? "text-red-600" : "text-emerald-700"}`}>
+                                  ₹{remainingBudgetInr.toLocaleString("en-IN")}
+                                </span>
+                              </div>
+                              <div className="flex justify-between">
+                                <span className="text-slate-500">Site Lead:</span>
+                                <span className="font-semibold text-slate-800">{site.managerName}</span>
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="mt-5 pt-4 border-t border-slate-100 space-y-3">
+                            <div>
+                              <div className="flex justify-between text-xs font-semibold mb-1">
+                                <span>Work Done Progress</span>
+                                <span className="font-extrabold text-slate-950">{site.progressPercent}%</span>
+                              </div>
+                              <div className="w-full h-2 rounded-full bg-slate-100 overflow-hidden">
+                                <div
+                                  className={`h-full rounded-full transition-all ${site.progressPercent >= 100 ? "bg-emerald-600" : "bg-slate-900"}`}
+                                  style={{ width: `${site.progressPercent}%` }}
+                                />
+                              </div>
+                              <div className="flex flex-wrap items-center gap-1.5 mt-2.5 text-[11px] font-bold">
+                                <button
+                                  type="button"
+                                  onClick={() => handleUpdateSiteProgress(site.id, site.progressPercent - 10)}
+                                  className="px-2 py-1 rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50"
+                                >
+                                  -10%
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleUpdateSiteProgress(site.id, site.progressPercent + 10)}
+                                  className="px-2 py-1 rounded-lg bg-slate-100 text-slate-900 hover:bg-slate-200"
+                                >
+                                  +10%
+                                </button>
+                                {site.progressPercent < 100 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleUpdateSiteProgress(site.id, 100, "completed")}
+                                    className="px-2 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 hover:bg-emerald-100"
+                                  >
+                                    ✓ Done
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSaleForm((prev) => ({
+                                      ...prev,
+                                      siteId: String(site.id),
+                                      clientName: site.clientName || "",
+                                    }));
+                                    setModalOpen("sale");
+                                  }}
+                                  className="px-2.5 py-1 rounded-lg bg-slate-900 text-white hover:bg-slate-800"
+                                >
+                                  + Bill Client
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSelectedSiteFilter(site.id);
+                                    setActiveView("reports");
+                                    showToast(`Opened ledger for "${site.name}"`);
+                                  }}
+                                  className="ml-auto px-2.5 py-1 rounded-lg bg-blue-600 text-white hover:bg-blue-700"
+                                >
+                                  {isSimpleMode ? "View Hisab →" : "Open Site Ledger →"}
+                                </button>
+                              </div>
                             </div>
                           </div>
                         </div>
-
-                        <div className="mt-6 pt-4 border-t border-slate-100">
-                          <div className="flex justify-between text-xs font-semibold mb-1">
-                            <span>Milestone Progress</span>
-                            <span>{site.progressPercent}%</span>
-                          </div>
-                          <div className="w-full h-2 rounded-full bg-slate-100 overflow-hidden">
-                            <div className="h-full bg-slate-900 rounded-full" style={{ width: `${site.progressPercent}%` }} />
-                          </div>
-                        </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
+
+                {/* Site Extra Work Variations (Badlav) & Pending Snag / Service Checklist */}
+                <div className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-xs space-y-4">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div>
+                      <h2 className="text-base font-extrabold text-slate-950">
+                        {isSimpleMode
+                          ? "Extra Client Work (Badlav) & Pending Snag List (Baki Kaam)"
+                          : "Scope Variations, Snag Checklist & Service Visits"}
+                      </h2>
+                      <p className="text-xs text-slate-500">
+                        Never forget verbal extra work or pending snag fixes — bill client extras directly in 1 click.
+                      </p>
+                    </div>
+                  </div>
+
+                  <form
+                    onSubmit={handleCreateSiteVariation}
+                    className="grid grid-cols-2 sm:grid-cols-12 gap-2.5 p-3 rounded-xl bg-slate-50 border border-slate-200/80 text-xs"
+                  >
+                    <select
+                      value={varSiteId || String(activeServiceSite?.id || data.sites[0]?.id || "")}
+                      onChange={(e) => setVarSiteId(e.target.value)}
+                      className="col-span-1 sm:col-span-3 px-2.5 py-2 rounded-xl border border-slate-200 bg-white font-semibold"
+                    >
+                      {data.sites.length === 0 ? (
+                        <option value="1">Main Site</option>
+                      ) : (
+                        data.sites.map((s) => (
+                          <option key={s.id} value={s.id}>
+                            {s.name}
+                          </option>
+                        ))
+                      )}
+                    </select>
+                    <select
+                      value={varKind}
+                      onChange={(e) => setVarKind(e.target.value as "extra_work" | "snag_task")}
+                      className="col-span-1 sm:col-span-2 px-2.5 py-2 rounded-xl border border-slate-200 bg-white font-semibold"
+                    >
+                      <option value="extra_work">{isSimpleMode ? "Extra Work (Badlav)" : "Billable Extra Work"}</option>
+                      <option value="snag_task">{isSimpleMode ? "Snag / Visit (Baki)" : "Snag / Punch Item"}</option>
+                    </select>
+                    <input
+                      type="text"
+                      required
+                      placeholder={
+                        varKind === "extra_work"
+                          ? "e.g. 2 extra switchboards / marble border extension"
+                          : "e.g. Fix kitchen tap leak / final touch-up"
+                      }
+                      value={varTitle}
+                      onChange={(e) => setVarTitle(e.target.value)}
+                      className="col-span-2 sm:col-span-4 px-3 py-2 rounded-xl border border-slate-200 bg-white font-medium"
+                    />
+                    {varKind === "extra_work" && (
+                      <input
+                        type="number"
+                        min="0"
+                        placeholder="Extra ₹"
+                        value={varAmount}
+                        onChange={(e) => setVarAmount(e.target.value)}
+                        className="col-span-1 sm:col-span-1 px-2.5 py-2 rounded-xl border border-slate-200 bg-white font-bold"
+                      />
+                    )}
+                    <button
+                      type="submit"
+                      className={`${varKind === "extra_work" ? "col-span-1 sm:col-span-2" : "col-span-2 sm:col-span-3"
+                        } px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold transition`}
+                    >
+                      + Log Item
+                    </button>
+                  </form>
+
+                  {(() => {
+                    const list = (data.siteVariations || []).filter((v) =>
+                      activeServiceSite ? v.siteId === activeServiceSite.id || v.siteName === activeServiceSite.name : true
+                    );
+                    if (list.length === 0) {
+                      return (
+                        <p className="text-xs text-slate-400 text-center py-4">
+                          No extra work variations or snags logged yet.
+                        </p>
+                      );
+                    }
+                    return (
+                      <div className="divide-y divide-slate-100 text-xs">
+                        {list.map((v) => (
+                          <div key={v.id} className="py-2.5 flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span
+                                className={`text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0 ${v.kind === "extra_work"
+                                    ? "bg-amber-100 text-amber-800"
+                                    : "bg-blue-100 text-blue-800"
+                                  }`}
+                              >
+                                {v.kind === "extra_work" ? "Extra Work" : "Snag / Task"}
+                              </span>
+                              <span className={`font-bold ${v.status === "done" ? "line-through text-slate-400" : "text-slate-900"}`}>
+                                {v.title}
+                              </span>
+                              <span className="text-slate-400">• {v.siteName}</span>
+                              {v.amount > 0 && (
+                                <span className="font-extrabold text-slate-900">
+                                  ₹{v.amount.toLocaleString("en-IN")}
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0 font-bold">
+                              {v.kind === "extra_work" && v.amount > 0 && v.status !== "billed" && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleBillVariationToClient(v)}
+                                  className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700"
+                                >
+                                  + Bill Client
+                                </button>
+                              )}
+                              {v.status === "billed" ? (
+                                <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                  Billed ✓
+                                </span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleVariationDone(v.id)}
+                                  className={`px-2.5 py-1 rounded-lg border ${v.status === "done"
+                                      ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                      : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
+                                    }`}
+                                >
+                                  {v.status === "done" ? "✓ Done" : "Mark Done"}
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteVariation(v.id)}
+                                className="p-1 text-slate-400 hover:text-red-600"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    );
+                  })()}
+                </div>
               </div>
-            )}
+            ))}
 
             {/* 3A. BRANCHES, MANUFACTURING UNITS, RETAIL SHOPS & SHOWROOMS MODULE */}
             {activeView === "shops" && (
@@ -5137,11 +7037,92 @@ function DashboardContent() {
                 setActiveView={setActiveView}
                 onOpenVoiceModal={() => setIsVoiceModalOpen(true)}
                 onLoadStarterPack={handleLoadStarterInventory}
+                isSimpleMode={isSimpleMode}
+                onQuickAddProduct={handleQuickAddProduct}
+                onQuickBillProduct={(item) => {
+                  setPosForm((prev) => ({
+                    ...prev,
+                    inventoryItemId: String(item.id),
+                    quantity: "1",
+                    itemsSummary: `1 ${item.unit} ${item.name}`,
+                    totalAmount: String(Math.round(item.unitCost)),
+                  }));
+                  setModalOpen("pos_bill");
+                }}
                 showToast={showToast}
               />
             )}
 
-            {activeView === "inventory" && !isEasyStockActive && (
+            {activeView === "inventory" && !isEasyStockActive && !isSimpleMode && data.businessProfile?.accountType !== "product_based" && (
+              <MidServiceInventoryView
+                data={data}
+                filteredInventory={filteredInventory}
+                userRole={userRole}
+                activeServiceSite={activeServiceSite}
+                onClearLocationFilter={clearActiveLocationFilter}
+                selectedWarehouseFilter={selectedWarehouseFilter}
+                setSelectedWarehouseFilter={setSelectedWarehouseFilter}
+                inventoryTab={inventoryTab}
+                setInventoryTab={setInventoryTab}
+                totalInventoryValuationInr={totalInventoryValuationInr}
+                exportMidStockCSV={exportMidStockCSV}
+                setModalOpen={setModalOpen}
+                onAddStockToWarehouse={(whId) => {
+                  setInventoryForm((prev) => ({ ...prev, siteId: `wh:${whId}` }));
+                  setModalOpen("inventory");
+                }}
+                onPrefillIssueModal={({ location, itemName, unit }) => {
+                  setIssueForm((prev) => ({
+                    ...prev,
+                    ...(location ? { location } : {}),
+                    ...(itemName ? { itemName } : {}),
+                    ...(unit ? { unit } : {}),
+                    quantity: "",
+                  }));
+                  setModalOpen("issue");
+                }}
+                onPrefillTransferModal={({ fromLocation, itemName, unit }) => {
+                  setTransferForm((prev) => ({
+                    ...prev,
+                    ...(fromLocation ? { fromLocation } : {}),
+                    ...(itemName ? { itemName } : {}),
+                    ...(unit ? { unit } : {}),
+                    quantity: "",
+                  }));
+                  setModalOpen("transfer");
+                }}
+                onPrefillPurchaseModal={(item) => {
+                  const suggestedQty = Math.max(item.minThreshold * 2 - item.currentStock, item.minThreshold, 10);
+                  setPurchaseForm((prev) => ({
+                    ...prev,
+                    siteId: item.warehouseId ? `wh:${item.warehouseId}` : String(item.siteId || ""),
+                    itemsSummary: `${suggestedQty} ${item.unit} ${item.name}`,
+                    totalAmount: item.unitCost > 0 ? String(suggestedQty * item.unitCost) : prev.totalAmount,
+                  }));
+                  setModalOpen("purchase");
+                }}
+                handleQuickAdjustStock={handleQuickAdjustStock}
+                handleUpdateInventoryFull={handleUpdateInventoryFull}
+                handleDeleteInventoryItem={handleDeleteInventoryItem}
+                handleDeleteWarehouse={handleDeleteWarehouse}
+                handleUpdateWarehouse={handleUpdateWarehouse}
+                handleReceiveTransfer={handleReceiveTransfer}
+                handleUpdateGrnQcStatus={handleUpdateGrnQcStatus}
+                easyStockLogs={easyStockLogs}
+                handleUndoStockMovement={handleUndoStockMovement}
+                onPrefillGrnModal={(destination) => {
+                  setGrnForm((prev) => ({
+                    ...prev,
+                    ...(destination ? { destination } : {}),
+                    quantity: "",
+                  }));
+                  setModalOpen("grn");
+                }}
+                showToast={showToast}
+              />
+            )}
+
+            {activeView === "inventory" && !isEasyStockActive && (isSimpleMode || data.businessProfile?.accountType === "product_based") && (
               <div className="space-y-6 max-w-7xl mx-auto">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                   <div>
@@ -5164,6 +7145,16 @@ function DashboardContent() {
                         ⚡ Easy Stock Mode
                       </button>
                     )}
+                    {activeServiceSite && (
+                      <button
+                        type="button"
+                        onClick={clearActiveLocationFilter}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-indigo-200 bg-indigo-50 text-indigo-800 text-xs font-semibold hover:bg-indigo-100 transition"
+                      >
+                        <span>Site Filter: {activeServiceSite.name}</span>
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => setModalOpen("warehouse")}
@@ -5173,13 +7164,23 @@ function DashboardContent() {
                       <span>+ Add Warehouse</span>
                     </button>
                     {inventoryTab === "stock" && (
-                      <button
-                        onClick={() => setModalOpen("inventory")}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold shadow-sm hover:bg-slate-800 transition"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                        <span>+ Add Stock Item</span>
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          onClick={exportMidStockCSV}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border border-slate-200 text-slate-800 text-xs font-semibold shadow-xs hover:bg-slate-50 transition"
+                        >
+                          <Download className="w-3.5 h-3.5 text-blue-600" />
+                          <span>Export Stock CSV</span>
+                        </button>
+                        <button
+                          onClick={() => setModalOpen("inventory")}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold shadow-sm hover:bg-slate-800 transition"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>+ Add Stock Item</span>
+                        </button>
+                      </>
                     )}
                     {inventoryTab === "transfers" && (
                       <button
@@ -5532,407 +7533,708 @@ function DashboardContent() {
                 )}
 
                 {/* TAB 3: MATERIAL STOCK TRANSFERS (MTN) */}
-                {inventoryTab === "transfers" && (
-                  <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto shadow-sm">
-                    <div className="p-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
-                      <h3 className="font-bold text-slate-900 text-sm">Material Transfer Notes (Inter-Site & Central Yard Logistics)</h3>
-                      <button
-                        onClick={() => setModalOpen("transfer")}
-                        className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
-                      >
-                        + New Transfer
-                      </button>
-                    </div>
-                    {(!data.stockTransfers || data.stockTransfers.length === 0) ? (
-                      <div className="p-8 text-center text-xs text-slate-400">
-                        No material transfer notes logged. Click &quot;+ Create Material Transfer&quot; to transfer items between warehouses and sites.
+                {inventoryTab === "transfers" && (() => {
+                  const needle = activeServiceSite?.name.toLowerCase() || "";
+                  const scopedTransfers = activeServiceSite
+                    ? (data.stockTransfers || []).filter(
+                      (t) =>
+                        t.fromLocation.toLowerCase().includes(needle) ||
+                        t.toLocation.toLowerCase().includes(needle)
+                    )
+                    : data.stockTransfers || [];
+                  return (
+                    <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto shadow-sm">
+                      <div className="p-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+                        <h3 className="font-bold text-slate-900 text-sm">
+                          Material Transfer Notes (Inter-Site &amp; Central Yard Logistics)
+                          {activeServiceSite ? ` — ${activeServiceSite.name}` : ""}
+                        </h3>
+                        <button
+                          onClick={() => setModalOpen("transfer")}
+                          className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
+                        >
+                          + New Transfer
+                        </button>
                       </div>
-                    ) : (
-                      <table className="w-full text-left text-xs">
-                        <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase font-semibold">
-                          <tr>
-                            <th className="px-5 py-3.5">MTN #</th>
-                            <th className="px-5 py-3.5">Date</th>
-                            <th className="px-5 py-3.5">From Location</th>
-                            <th className="px-5 py-3.5">To Destination</th>
-                            <th className="px-5 py-3.5">Item & Qty</th>
-                            <th className="px-5 py-3.5">Vehicle & Challan</th>
-                            <th className="px-5 py-3.5">Status</th>
-                            <th className="px-5 py-3.5 text-right">Action</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-100 text-slate-700">
-                          {data.stockTransfers.map((t) => (
-                            <tr key={t.id} className="hover:bg-slate-50/70 transition">
-                              <td className="px-5 py-4 font-mono font-bold text-slate-900">{t.transferNo}</td>
-                              <td className="px-5 py-4">{t.transferDate}</td>
-                              <td className="px-5 py-4 font-semibold text-slate-800">{t.fromLocation}</td>
-                              <td className="px-5 py-4 font-semibold text-blue-700">{t.toLocation}</td>
-                              <td className="px-5 py-4 font-bold text-slate-950">
-                                {t.quantity} {t.unit} - {t.itemName}
-                              </td>
-                              <td className="px-5 py-4 text-slate-600 font-mono text-[11px]">
-                                {t.vehicleNo} • {t.challanNo}
-                              </td>
-                              <td className="px-5 py-4">
-                                <span
-                                  className={`px-2 py-0.5 rounded-full font-semibold capitalize ${t.status === "received"
-                                    ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                                    : "bg-amber-50 text-amber-700 border border-amber-200 animate-pulse"
-                                    }`}
-                                >
-                                  {t.status.replace("_", " ")}
-                                </span>
-                              </td>
-                              <td className="px-5 py-4 text-right">
-                                {t.status === "in_transit" ? (
-                                  <button
-                                    onClick={() => handleReceiveTransfer(t.id)}
-                                    className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs transition"
-                                  >
-                                    Confirm Arrival
-                                  </button>
-                                ) : (
-                                  <span className="text-xs text-emerald-700 font-medium">✓ Received</span>
-                                )}
-                              </td>
+                      {scopedTransfers.length === 0 ? (
+                        <div className="p-8 text-center text-xs text-slate-400">
+                          {activeServiceSite ? (
+                            <span>
+                              No transfers matched <b>{activeServiceSite.name}</b>.{" "}
+                              <button type="button" onClick={clearActiveLocationFilter} className="text-blue-600 font-bold underline">
+                                Show all sites
+                              </button>
+                            </span>
+                          ) : (
+                            'No material transfer notes logged. Click "+ Create Material Transfer" to transfer items between warehouses and sites.'
+                          )}
+                        </div>
+                      ) : (
+                        <table className="w-full text-left text-xs">
+                          <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase font-semibold">
+                            <tr>
+                              <th className="px-5 py-3.5">MTN #</th>
+                              <th className="px-5 py-3.5">Date</th>
+                              <th className="px-5 py-3.5">From Location</th>
+                              <th className="px-5 py-3.5">To Destination</th>
+                              <th className="px-5 py-3.5">Item & Qty</th>
+                              <th className="px-5 py-3.5">Vehicle & Challan</th>
+                              <th className="px-5 py-3.5">Status</th>
+                              <th className="px-5 py-3.5 text-right">Action</th>
                             </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    )}
-                  </div>
-                )}
+                          </thead>
+                          <tbody className="divide-y divide-slate-100 text-slate-700">
+                            {scopedTransfers.map((t) => (
+                              <tr key={t.id} className="hover:bg-slate-50/70 transition">
+                                <td className="px-5 py-4 font-mono font-bold text-slate-900">{t.transferNo}</td>
+                                <td className="px-5 py-4">{t.transferDate}</td>
+                                <td className="px-5 py-4 font-semibold text-slate-800">{t.fromLocation}</td>
+                                <td className="px-5 py-4 font-semibold text-blue-700">{t.toLocation}</td>
+                                <td className="px-5 py-4 font-bold text-slate-950">
+                                  {t.quantity} {t.unit} - {t.itemName}
+                                </td>
+                                <td className="px-5 py-4 text-slate-600 font-mono text-[11px]">
+                                  {t.vehicleNo} • {t.challanNo}
+                                </td>
+                                <td className="px-5 py-4">
+                                  <span
+                                    className={`px-2 py-0.5 rounded-full font-semibold capitalize ${t.status === "received"
+                                      ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                                      : "bg-amber-50 text-amber-700 border border-amber-200 animate-pulse"
+                                      }`}
+                                  >
+                                    {t.status.replace("_", " ")}
+                                  </span>
+                                </td>
+                                <td className="px-5 py-4 text-right">
+                                  {t.status === "in_transit" ? (
+                                    <button
+                                      onClick={() => handleReceiveTransfer(t.id)}
+                                      className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs transition"
+                                    >
+                                      Confirm Arrival
+                                    </button>
+                                  ) : (
+                                    <span className="text-xs text-emerald-700 font-medium">✓ Received</span>
+                                  )}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      )}
+                    </div>
+                  );
+                })()}
 
                 {/* TAB 3: GOODS RECEIPT NOTES (GRN) */}
-                {inventoryTab === "grn" && (
-                  <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto shadow-sm">
-                    <div className="p-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
-                      <h3 className="font-bold text-slate-900 text-sm">Inward Goods Receipt Notes (Vendor PO Inward & QC)</h3>
-                      <button
-                        onClick={() => setModalOpen("grn")}
-                        className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
-                      >
-                        + New GRN
-                      </button>
-                    </div>
-                    {(!data.goodsReceiptNotes || data.goodsReceiptNotes.length === 0) ? (
-                      <div className="p-8 text-center text-xs text-slate-400">
-                        No Goods Receipt Notes generated yet. Click &quot;+ Log Inward GRN Receipt&quot; to inspect inward materials.
+                {inventoryTab === "grn" && (() => {
+                  const needle = activeServiceSite?.name.toLowerCase() || "";
+                  const scopedGrns = activeServiceSite
+                    ? (data.goodsReceiptNotes || []).filter((g) => g.destination.toLowerCase().includes(needle))
+                    : data.goodsReceiptNotes || [];
+                  return (
+                    <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto shadow-sm">
+                      <div className="p-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+                        <h3 className="font-bold text-slate-900 text-sm">
+                          Inward Goods Receipt Notes (Vendor PO Inward &amp; QC)
+                          {activeServiceSite ? ` — ${activeServiceSite.name}` : ""}
+                        </h3>
+                        <button
+                          onClick={() => setModalOpen("grn")}
+                          className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
+                        >
+                          + New GRN
+                        </button>
                       </div>
-                    ) : (
-                      <table className="w-full text-left text-xs">
-                        <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase font-semibold">
-                          <tr>
-                            <th className="px-5 py-3.5">GRN #</th>
-                            <th className="px-5 py-3.5">PO Ref</th>
-                            <th className="px-5 py-3.5">Vendor Name</th>
-                            <th className="px-5 py-3.5">Delivery Destination</th>
-                            <th className="px-5 py-3.5">Material & Qty</th>
-                            <th className="px-5 py-3.5">QC Verification</th>
-                            <th className="px-5 py-3.5">Inspected By</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-100 text-slate-700">
-                          {data.goodsReceiptNotes.map((g) => (
-                            <tr key={g.id} className="hover:bg-slate-50/70 transition">
-                              <td className="px-5 py-4 font-mono font-bold text-slate-900">{g.grnNo}</td>
-                              <td className="px-5 py-4 font-mono text-slate-600">{g.poNumber}</td>
-                              <td className="px-5 py-4 font-bold text-slate-900">{g.vendorName}</td>
-                              <td className="px-5 py-4">{g.destination}</td>
-                              <td className="px-5 py-4 font-extrabold text-slate-950">
-                                {g.quantity} {g.unit} - {g.itemName}
-                              </td>
-                              <td className="px-5 py-4">
-                                <span
-                                  className={`px-2 py-0.5 rounded-full font-bold uppercase text-[10px] ${g.qcStatus === "passed"
-                                    ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                                    : "bg-red-50 text-red-700 border border-red-200"
-                                    }`}
-                                >
-                                  QC {g.qcStatus}
-                                </span>
-                              </td>
-                              <td className="px-5 py-4 text-slate-600">{g.receivedBy}</td>
+                      {scopedGrns.length === 0 ? (
+                        <div className="p-8 text-center text-xs text-slate-400">
+                          {activeServiceSite ? (
+                            <span>
+                              No GRNs matched <b>{activeServiceSite.name}</b>.{" "}
+                              <button type="button" onClick={clearActiveLocationFilter} className="text-blue-600 font-bold underline">
+                                Show all sites
+                              </button>
+                            </span>
+                          ) : (
+                            'No Goods Receipt Notes generated yet. Click "+ Log Inward GRN Receipt" to inspect inward materials.'
+                          )}
+                        </div>
+                      ) : (
+                        <table className="w-full text-left text-xs">
+                          <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase font-semibold">
+                            <tr>
+                              <th className="px-5 py-3.5">GRN #</th>
+                              <th className="px-5 py-3.5">PO Ref</th>
+                              <th className="px-5 py-3.5">Vendor Name</th>
+                              <th className="px-5 py-3.5">Delivery Destination</th>
+                              <th className="px-5 py-3.5">Material & Qty</th>
+                              <th className="px-5 py-3.5">QC Verification</th>
+                              <th className="px-5 py-3.5">Inspected By</th>
                             </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    )}
-                  </div>
-                )}
+                          </thead>
+                          <tbody className="divide-y divide-slate-100 text-slate-700">
+                            {scopedGrns.map((g) => (
+                              <tr key={g.id} className="hover:bg-slate-50/70 transition">
+                                <td className="px-5 py-4 font-mono font-bold text-slate-900">{g.grnNo}</td>
+                                <td className="px-5 py-4 font-mono text-slate-600">{g.poNumber}</td>
+                                <td className="px-5 py-4 font-bold text-slate-900">{g.vendorName}</td>
+                                <td className="px-5 py-4">{g.destination}</td>
+                                <td className="px-5 py-4 font-extrabold text-slate-950">
+                                  {g.quantity} {g.unit} - {g.itemName}
+                                </td>
+                                <td className="px-5 py-4">
+                                  <span
+                                    className={`px-2 py-0.5 rounded-full font-bold uppercase text-[10px] ${g.qcStatus === "passed"
+                                      ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                                      : "bg-red-50 text-red-700 border border-red-200"
+                                      }`}
+                                  >
+                                    QC {g.qcStatus}
+                                  </span>
+                                </td>
+                                <td className="px-5 py-4 text-slate-600">{g.receivedBy}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      )}
+                    </div>
+                  );
+                })()}
 
                 {/* TAB 4: MATERIAL ISSUE SLIPS (MIS) */}
-                {inventoryTab === "issues" && (
-                  <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto shadow-sm">
-                    <div className="p-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
-                      <h3 className="font-bold text-slate-900 text-sm">Material Issue Slips (Subcontractor & Gang Consumption)</h3>
-                      <button
-                        onClick={() => setModalOpen("issue")}
-                        className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
-                      >
-                        + New Issue Slip
-                      </button>
-                    </div>
-                    {(!data.materialIssues || data.materialIssues.length === 0) ? (
-                      <div className="p-8 text-center text-xs text-slate-400">
-                        No material issue slips logged. Click &quot;+ Issue Material (MIS)&quot; to dispatch stock to site contractors.
+                {inventoryTab === "issues" && (() => {
+                  const needle = activeServiceSite?.name.toLowerCase() || "";
+                  const scopedIssues = activeServiceSite
+                    ? (data.materialIssues || []).filter((m) => m.location.toLowerCase().includes(needle))
+                    : data.materialIssues || [];
+                  return (
+                    <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto shadow-sm">
+                      <div className="p-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+                        <h3 className="font-bold text-slate-900 text-sm">
+                          Material Issue Slips (Subcontractor &amp; Gang Consumption)
+                          {activeServiceSite ? ` — ${activeServiceSite.name}` : ""}
+                        </h3>
+                        <button
+                          onClick={() => setModalOpen("issue")}
+                          className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
+                        >
+                          + New Issue Slip
+                        </button>
                       </div>
-                    ) : (
-                      <table className="w-full text-left text-xs">
-                        <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase font-semibold">
-                          <tr>
-                            <th className="px-5 py-3.5">MIS #</th>
-                            <th className="px-5 py-3.5">Date</th>
-                            <th className="px-5 py-3.5">Store Location</th>
-                            <th className="px-5 py-3.5">Issued To (Contractor/Gang)</th>
-                            <th className="px-5 py-3.5">Work Package / Floor</th>
-                            <th className="px-5 py-3.5">Material & Qty Issued</th>
-                            <th className="px-5 py-3.5">Authorized By</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-100 text-slate-700">
-                          {data.materialIssues.map((m) => (
-                            <tr key={m.id} className="hover:bg-slate-50/70 transition">
-                              <td className="px-5 py-4 font-mono font-bold text-slate-900">{m.misNo}</td>
-                              <td className="px-5 py-4">{m.date}</td>
-                              <td className="px-5 py-4 text-slate-700">{m.location}</td>
-                              <td className="px-5 py-4 font-bold text-slate-900">{m.contractorOrGang}</td>
-                              <td className="px-5 py-4 font-semibold text-blue-700">{m.workPackage}</td>
-                              <td className="px-5 py-4 font-extrabold text-slate-950">
-                                {m.quantity} {m.unit} - {m.itemName}
-                              </td>
-                              <td className="px-5 py-4 text-slate-600">{m.issuedBy}</td>
+                      {scopedIssues.length === 0 ? (
+                        <div className="p-8 text-center text-xs text-slate-400">
+                          {activeServiceSite ? (
+                            <span>
+                              No issue slips matched <b>{activeServiceSite.name}</b>.{" "}
+                              <button type="button" onClick={clearActiveLocationFilter} className="text-blue-600 font-bold underline">
+                                Show all sites
+                              </button>
+                            </span>
+                          ) : (
+                            'No material issue slips logged. Click "+ Issue Material (MIS)" to dispatch stock to site contractors.'
+                          )}
+                        </div>
+                      ) : (
+                        <table className="w-full text-left text-xs">
+                          <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase font-semibold">
+                            <tr>
+                              <th className="px-5 py-3.5">MIS #</th>
+                              <th className="px-5 py-3.5">Date</th>
+                              <th className="px-5 py-3.5">Store Location</th>
+                              <th className="px-5 py-3.5">Issued To (Contractor/Gang)</th>
+                              <th className="px-5 py-3.5">Work Package / Floor</th>
+                              <th className="px-5 py-3.5">Material & Qty Issued</th>
+                              <th className="px-5 py-3.5">Authorized By</th>
                             </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    )}
-                  </div>
-                )}
+                          </thead>
+                          <tbody className="divide-y divide-slate-100 text-slate-700">
+                            {scopedIssues.map((m) => (
+                              <tr key={m.id} className="hover:bg-slate-50/70 transition">
+                                <td className="px-5 py-4 font-mono font-bold text-slate-900">{m.misNo}</td>
+                                <td className="px-5 py-4">{m.date}</td>
+                                <td className="px-5 py-4 text-slate-700">{m.location}</td>
+                                <td className="px-5 py-4 font-bold text-slate-900">{m.contractorOrGang}</td>
+                                <td className="px-5 py-4 font-semibold text-blue-700">{m.workPackage}</td>
+                                <td className="px-5 py-4 font-extrabold text-slate-950">
+                                  {m.quantity} {m.unit} - {m.itemName}
+                                </td>
+                                <td className="px-5 py-4 text-slate-600">{m.issuedBy}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
             )}
 
             {/* 4. STAFF, LABOR & ATTENDANCE */}
-            {activeView === "staff" && (
-              <div className="space-y-6 max-w-7xl mx-auto">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <h1 className="text-2xl font-extrabold text-slate-950">Staff, Labor & Attendance</h1>
-                    <p className="text-xs text-slate-500 mt-1">
-                      Manage monthly engineers, daily wage workers, masons, bar-benders and contractor teams.
-                    </p>
-                  </div>
-                  <button
-                    onClick={() => setModalOpen("staff")}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold shadow-sm hover:bg-slate-800 transition"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>Add Staff / Labor</span>
-                  </button>
-                </div>
-
-                {data.staff.length === 0 ? (
-                  <div className="bg-white rounded-2xl border border-dashed border-slate-200 p-12 text-center">
-                    <Users className="w-10 h-10 text-slate-400 mx-auto mb-3" />
-                    <h3 className="font-bold text-slate-900 text-base">No Workers or Staff Registered</h3>
-                    <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
-                      Add site engineers, daily wage masons, or contractor gangs to manage attendance and wages.
-                    </p>
-                    <button
-                      onClick={() => setModalOpen("staff")}
-                      className="mt-4 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
-                    >
-                      + Register Staff Member
-                    </button>
-                  </div>
-                ) : (
-                  <>
-                    <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto shadow-sm">
-                      <table className="w-full text-left text-xs">
-                        <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase tracking-wider font-semibold">
-                          <tr>
-                            <th className="px-5 py-3.5">Name / Gang Name</th>
-                            <th className="px-5 py-3.5">Location &amp; Trade</th>
-                            <th className="px-5 py-3.5">Base Pay Rate</th>
-                            <th className="px-5 py-3.5">Today Present Toggle</th>
-                            <th className="px-5 py-3.5">Present Days (Month)</th>
-                            <th className="px-5 py-3.5">Salary (Present Basis)</th>
-                            <th className="px-5 py-3.5 text-right">Actions</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-100 text-slate-700">
-                          {data.staff.map((st) => {
-                            const summary = getStaffAttendanceSummary(st);
-                            const todayStatus = getStaffDayStatus(st, currentDayOfMonth);
-                            return (
-                              <tr key={st.id} className="hover:bg-slate-50/70 transition">
-                                <td className="px-5 py-4">
-                                  <div className="font-bold text-slate-950">{st.name}</div>
-                                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-medium capitalize">
-                                    {st.roleType.replace("_", " ")}
-                                  </span>
-                                </td>
-                                <td className="px-5 py-4">
-                                  <div className="font-medium text-slate-800">{st.trade}</div>
-                                  <div className="text-[11px] text-slate-500">{st.siteName}</div>
-                                </td>
-                                <td className="px-5 py-4 font-semibold text-slate-900">
-                                  {st.dailyWage ? `₹${st.dailyWage}/day` : `₹${st.monthlySalary?.toLocaleString("en-IN")}/mo`}
-                                </td>
-                                <td className="px-5 py-4">
-                                  <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-[11px] font-bold">
-                                    <button
-                                      type="button"
-                                      onClick={() => handleSetStaffAttendance(st.id, todayIsoDate, "present")}
-                                      className={`px-2 py-1 rounded-md transition ${todayStatus === "present"
-                                        ? "bg-emerald-600 text-white shadow-2xs"
-                                        : "text-slate-600 hover:text-slate-900"
-                                        }`}
-                                    >
-                                      Present
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => handleSetStaffAttendance(st.id, todayIsoDate, "half_day")}
-                                      className={`px-2 py-1 rounded-md transition ${todayStatus === "half_day"
-                                        ? "bg-amber-500 text-white shadow-2xs"
-                                        : "text-slate-600 hover:text-slate-900"
-                                        }`}
-                                    >
-                                      Half
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => handleSetStaffAttendance(st.id, todayIsoDate, "absent")}
-                                      className={`px-2 py-1 rounded-md transition ${todayStatus === "absent"
-                                        ? "bg-red-600 text-white shadow-2xs"
-                                        : "text-slate-600 hover:text-slate-900"
-                                        }`}
-                                    >
-                                      Absent
-                                    </button>
-                                  </div>
-                                </td>
-                                <td className="px-5 py-4">
-                                  <button
-                                    type="button"
-                                    onClick={() => setSelectedCalendarStaffId(st.id)}
-                                    className="font-mono font-bold text-blue-700 hover:text-blue-900 bg-blue-50 px-2.5 py-1 rounded-lg border border-blue-200"
-                                  >
-                                    {summary.effectiveDays} / {daysInCurrentMonth} Days
-                                  </button>
-                                </td>
-                                <td className="px-5 py-4 font-extrabold text-emerald-700 text-sm">
-                                  ₹{summary.earnedSalary.toLocaleString("en-IN")}
-                                </td>
-                                <td className="px-5 py-4 text-right">
-                                  <button
-                                    onClick={() => setSelectedStaffForPayslip(st)}
-                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-50 text-emerald-700 font-semibold border border-emerald-200 hover:bg-emerald-100 transition shadow-2xs"
-                                  >
-                                    <Printer className="w-3 h-3" />
-                                    <span>Payslip</span>
-                                  </button>
-                                </td>
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
+            {activeView === "staff" && (() => {
+              const isProductAcc = data.businessProfile?.accountType === "product_based";
+              const staffList = branchScopedData.staff;
+              if (!isSimpleMode) {
+                return (
+                  <MidAttendanceView
+                    staffList={staffList}
+                    isProductAcc={isProductAcc}
+                    userRole={userRole}
+                    todayIsoDate={todayIsoDate}
+                    currentYearMonth={currentYearMonth}
+                    activeLocationLabel={activeLocationLabel}
+                    onClearLocationFilter={clearActiveLocationFilter}
+                    getStaffDayStatusForDate={getStaffDayStatusForDate}
+                    getStaffAttendanceSummary={getStaffAttendanceSummary}
+                    handleSetStaffAttendance={handleSetStaffAttendance}
+                    handleMarkAllPresentOnDate={handleMarkAllPresentToday}
+                    handleFillUnmarkedMonthPresent={handleFillUnmarkedMonthPresent}
+                    handleAddStaffAdvance={handleAddStaffAdvance}
+                    handleAddStaffOvertime={handleAddStaffOvertime}
+                    handleDeleteStaff={handleDeleteStaff}
+                    exportStaffCSV={exportStaffCSV}
+                    setSelectedStaffForPayslip={setSelectedStaffForPayslip}
+                    setModalOpen={setModalOpen}
+                  />
+                );
+              }
+              return (
+                <div className="space-y-6 max-w-7xl mx-auto">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div>
+                      <h1 className="text-2xl font-extrabold text-slate-950">
+                        {isProductAcc
+                          ? "Staff & Attendance (Karigari / Hajri)"
+                          : "Staff, Labor & Attendance"}
+                      </h1>
+                      <p className="text-xs text-slate-500 mt-1">
+                        {isProductAcc
+                          ? "Mark daily attendance (Hajri) for counter staff, helpers, drivers & factory team — auto-calculates monthly salary."
+                          : "Manage monthly engineers, daily wage workers, masons, bar-benders and contractor teams."}
+                      </p>
                     </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {staffList.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => handleMarkAllPresentToday(staffList.map((s) => s.id))}
+                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold shadow-xs hover:bg-emerald-700 transition"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <span>Mark All Present Today</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => exportStaffCSV()}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-slate-200 text-slate-800 text-xs font-semibold shadow-xs hover:bg-slate-50 transition"
+                      >
+                        <Download className="w-3.5 h-3.5 text-blue-600" />
+                        <span>Export Payroll CSV</span>
+                      </button>
+                      <button
+                        onClick={() => setModalOpen("staff")}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold shadow-sm hover:bg-slate-800 transition"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>{isProductAcc ? "Add Staff" : "Add Staff / Labor"}</span>
+                      </button>
+                    </div>
+                  </div>
 
-                    {/* Monthly Attendance Calendar & Present-Basis Salary Breakdown */}
-                    {(() => {
-                      const activeStaff =
-                        data.staff.find((s) => s.id === selectedCalendarStaffId) || data.staff[0];
-                      if (!activeStaff) return null;
-                      const calSummary = getStaffAttendanceSummary(activeStaff);
-                      return (
-                        <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-4">
-                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100">
-                            <div>
-                              <h2 className="text-sm font-bold text-slate-950">
-                                Monthly Attendance Calendar ({currentYearMonth}) — {activeStaff.name}
-                              </h2>
-                              <p className="text-xs text-slate-500 mt-0.5">
-                                Click any date cell below to toggle Present (P) → Half Day (H) → Absent (A). Salary updates automatically on present basis.
-                              </p>
-                            </div>
-                            <ModernSelect
-                              value={activeStaff.id}
-                              onChange={(e) => setSelectedCalendarStaffId(Number(e.target.value))}
-                              className="px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold text-slate-900"
-                            >
-                              {data.staff.map((s) => (
-                                <option key={s.id} value={s.id}>
-                                  {s.name} ({s.trade})
-                                </option>
-                              ))}
-                            </ModernSelect>
-                          </div>
+                  {staffList.length > 0 && !isSimpleMode && !isProductAcc && (() => {
+                    const presentCount = staffList.filter(
+                      (st) => getStaffDayStatus(st, currentDayOfMonth) === "present"
+                    ).length;
+                    const salariedCount = staffList.filter((st) => st.roleType === "monthly_staff").length;
+                    const gangLaborCount = staffList.length - salariedCount;
+                    const accruedPayrollInr = staffList.reduce(
+                      (acc, st) => acc + getStaffAttendanceSummary(st).earnedSalary,
+                      0
+                    );
+                    const totalAdvInr = staffList.reduce((acc, st) => acc + (st.advancePaid || 0), 0);
+                    return (
+                      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                        <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs">
+                          <span className="text-[11px] font-semibold text-slate-500">Present Today</span>
+                          <p className="text-xl font-extrabold text-emerald-700 mt-1">
+                            {presentCount} / {staffList.length}
+                          </p>
+                        </div>
+                        <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs">
+                          <span className="text-[11px] font-semibold text-slate-500">Engineers &amp; Staff</span>
+                          <p className="text-xl font-extrabold text-slate-950 mt-1">{salariedCount} Monthly</p>
+                        </div>
+                        <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs">
+                          <span className="text-[11px] font-semibold text-slate-500">NMR &amp; Contractor Gangs</span>
+                          <p className="text-xl font-extrabold text-slate-950 mt-1">{gangLaborCount} Crews</p>
+                        </div>
+                        <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs">
+                          <span className="text-[11px] font-semibold text-slate-500">Accrued Payroll (Net Adv)</span>
+                          <p className="text-xl font-extrabold text-slate-950 mt-1">
+                            ₹{Math.max(0, accruedPayrollInr - totalAdvInr).toLocaleString("en-IN")}
+                          </p>
+                          <p className="text-[10px] text-slate-500 mt-0.5">
+                            Advances: ₹{totalAdvInr.toLocaleString("en-IN")}
+                          </p>
+                        </div>
+                      </div>
+                    );
+                  })()}
 
-                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-                            <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200">
-                              <span className="text-emerald-700 font-semibold">Present Days</span>
-                              <p className="text-lg font-extrabold text-emerald-900 mt-0.5">{calSummary.present} Days</p>
-                            </div>
-                            <div className="p-3 rounded-xl bg-amber-50 border border-amber-200">
-                              <span className="text-amber-700 font-semibold">Half Days (0.5x)</span>
-                              <p className="text-lg font-extrabold text-amber-900 mt-0.5">{calSummary.half} Days</p>
-                            </div>
-                            <div className="p-3 rounded-xl bg-red-50 border border-red-200">
-                              <span className="text-red-700 font-semibold">Absent Days</span>
-                              <p className="text-lg font-extrabold text-red-900 mt-0.5">{calSummary.absent} Days</p>
-                            </div>
-                            <div className="p-3 rounded-xl bg-slate-900 text-white">
-                              <span className="text-slate-300 font-semibold">Earned Salary (Present Basis)</span>
-                              <p className="text-lg font-extrabold text-emerald-400 mt-0.5">
-                                ₹{calSummary.earnedSalary.toLocaleString("en-IN")}
-                              </p>
-                            </div>
-                          </div>
-
-                          <div className="grid grid-cols-7 gap-2 pt-2">
-                            {Array.from({ length: daysInCurrentMonth }, (_, idx) => idx + 1).map((dayNum) => {
-                              const status = getStaffDayStatus(activeStaff, dayNum);
-                              const dateKey = `${currentYearMonth}-${String(dayNum).padStart(2, "0")}`;
-                              const nextStatus =
-                                status === "present" ? "half_day" : status === "half_day" ? "absent" : "present";
+                  {staffList.length === 0 ? (
+                    <div className="bg-white rounded-2xl border border-dashed border-slate-200 p-12 text-center">
+                      <Users className="w-10 h-10 text-slate-400 mx-auto mb-3" />
+                      <h3 className="font-bold text-slate-900 text-base">
+                        {isProductAcc ? "No Staff Members Registered" : "No Workers or Staff Registered"}
+                      </h3>
+                      <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
+                        {isProductAcc
+                          ? "Add counter salesmen, storekeepers, delivery boys, or factory workers to track attendance and wages."
+                          : "Add site engineers, daily wage masons, or contractor gangs to manage attendance and wages."}
+                      </p>
+                      <button
+                        onClick={() => setModalOpen("staff")}
+                        className="mt-4 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
+                      >
+                        + Register Staff Member
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto shadow-sm">
+                        <table className="w-full text-left text-xs">
+                          <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase tracking-wider font-semibold">
+                            <tr>
+                              <th className="px-5 py-3.5">{isProductAcc ? "Staff / Team Name" : "Name / Gang Name"}</th>
+                              <th className="px-5 py-3.5">{isProductAcc ? "Branch & Role" : "Location & Trade"}</th>
+                              <th className="px-5 py-3.5">Base Pay Rate</th>
+                              <th className="px-5 py-3.5">Today Present Toggle</th>
+                              <th className="px-5 py-3.5">Present Days (Month)</th>
+                              <th className="px-5 py-3.5">{isSimpleMode ? "Earned & Advance (Kharchi)" : "Net Earnings & Advances"}</th>
+                              <th className="px-5 py-3.5 text-right">Actions</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100 text-slate-700">
+                            {staffList.map((st) => {
+                              const summary = getStaffAttendanceSummary(st);
+                              const todayStatus = getStaffDayStatus(st, currentDayOfMonth);
                               return (
-                                <button
-                                  key={dayNum}
-                                  type="button"
-                                  onClick={() => handleSetStaffAttendance(activeStaff.id, dateKey, nextStatus)}
-                                  className={`p-2.5 rounded-xl border text-center transition flex flex-col items-center justify-center gap-1 ${status === "present"
-                                    ? "bg-emerald-50 border-emerald-200 text-emerald-800 hover:bg-emerald-100"
-                                    : status === "half_day"
-                                      ? "bg-amber-50 border-amber-200 text-amber-800 hover:bg-amber-100"
-                                      : status === "absent"
-                                        ? "bg-red-50 border-red-200 text-red-700 hover:bg-red-100"
-                                        : "bg-slate-50 border-slate-200 text-slate-400 hover:bg-slate-100"
-                                    }`}
-                                >
-                                  <span className="text-[11px] font-bold">{dayNum}</span>
-                                  <span className="text-[10px] font-extrabold uppercase">
-                                    {status === "present" ? "P" : status === "half_day" ? "H" : status === "absent" ? "A" : "—"}
-                                  </span>
-                                </button>
+                                <tr key={st.id} className="hover:bg-slate-50/70 transition">
+                                  <td className="px-5 py-4">
+                                    <div className="font-bold text-slate-950">{st.name}</div>
+                                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-medium capitalize">
+                                      {st.roleType.replace("_", " ")}
+                                    </span>
+                                  </td>
+                                  <td className="px-5 py-4">
+                                    <div className="font-medium text-slate-800">{st.trade}</div>
+                                    <div className="text-[11px] text-slate-500">{st.siteName}</div>
+                                  </td>
+                                  <td className="px-5 py-4 font-semibold text-slate-900">
+                                    {st.dailyWage ? `₹${st.dailyWage}/day` : `₹${st.monthlySalary?.toLocaleString("en-IN")}/mo`}
+                                  </td>
+                                  <td className="px-5 py-4">
+                                    <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-[11px] font-bold">
+                                      <button
+                                        type="button"
+                                        onClick={() => handleSetStaffAttendance(st.id, todayIsoDate, "present")}
+                                        className={`px-2 py-1 rounded-md transition ${todayStatus === "present"
+                                          ? "bg-emerald-600 text-white shadow-2xs"
+                                          : "text-slate-600 hover:text-slate-900"
+                                          }`}
+                                      >
+                                        Present
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleSetStaffAttendance(st.id, todayIsoDate, "half_day")}
+                                        className={`px-2 py-1 rounded-md transition ${todayStatus === "half_day"
+                                          ? "bg-amber-500 text-white shadow-2xs"
+                                          : "text-slate-600 hover:text-slate-900"
+                                          }`}
+                                      >
+                                        Half
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleSetStaffAttendance(st.id, todayIsoDate, "absent")}
+                                        className={`px-2 py-1 rounded-md transition ${todayStatus === "absent"
+                                          ? "bg-red-600 text-white shadow-2xs"
+                                          : "text-slate-600 hover:text-slate-900"
+                                          }`}
+                                      >
+                                        Absent
+                                      </button>
+                                    </div>
+                                  </td>
+                                  <td className="px-5 py-4">
+                                    <button
+                                      type="button"
+                                      onClick={() => setSelectedCalendarStaffId(st.id)}
+                                      className="font-mono font-bold text-blue-700 hover:text-blue-900 bg-blue-50 px-2.5 py-1 rounded-lg border border-blue-200"
+                                    >
+                                      {summary.effectiveDays} / {daysInCurrentMonth} Days
+                                    </button>
+                                  </td>
+                                  <td className="px-5 py-4">
+                                    <div className="font-extrabold text-slate-950 text-sm">
+                                      ₹{Math.max(0, summary.earnedSalary - (st.advancePaid || 0)).toLocaleString("en-IN")}
+                                      <span className="text-[10px] font-semibold text-emerald-700 ml-1">Net</span>
+                                    </div>
+                                    <div className="text-[10px] text-slate-500 mt-0.5">
+                                      Earned ₹{summary.baseEarned.toLocaleString("en-IN")}
+                                      {(st.overtimePay || 0) > 0 && (
+                                        <span className="text-blue-700 font-bold ml-1">
+                                          +OT ₹{(st.overtimePay || 0).toLocaleString("en-IN")}
+                                        </span>
+                                      )}
+                                      {(st.advancePaid || 0) > 0 && (
+                                        <span className="text-amber-700 font-bold ml-1">
+                                          • Adv -₹{(st.advancePaid || 0).toLocaleString("en-IN")}
+                                        </span>
+                                      )}
+                                    </div>
+                                    {staffOtOpenId === st.id && (
+                                      <div className="mt-1.5 flex items-center gap-1">
+                                        <input
+                                          type="number"
+                                          min="1"
+                                          placeholder="₹ OT"
+                                          value={staffOtInput}
+                                          onChange={(e) => setStaffOtInput(e.target.value)}
+                                          className="w-20 px-2 py-1 rounded-lg border border-blue-300 text-[11px] font-bold"
+                                        />
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            const amt = Math.abs(Number(staffOtInput) || 0);
+                                            if (amt > 0) handleAddStaffOvertime(st.id, amt);
+                                            setStaffOtOpenId(null);
+                                            setStaffOtInput("");
+                                          }}
+                                          className="px-2 py-1 rounded-lg bg-blue-600 text-white text-[10px] font-bold"
+                                        >
+                                          +OT
+                                        </button>
+                                        {(st.overtimePay || 0) > 0 && (
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              handleAddStaffOvertime(st.id, 0, true);
+                                              setStaffOtOpenId(null);
+                                            }}
+                                            className="px-1.5 py-1 rounded-lg border border-slate-200 text-slate-600 text-[10px]"
+                                          >
+                                            Clear
+                                          </button>
+                                        )}
+                                      </div>
+                                    )}
+                                    {staffAdvOpenId === st.id && (
+                                      <div className="mt-1.5 flex items-center gap-1">
+                                        <input
+                                          type="number"
+                                          min="1"
+                                          placeholder="₹ Adv"
+                                          value={staffAdvInput}
+                                          onChange={(e) => setStaffAdvInput(e.target.value)}
+                                          className="w-20 px-2 py-1 rounded-lg border border-amber-300 text-[11px] font-bold"
+                                        />
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            const amt = Math.abs(Number(staffAdvInput) || 0);
+                                            if (amt > 0) handleAddStaffAdvance(st.id, amt);
+                                            setStaffAdvOpenId(null);
+                                            setStaffAdvInput("");
+                                          }}
+                                          className="px-2 py-1 rounded-lg bg-amber-600 text-white text-[10px] font-bold"
+                                        >
+                                          Save
+                                        </button>
+                                        {(st.advancePaid || 0) > 0 && (
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              handleAddStaffAdvance(st.id, 0, true);
+                                              setStaffAdvOpenId(null);
+                                            }}
+                                            className="px-1.5 py-1 rounded-lg border border-slate-200 text-slate-600 text-[10px]"
+                                          >
+                                            Clear
+                                          </button>
+                                        )}
+                                      </div>
+                                    )}
+                                  </td>
+                                  <td className="px-5 py-4 text-right">
+                                    <div className="inline-flex items-center justify-end gap-1.5 flex-wrap">
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setStaffOtOpenId(staffOtOpenId === st.id ? null : st.id);
+                                          setStaffAdvOpenId(null);
+                                          setStaffOtInput("");
+                                        }}
+                                        className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-blue-50 text-blue-800 font-semibold border border-blue-200 hover:bg-blue-100 transition shadow-2xs"
+                                      >
+                                        <span>+ OT</span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setStaffAdvOpenId(staffAdvOpenId === st.id ? null : st.id);
+                                          setStaffOtOpenId(null);
+                                          setStaffAdvInput("");
+                                        }}
+                                        className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-amber-50 text-amber-800 font-semibold border border-amber-200 hover:bg-amber-100 transition shadow-2xs"
+                                      >
+                                        <span>{isSimpleMode ? "+ Kharchi" : "+ Advance"}</span>
+                                      </button>
+                                      <button
+                                        onClick={() => setSelectedStaffForPayslip(st)}
+                                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-50 text-emerald-700 font-semibold border border-emerald-200 hover:bg-emerald-100 transition shadow-2xs"
+                                      >
+                                        <Printer className="w-3 h-3" />
+                                        <span>Payslip</span>
+                                      </button>
+                                    </div>
+                                  </td>
+                                </tr>
                               );
                             })}
+                          </tbody>
+                        </table>
+                      </div>
+
+                      {/* Monthly Attendance Calendar & Present-Basis Salary Breakdown */}
+                      {(() => {
+                        const activeStaff =
+                          staffList.find((s) => s.id === selectedCalendarStaffId) || staffList[0];
+                        if (!activeStaff) return null;
+                        const calSummary = getStaffAttendanceSummary(activeStaff);
+                        return (
+                          <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-4">
+                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100">
+                              <div>
+                                <h2 className="text-sm font-bold text-slate-950">
+                                  Monthly Attendance Calendar ({currentYearMonth}) — {activeStaff.name}
+                                </h2>
+                                <p className="text-xs text-slate-500 mt-0.5">
+                                  Click any date cell below to toggle Present (P) → Half Day (H) → Absent (A). Salary updates automatically on present basis.
+                                </p>
+                              </div>
+                              <ModernSelect
+                                value={activeStaff.id}
+                                onChange={(e) => setSelectedCalendarStaffId(Number(e.target.value))}
+                                className="px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold text-slate-900"
+                              >
+                                {staffList.map((s) => (
+                                  <option key={s.id} value={s.id}>
+                                    {s.name} ({s.trade})
+                                  </option>
+                                ))}
+                              </ModernSelect>
+                            </div>
+
+                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                              <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200">
+                                <span className="text-emerald-700 font-semibold">Present Days</span>
+                                <p className="text-lg font-extrabold text-emerald-900 mt-0.5">{calSummary.present} Days</p>
+                              </div>
+                              <div className="p-3 rounded-xl bg-amber-50 border border-amber-200">
+                                <span className="text-amber-700 font-semibold">Half Days (0.5x)</span>
+                                <p className="text-lg font-extrabold text-amber-900 mt-0.5">{calSummary.half} Days</p>
+                              </div>
+                              <div className="p-3 rounded-xl bg-red-50 border border-red-200">
+                                <span className="text-red-700 font-semibold">Absent Days</span>
+                                <p className="text-lg font-extrabold text-red-900 mt-0.5">{calSummary.absent} Days</p>
+                              </div>
+                              <div className="p-3 rounded-xl bg-slate-900 text-white">
+                                <span className="text-slate-300 font-semibold">Earned Salary (Present Basis)</span>
+                                <p className="text-lg font-extrabold text-emerald-400 mt-0.5">
+                                  ₹{calSummary.earnedSalary.toLocaleString("en-IN")}
+                                </p>
+                              </div>
+                            </div>
+
+                            <div className="overflow-x-auto">
+                              <div className="grid grid-cols-7 gap-2 pt-2 min-w-[440px]">
+                                {Array.from({ length: daysInCurrentMonth }, (_, idx) => idx + 1).map((dayNum) => {
+                                  const status = getStaffDayStatus(activeStaff, dayNum);
+                                  const dateKey = `${currentYearMonth}-${String(dayNum).padStart(2, "0")}`;
+                                  const nextStatus =
+                                    status === "present" ? "half_day" : status === "half_day" ? "absent" : "present";
+                                  return (
+                                    <button
+                                      key={dayNum}
+                                      type="button"
+                                      onClick={() => handleSetStaffAttendance(activeStaff.id, dateKey, nextStatus)}
+                                      className={`p-2.5 rounded-xl border text-center transition flex flex-col items-center justify-center gap-1 ${status === "present"
+                                        ? "bg-emerald-50 border-emerald-200 text-emerald-800 hover:bg-emerald-100"
+                                        : status === "half_day"
+                                          ? "bg-amber-50 border-amber-200 text-amber-800 hover:bg-amber-100"
+                                          : status === "absent"
+                                            ? "bg-red-50 border-red-200 text-red-700 hover:bg-red-100"
+                                            : "bg-slate-50 border-slate-200 text-slate-400 hover:bg-slate-100"
+                                        }`}
+                                    >
+                                      <span className="text-[11px] font-bold">{dayNum}</span>
+                                      <span className="text-[10px] font-extrabold uppercase">
+                                        {status === "present" ? "P" : status === "half_day" ? "H" : status === "absent" ? "A" : "—"}
+                                      </span>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
                           </div>
-                        </div>
-                      );
-                    })()}
-                  </>
-                )}
-              </div>
-            )}
+                        );
+                      })()}
+                    </>
+                  )}
+                </div>
+              );
+            })()}
 
             {/* 5. SALES, CUSTOMER ORDERS & POS + LENA HAI (UDHAR) */}
-            {activeView === "sales" && (
+            {activeView === "sales" && !isSimpleMode && data.businessProfile?.accountType !== "product_based" && (
+              <MidServiceSalesView
+                data={branchScopedData}
+                userRole={userRole}
+                activeSiteName={activeLocationLabel}
+                onClearSiteFilter={clearActiveLocationFilter}
+                totalSalesInr={totalSalesInr}
+                totalDebtorsReceivablesInr={totalDebtorsReceivablesInr}
+                exportSalesCSV={exportSalesCSV}
+                setModalOpen={setModalOpen}
+                onPrefillNewSale={({ clientName, siteId }) => {
+                  setSaleForm((prev) => ({
+                    ...prev,
+                    ...(clientName ? { clientName } : {}),
+                    ...(siteId ? { siteId } : {}),
+                  }));
+                  setModalOpen("sale");
+                }}
+                onPrefillCustomerPayment={(cust) => {
+                  setSelectedCustomerForPay(cust.name ? cust : null);
+                  setModalOpen("customer_payment");
+                }}
+                handleMarkSalePaid={handleMarkSalePaid}
+                handleReleaseRetention={handleReleaseRetention}
+                handleDeleteSale={handleDeleteSale}
+                setSelectedInvoiceForBill={setSelectedInvoiceForBill}
+                handleConvertQuotation={handleConvertQuotation}
+                showToast={showToast}
+              />
+            )}
+
+            {activeView === "sales" && (isSimpleMode || data.businessProfile?.accountType === "product_based") && (
               <SalesOrdersView
-                data={data}
+                data={branchScopedData}
                 isSimpleMode={isSimpleMode}
                 isProductBased={data.businessProfile?.accountType === "product_based"}
                 salesTab={salesTab}
@@ -5942,17 +8244,72 @@ function DashboardContent() {
                 totalDebtorsReceivablesInr={totalDebtorsReceivablesInr}
                 exportSalesCSV={exportSalesCSV}
                 handleMarkSalePaid={handleMarkSalePaid}
+                handleReleaseRetention={handleReleaseRetention}
                 setSelectedInvoiceForBill={setSelectedInvoiceForBill}
                 setSelectedShopBillForPrint={setSelectedShopBillForPrint}
                 handleAdvanceOrderStatus={handleAdvanceOrderStatus}
                 handleMarkOrderPaid={handleMarkOrderPaid}
                 handleConvertOrderToSale={handleConvertOrderToSale}
                 handleConvertQuotation={handleConvertQuotation}
+                handleMarkShopSalePaid={handleMarkShopSalePaid}
+                onOpenReceiveCustomerPayment={(cust) => {
+                  setSelectedCustomerForPay(cust.name ? cust : null);
+                  setModalOpen("customer_payment");
+                }}
+                activeBranchLabel={activeLocationLabel}
+                onClearBranchFilter={clearActiveLocationFilter}
+                showToast={showToast}
               />
             )}
 
             {/* 6. PURCHASES & SUPPLIER DENA HAI */}
-            {activeView === "purchases" && (
+            {activeView === "purchases" && !isSimpleMode && data.businessProfile?.accountType !== "product_based" && (
+              <MidServicePurchasesView
+                data={data}
+                scopedPurchases={branchScopedData.purchases}
+                userRole={userRole}
+                activeSiteName={activeLocationLabel}
+                onClearSiteFilter={clearActiveLocationFilter}
+                totalPurchasesInr={totalPurchasesInr}
+                totalCreditorsPayablesInr={totalCreditorsPayablesInr}
+                exportPurchasesCSV={exportPurchasesCSV}
+                setModalOpen={setModalOpen}
+                onPrefillNewPurchase={({ vendorName, vendorGstin, siteId }) => {
+                  setPurchaseForm((prev) => ({
+                    ...prev,
+                    poNumber:
+                      prev.poNumber ||
+                      `PO-${new Date().toISOString().slice(0, 7).replace("-", "")}-${Math.floor(100 + Math.random() * 900)}`,
+                    ...(vendorName ? { vendorName } : {}),
+                    ...(vendorGstin ? { vendorGstin } : {}),
+                    ...(siteId ? { siteId } : {}),
+                  }));
+                  setModalOpen("purchase");
+                }}
+                onOpenPaySupplier={(poId) => {
+                  setSelectedPoForPayId(poId);
+                  setModalOpen("supplier_payment");
+                }}
+                onPrefillGrnFromPo={(po) => {
+                  setGrnForm((prev) => ({
+                    ...prev,
+                    poNumber: po.poNumber,
+                    vendorName: po.vendorName,
+                    destination: po.siteName,
+                    itemName: po.itemsSummary,
+                    qcStatus: "passed",
+                  }));
+                  setModalOpen("grn");
+                }}
+                handleUpdatePurchaseDelivery={handleUpdatePurchaseDelivery}
+                handleMarkPurchasePaid={handleMarkPurchasePaid}
+                handleDeletePurchase={handleDeletePurchase}
+                setSelectedPoForBill={setSelectedPoForBill}
+                showToast={showToast}
+              />
+            )}
+
+            {activeView === "purchases" && (isSimpleMode || data.businessProfile?.accountType === "product_based") && (
               <div className="space-y-6 max-w-7xl mx-auto">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
@@ -6007,7 +8364,7 @@ function DashboardContent() {
                 </div>
 
                 {/* Supplier Payables Strip */}
-                <div className="grid grid-cols-3 gap-3 sm:gap-4">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
                   <div className="bg-white p-3.5 sm:p-4 rounded-2xl border border-slate-200 shadow-xs">
                     <span className="text-[11px] font-semibold text-slate-500">Total Purchases</span>
                     <p className="text-base sm:text-xl font-extrabold text-slate-950 mt-0.5 truncate">
@@ -6030,7 +8387,7 @@ function DashboardContent() {
                   </div>
                 </div>
 
-                {data.purchases.length === 0 ? (
+                {branchScopedData.purchases.length === 0 ? (
                   <div className="bg-white rounded-2xl border border-dashed border-slate-200 p-12 text-center">
                     <ShoppingCart className="w-10 h-10 text-slate-400 mx-auto mb-3" />
                     <h3 className="font-bold text-slate-900 text-base">No Purchase Orders Created</h3>
@@ -6063,88 +8420,131 @@ function DashboardContent() {
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100 text-slate-700">
-                        {data.purchases.map((po) => (
-                          <tr key={po.id} className="hover:bg-slate-50/70 transition">
-                            <td className="px-5 py-4 font-mono font-bold text-slate-900">{po.poNumber}</td>
-                            <td className="px-5 py-4 font-bold text-slate-950">{po.vendorName}</td>
-                            <td className="px-5 py-4 text-slate-600">{po.itemsSummary}</td>
-                            <td className="px-5 py-4">{po.siteName}</td>
-                            <td className="px-5 py-4">
-                              <div className="font-extrabold text-slate-950">
-                                ₹{po.totalAmount.toLocaleString("en-IN")}
-                              </div>
-                              {po.paymentStatus !== "paid" && (po.paidAmount || 0) > 0 && (
-                                <div className="text-[10px] font-semibold text-amber-700 mt-0.5">
-                                  Paid ₹{(po.paidAmount || 0).toLocaleString("en-IN")} • Due ₹
-                                  {Math.max(0, po.totalAmount - (po.paidAmount || 0)).toLocaleString("en-IN")}
+                        {branchScopedData.purchases.map((po) => {
+                          const matchedGrn = (data.goodsReceiptNotes || []).find(
+                            (g) => g.poNumber.toLowerCase() === po.poNumber.toLowerCase()
+                          );
+                          return (
+                            <tr key={po.id} className="hover:bg-slate-50/70 transition">
+                              <td className="px-5 py-4 font-mono font-bold text-slate-900">{po.poNumber}</td>
+                              <td className="px-5 py-4 font-bold text-slate-950">{po.vendorName}</td>
+                              <td className="px-5 py-4 text-slate-600">{po.itemsSummary}</td>
+                              <td className="px-5 py-4">{po.siteName}</td>
+                              <td className="px-5 py-4">
+                                <div className="font-extrabold text-slate-950">
+                                  ₹{po.totalAmount.toLocaleString("en-IN")}
                                 </div>
-                              )}
-                            </td>
-                            <td className="px-5 py-4">
-                              <span
-                                className={`px-2 py-0.5 rounded-full font-semibold capitalize ${po.deliveryStatus === "delivered"
-                                  ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                                  : po.deliveryStatus === "in_transit"
-                                    ? "bg-amber-50 text-amber-800 border border-amber-200"
-                                    : "bg-blue-50 text-blue-700 border border-blue-200"
-                                  }`}
-                              >
-                                {po.deliveryStatus.replace("_", " ")}
-                              </span>
-                            </td>
-                            <td className="px-5 py-4 text-right">
-                              <div className="inline-flex items-center justify-end gap-1.5 flex-wrap">
-                                {po.deliveryStatus === "ordered" && (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleUpdatePurchaseDelivery(po.id, "in_transit")}
-                                    className="px-2.5 py-1.5 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 font-semibold hover:bg-amber-100 transition"
-                                  >
-                                    In Transit
-                                  </button>
+                                {po.paymentStatus !== "paid" && (po.paidAmount || 0) > 0 && (
+                                  <div className="text-[10px] font-semibold text-amber-700 mt-0.5">
+                                    Paid ₹{(po.paidAmount || 0).toLocaleString("en-IN")} • Due ₹
+                                    {Math.max(0, po.totalAmount - (po.paidAmount || 0)).toLocaleString("en-IN")}
+                                  </div>
                                 )}
-                                {po.deliveryStatus !== "delivered" && (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleUpdatePurchaseDelivery(po.id, "delivered")}
-                                    className="px-2.5 py-1.5 rounded-lg bg-blue-600 text-white font-semibold hover:bg-blue-700 transition"
-                                  >
-                                    Delivered
-                                  </button>
+                              </td>
+                              <td className="px-5 py-4">
+                                <span
+                                  className={`px-2 py-0.5 rounded-full font-semibold capitalize ${po.deliveryStatus === "delivered"
+                                    ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                                    : po.deliveryStatus === "in_transit"
+                                      ? "bg-amber-50 text-amber-800 border border-amber-200"
+                                      : "bg-blue-50 text-blue-700 border border-blue-200"
+                                    }`}
+                                >
+                                  {po.deliveryStatus.replace("_", " ")}
+                                </span>
+                                {!isSimpleMode && (
+                                  <div className="mt-1">
+                                    {matchedGrn ? (
+                                      <span
+                                        className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${matchedGrn.qcStatus === "passed"
+                                            ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                            : "bg-red-50 text-red-700 border-red-200"
+                                          }`}
+                                      >
+                                        3-Way QC {matchedGrn.qcStatus} ({matchedGrn.grnNo})
+                                      </span>
+                                    ) : (
+                                      <span className="text-[10px] font-semibold text-slate-400">
+                                        Awaiting GRN QC
+                                      </span>
+                                    )}
+                                  </div>
                                 )}
-                                {po.paymentStatus !== "paid" && (
-                                  <>
+                              </td>
+                              <td className="px-5 py-4 text-right">
+                                <div className="inline-flex items-center justify-end gap-1.5 flex-wrap">
+                                  {po.deliveryStatus === "ordered" && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleUpdatePurchaseDelivery(po.id, "in_transit")}
+                                      className="px-2.5 py-1.5 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 font-semibold hover:bg-amber-100 transition"
+                                    >
+                                      In Transit
+                                    </button>
+                                  )}
+                                  {po.deliveryStatus !== "delivered" && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleUpdatePurchaseDelivery(po.id, "delivered")}
+                                      className="px-2.5 py-1.5 rounded-lg bg-blue-600 text-white font-semibold hover:bg-blue-700 transition"
+                                    >
+                                      Delivered
+                                    </button>
+                                  )}
+                                  {!isSimpleMode && !matchedGrn && (
                                     <button
                                       type="button"
                                       onClick={() => {
-                                        setSelectedPoForPayId(po.id);
-                                        setModalOpen("supplier_payment");
+                                        setGrnForm((prev) => ({
+                                          ...prev,
+                                          poNumber: po.poNumber,
+                                          vendorName: po.vendorName,
+                                          destination: po.siteName,
+                                          itemName: po.itemsSummary,
+                                          qcStatus: "passed",
+                                        }));
+                                        setModalOpen("grn");
                                       }}
-                                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 font-semibold hover:bg-amber-100 transition shadow-2xs"
+                                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-indigo-50 text-indigo-800 border border-indigo-200 font-semibold hover:bg-indigo-100 transition shadow-2xs"
                                     >
-                                      <span>{isSimpleMode ? "Part Pay" : "Pay Installment"}</span>
+                                      <ClipboardCheck className="w-3 h-3" />
+                                      <span>Log GRN</span>
                                     </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => handleMarkPurchasePaid(po.id)}
-                                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white font-semibold hover:bg-emerald-700 transition shadow-2xs"
-                                    >
-                                      <CheckCircle2 className="w-3 h-3" />
-                                      <span>Mark Paid</span>
-                                    </button>
-                                  </>
-                                )}
-                                <button
-                                  onClick={() => setSelectedPoForBill(po)}
-                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-100 text-slate-800 font-semibold border border-slate-200 hover:bg-slate-200 transition shadow-2xs"
-                                >
-                                  <FileText className="w-3 h-3" />
-                                  <span>View PO Slip</span>
-                                </button>
-                              </div>
-                            </td>
-                          </tr>
-                        ))}
+                                  )}
+                                  {po.paymentStatus !== "paid" && (
+                                    <>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setSelectedPoForPayId(po.id);
+                                          setModalOpen("supplier_payment");
+                                        }}
+                                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 font-semibold hover:bg-amber-100 transition shadow-2xs"
+                                      >
+                                        <span>{isSimpleMode ? "Part Pay" : "Pay Installment"}</span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleMarkPurchasePaid(po.id)}
+                                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white font-semibold hover:bg-emerald-700 transition shadow-2xs"
+                                      >
+                                        <CheckCircle2 className="w-3 h-3" />
+                                        <span>Mark Paid</span>
+                                      </button>
+                                    </>
+                                  )}
+                                  <button
+                                    onClick={() => setSelectedPoForBill(po)}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-100 text-slate-800 font-semibold border border-slate-200 hover:bg-slate-200 transition shadow-2xs"
+                                  >
+                                    <FileText className="w-3 h-3" />
+                                    <span>View PO Slip</span>
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>
@@ -6182,2441 +8582,898 @@ function DashboardContent() {
             )}
 
             {/* 7. REPORTS & P&L FINANCIAL STATEMENT / SIMPLE HISAB */}
-            {activeView === "reports" && (() => {
-              const isProductAccount = data.businessProfile?.accountType === "product_based";
-              const posTotalInr = (data.shopSales || []).reduce((acc, s) => acc + s.totalAmount, 0);
-              const combinedSalesInr = isProductAccount ? totalSalesInr + posTotalInr : totalSalesInr;
-              const combinedProfitInr = combinedSalesInr - totalPurchasesInr - totalExpensesInr;
-              const expensesList = data.expenses || [];
+            {activeView === "reports" && (!isSimpleMode && data.businessProfile?.accountType !== "product_based" ? (
+              <MidServiceReportsView
+                data={branchScopedData}
+                activeSiteName={activeLocationLabel}
+                onClearSiteFilter={clearActiveLocationFilter}
+                selectedSiteFilter={selectedSiteFilter}
+                totalSalesInr={totalSalesInr}
+                totalSalesBaseInr={totalSalesBaseInr}
+                totalSalesGstInr={totalSalesGstInr}
+                totalPurchasesInr={totalPurchasesInr}
+                estimatedInputTaxGstInr={estimatedInputTaxGstInr}
+                netGstPayableInr={netGstPayableInr}
+                totalExpensesInr={totalExpensesInr}
+                totalDebtorsReceivablesInr={totalDebtorsReceivablesInr}
+                totalCreditorsPayablesInr={totalCreditorsPayablesInr}
+                totalTdsDeductedInr={totalTdsDeductedInr}
+                getSiteFinancials={getSiteFinancials}
+                exportSalesCSV={exportSalesCSV}
+                exportPurchasesCSV={exportPurchasesCSV}
+                exportExpensesCSV={exportExpensesCSV}
+                exportGstr1CSV={exportGstr1CSV}
+                exportPnLCSV={exportPnLCSV}
+                exportDayBookCSV={exportDayBookCSV}
+                setModalOpen={setModalOpen}
+                setActiveView={setActiveView}
+                handleDeleteExpense={handleDeleteExpense}
+                tdsForm={tdsForm}
+                setTdsForm={setTdsForm}
+                showTdsAddForm={showTdsAddForm}
+                setShowTdsAddForm={setShowTdsAddForm}
+                handleCreateTdsRecord={handleCreateTdsRecord}
+                handleMarkTdsDeposited={handleMarkTdsDeposited}
+                voucherForm={voucherForm}
+                setVoucherForm={setVoucherForm}
+                showVoucherAddForm={showVoucherAddForm}
+                setShowVoucherAddForm={setShowVoucherAddForm}
+                handleCreateVoucher={handleCreateVoucher}
+                showToast={showToast}
+              />
+            ) : (
+              <SimpleAndProductReportsView
+                data={branchScopedData}
+                rawData={data}
+                isSimpleMode={isSimpleMode}
+                activeSiteName={activeLocationLabel}
+                onClearSiteFilter={clearActiveLocationFilter}
+                selectedSiteFilter={selectedSiteFilter}
+                totalSalesInr={totalSalesInr}
+                totalSalesBaseInr={totalSalesBaseInr}
+                totalSalesGstInr={totalSalesGstInr}
+                totalPurchasesInr={totalPurchasesInr}
+                estimatedInputTaxGstInr={estimatedInputTaxGstInr}
+                netGstPayableInr={netGstPayableInr}
+                totalExpensesInr={totalExpensesInr}
+                totalDebtorsReceivablesInr={totalDebtorsReceivablesInr}
+                totalCreditorsPayablesInr={totalCreditorsPayablesInr}
+                totalTdsDeductedInr={totalTdsDeductedInr}
+                getSiteFinancials={getSiteFinancials}
+                exportSalesCSV={exportSalesCSV}
+                exportPurchasesCSV={exportPurchasesCSV}
+                exportExpensesCSV={exportExpensesCSV}
+                exportGstr1CSV={exportGstr1CSV}
+                exportPnLCSV={exportPnLCSV}
+                exportDayBookCSV={exportDayBookCSV}
+                setModalOpen={setModalOpen}
+                setActiveView={setActiveView}
+                handleDeleteExpense={handleDeleteExpense}
+                tdsForm={tdsForm}
+                setTdsForm={setTdsForm}
+                showTdsAddForm={showTdsAddForm}
+                setShowTdsAddForm={setShowTdsAddForm}
+                handleCreateTdsRecord={handleCreateTdsRecord}
+                handleMarkTdsDeposited={handleMarkTdsDeposited}
+                voucherForm={voucherForm}
+                setVoucherForm={setVoucherForm}
+                showVoucherAddForm={showVoucherAddForm}
+                setShowVoucherAddForm={setShowVoucherAddForm}
+                handleCreateVoucher={handleCreateVoucher}
+                showToast={showToast}
+              />
+            ))}
 
-              return (
-                          <div className="space-y-6 max-w-7xl mx-auto">
-                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                              <div>
-                                <h1 className="text-2xl font-extrabold text-slate-950">
-                                  {isSimpleMode ? "Daily Account & Profit (Aaj Ka Hisab / Munafa)" : "Financial Reports & P&L Statement"}
-                                </h1>
-                                <p className="text-xs text-slate-500 mt-1">
-                                  {isSimpleMode
-                                    ? "Simple earnings (Kamai: Cash + UPI + Bills), purchases (Kharid), credit (Udhar) & net profit (Bachat)."
-                                    : isProductAccount
-                                      ? "Branch-wise revenue, POS counter turnover, purchase spend, and 18% GST reconciliation."
-                                      : "GST 18% reconciliation, site-wise margins, sales revenue vs procurement expenses."}
-                                </p>
-                              </div>
-                              <div className="flex flex-wrap items-center gap-2">
-                                {isSimpleMode && (
-                                  <>
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        const msg = `Aaj ki kul kamai ${combinedSalesInr} rupaye hai. Maal kharid ${totalPurchasesInr} rupaye, aur shudh bachat ${combinedProfitInr} rupaye hai. Customers se lena hai ${totalDebtorsReceivablesInr} rupaye.`;
-                                        if (typeof window !== "undefined" && "speechSynthesis" in window) {
-                                          window.speechSynthesis.cancel();
-                                          const u = new SpeechSynthesisUtterance(msg);
-                                          u.lang = "en-IN";
-                                          u.rate = 0.95;
-                                          window.speechSynthesis.speak(u);
-                                        }
-                                        showToast("Playing audio summary...");
-                                      }}
-                                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-blue-50 border border-blue-200 text-blue-800 text-xs font-bold hover:bg-blue-100 transition"
-                                    >
-                                      <Volume2 className="w-3.5 h-3.5 text-blue-600" />
-                                      <span>Listen Summary (Suno)</span>
-                                    </button>
-                                    <a
-                                      href={`https://wa.me/?text=${encodeURIComponent(
-                                        `📊 *${data.businessProfile?.companyName || "Shop"} — Daily Summary (Hisab)*\n` +
-                                        `• Total Earnings (Kamai): ₹${combinedSalesInr.toLocaleString("en-IN")}\n` +
-                                        `• Purchases (Maal Kharid): ₹${totalPurchasesInr.toLocaleString("en-IN")}\n` +
-                                        `• Net Profit (Munafa / Bachat): ₹${combinedProfitInr.toLocaleString("en-IN")}\n` +
-                                        `• To Collect (Lena Hai): ₹${totalDebtorsReceivablesInr.toLocaleString("en-IN")}\n` +
-                                        `• To Pay (Dena Hai): ₹${totalCreditorsPayablesInr.toLocaleString("en-IN")}`
-                                      )}`}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 transition"
-                                    >
-                                      <Smartphone className="w-3.5 h-3.5" />
-                                      <span>WhatsApp Summary (Hisab)</span>
-                                    </a>
-                                  </>
-                                )}
-                                <button
-                                  onClick={exportSalesCSV}
-                                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-slate-200 text-slate-800 text-xs font-semibold shadow-xs hover:bg-slate-50 transition"
-                                >
-                                  <Download className="w-3.5 h-3.5 text-blue-600" />
-                                  <span>Download Sales CSV</span>
-                                </button>
-                                <button
-                                  onClick={exportPurchasesCSV}
-                                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-slate-200 text-slate-800 text-xs font-semibold shadow-xs hover:bg-slate-50 transition"
-                                >
-                                  <Download className="w-3.5 h-3.5 text-emerald-600" />
-                                  <span>Download Purchases CSV</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={exportGstr1CSV}
-                                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-800 text-xs font-semibold shadow-xs hover:bg-indigo-100 transition"
-                                >
-                                  <FileSpreadsheet className="w-3.5 h-3.5 text-indigo-600" />
-                                  <span>GSTR-1 Tax CSV</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setModalOpen("expense")}
-                                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-rose-600 text-white text-xs font-bold shadow-xs hover:bg-rose-700 transition"
-                                >
-                                  <Plus className="w-3.5 h-3.5" />
-                                  <span>{isSimpleMode ? "Add Expense (Kharch)" : "Log Expense"}</span>
-                                </button>
-                              </div>
-                            </div>
+            {/* 8. VENDORS DIRECTORY */}
+            {activeView === "vendors" && !isSimpleMode && data.businessProfile?.accountType !== "product_based" && (
+              <MidServiceSuppliersView
+                data={data}
+                userRole={userRole}
+                setModalOpen={setModalOpen}
+                onPrefillNewPurchase={({ vendorName, vendorGstin }) => {
+                  setPurchaseForm((prev) => ({
+                    ...prev,
+                    poNumber:
+                      prev.poNumber ||
+                      `PO-${new Date().toISOString().slice(0, 7).replace("-", "")}-${Math.floor(100 + Math.random() * 900)}`,
+                    ...(vendorName ? { vendorName } : {}),
+                    ...(vendorGstin ? { vendorGstin } : {}),
+                  }));
+                  setModalOpen("purchase");
+                }}
+                onOpenPaySupplier={(poId) => {
+                  setSelectedPoForPayId(poId);
+                  setModalOpen("supplier_payment");
+                }}
+                onPrefillAddSubcontractor={() => {
+                  setStaffForm((prev) => ({
+                    ...prev,
+                    roleType: "contractor_team",
+                    trade: "Civil / MEP Subcontractor",
+                  }));
+                  setModalOpen("staff");
+                }}
+                onPrefillIssueToContractor={(contractorName) => {
+                  setIssueForm((prev) => ({
+                    ...prev,
+                    contractorOrGang: contractorName,
+                    quantity: "",
+                  }));
+                  setModalOpen("issue");
+                }}
+                handleUpdateVendor={handleUpdateVendor}
+                handleDeleteVendor={handleDeleteVendor}
+                showToast={showToast}
+              />
+            )}
 
-                            {/* Financial Summary Cards */}
-                            <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                              <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
-                                <span className="text-xs font-semibold text-slate-500">
-                                  {isSimpleMode ? "Total Earnings (Kul Kamai)" : "Gross Sales & POS"}
-                                </span>
-                                <p className="text-2xl font-bold text-slate-950 mt-1">₹{combinedSalesInr.toLocaleString("en-IN")}</p>
-                                <p className="text-[11px] text-slate-500 mt-1">
-                                  {isProductAccount ? `POS: ₹${posTotalInr.toLocaleString("en-IN")}` : `Base: ₹${totalSalesBaseInr.toLocaleString("en-IN")}`}
-                                </p>
-                              </div>
-
-                              <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
-                                <span className="text-xs font-semibold text-slate-500">
-                                  {isSimpleMode ? "Stock Purchases & Expenses (Kharid + Kharch)" : "Procurements & Expenses"}
-                                </span>
-                                <p className="text-2xl font-bold text-slate-950 mt-1">
-                                  ₹{(totalPurchasesInr + totalExpensesInr).toLocaleString("en-IN")}
-                                </p>
-                                <p className="text-[11px] text-slate-500 mt-1">
-                                  POs ₹{totalPurchasesInr.toLocaleString("en-IN")} • Expenses ₹{totalExpensesInr.toLocaleString("en-IN")}
-                                </p>
-                              </div>
-
-                              <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
-                                <span className="text-xs font-semibold text-slate-500">
-                                  {isSimpleMode ? "True Net Profit (Shudh Bachat)" : "True Net Margin"}
-                                </span>
-                                <p className={`text-2xl font-bold mt-1 ${combinedProfitInr >= 0 ? "text-emerald-700" : "text-red-700"}`}>
-                                  ₹{combinedProfitInr.toLocaleString("en-IN")}
-                                </p>
-                                <p className="text-[11px] text-slate-500 mt-1">
-                                  After Purchases &amp; Daily Expenses ({combinedSalesInr > 0 ? `${((combinedProfitInr / combinedSalesInr) * 100).toFixed(1)}%` : "0%"})
-                                </p>
-                              </div>
-
-                              {isSimpleMode ? (
-                                <div className="bg-amber-50/70 p-5 rounded-2xl border border-amber-200 shadow-sm">
-                                  <span className="text-xs font-semibold text-amber-900">To Collect (Lena Hai vs Dena Hai)</span>
-                                  <p className="text-2xl font-bold text-amber-800 mt-1">₹{totalDebtorsReceivablesInr.toLocaleString("en-IN")}</p>
-                                  <p className="text-[11px] text-amber-900 mt-1">
-                                    To Pay (Dena Hai): ₹{totalCreditorsPayablesInr.toLocaleString("en-IN")}
-                                  </p>
-                                </div>
-                              ) : (
-                                <div className="bg-white p-5 rounded-2xl border border-blue-200 bg-blue-50/20 shadow-sm">
-                                  <span className="text-xs font-semibold text-blue-900">Net GST Output Liability</span>
-                                  <p className="text-2xl font-bold text-blue-950 mt-1">₹{netGstPayableInr.toLocaleString("en-IN")}</p>
-                                  <p className="text-[11px] text-blue-700 mt-1">After 18% Input Tax Credit</p>
-                                </div>
-                              )}
-                            </div>
-
-                            {/* Branch-wise (Product) or Site-wise (Service) P&L Table */}
-                            <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
-                              <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider mb-4">
-                                {isProductAccount
-                                  ? isSimpleMode
-                                    ? "Branch / Factory Earnings & Spend (Kamai / Kharch)"
-                                    : "Branch, Factory & Shop Revenue Breakdown"
-                                  : "Site-Wise Revenue & Expense Ledger"}
-                              </h3>
-
-                              {isProductAccount ? (
-                                productBranches.length === 0 ? (
-                                  <div className="py-8 text-center text-xs text-slate-500 bg-slate-50 rounded-xl">
-                                    No shops or manufacturing units added yet. Add a branch to compare branch-wise sales &amp; profit.
-                                  </div>
-                                ) : (
-                                  <div className="overflow-x-auto">
-                                    <table className="w-full text-left text-xs">
-                                      <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase font-semibold">
-                                        <tr>
-                                          <th className="px-4 py-3">Code</th>
-                                          <th className="px-4 py-3">Branch / Unit</th>
-                                          <th className="px-4 py-3">Type</th>
-                                          <th className="px-4 py-3">
-                                            {isSimpleMode ? "Sales & POS (Kamai)" : "Sales & POS Revenue"}
-                                          </th>
-                                          <th className="px-4 py-3">Purchases</th>
-                                          <th className="px-4 py-3">Net Margin</th>
-                                        </tr>
-                                      </thead>
-                                      <tbody className="divide-y divide-slate-100 text-slate-700">
-                                        {productBranches.map((shp) => {
-                                          const posRev = (data.shopSales || [])
-                                            .filter((b) => b.shopId === shp.id)
-                                            .reduce((acc, b) => acc + b.totalAmount, 0);
-                                          const invRev = data.sales
-                                            .filter((s) => s.siteId === shp.id)
-                                            .reduce((acc, s) => acc + s.totalAmount, 0);
-                                          const branchSales = posRev + invRev;
-                                          const branchPurchases = data.purchases
-                                            .filter((p) => p.siteId === shp.id)
-                                            .reduce((acc, p) => acc + p.totalAmount, 0);
-                                          const branchMargin = branchSales - branchPurchases;
-                                          const meta = getBranchMeta(shp.branchType);
-                                          return (
-                                            <tr key={shp.id} className="hover:bg-slate-50/60 transition">
-                                              <td className="px-4 py-3.5 font-bold font-mono text-blue-700">{shp.code}</td>
-                                              <td className="px-4 py-3.5 font-bold text-slate-900">{shp.name}</td>
-                                              <td className="px-4 py-3.5">
-                                                <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-semibold text-[11px]">
-                                                  {meta.shortLabel}
-                                                </span>
-                                              </td>
-                                              <td className="px-4 py-3.5 font-semibold text-emerald-700">
-                                                ₹{branchSales.toLocaleString("en-IN")}
-                                              </td>
-                                              <td className="px-4 py-3.5 font-semibold text-slate-800">
-                                                ₹{branchPurchases.toLocaleString("en-IN")}
-                                              </td>
-                                              <td className={`px-4 py-3.5 font-bold ${branchMargin >= 0 ? "text-emerald-700" : "text-red-700"}`}>
-                                                ₹{branchMargin.toLocaleString("en-IN")}
-                                              </td>
-                                            </tr>
-                                          );
-                                        })}
-                                      </tbody>
-                                    </table>
-                                  </div>
-                                )
-                              ) : data.sites.length === 0 ? (
-                                <div className="py-8 text-center text-xs text-slate-500 bg-slate-50 rounded-xl">
-                                  No sites available yet. Add projects to see site-wise profitability and revenue allocation.
-                                </div>
-                              ) : (
-                                <div className="overflow-x-auto">
-                                  <table className="w-full text-left text-xs">
-                                    <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase font-semibold">
-                                      <tr>
-                                        <th className="px-4 py-3">Site Code</th>
-                                        <th className="px-4 py-3">Project Name</th>
-                                        <th className="px-4 py-3">Budget</th>
-                                        <th className="px-4 py-3">Sales Invoiced</th>
-                                        <th className="px-4 py-3">Purchases Spent</th>
-                                        <th className="px-4 py-3">Net Site Margin</th>
-                                      </tr>
-                                    </thead>
-                                    <tbody className="divide-y divide-slate-100 text-slate-700">
-                                      {data.sites.map((site) => {
-                                        const siteSales = data.sales
-                                          .filter((s) => s.siteId === site.id)
-                                          .reduce((acc, s) => acc + s.totalAmount, 0);
-                                        const sitePurchases = data.purchases
-                                          .filter((p) => p.siteId === site.id)
-                                          .reduce((acc, p) => acc + p.totalAmount, 0);
-                                        const siteMargin = siteSales - sitePurchases;
-
-                                        return (
-                                          <tr key={site.id} className="hover:bg-slate-50/60 transition">
-                                            <td className="px-4 py-3.5 font-bold font-mono text-blue-700">{site.code}</td>
-                                            <td className="px-4 py-3.5 font-bold text-slate-900">{site.name}</td>
-                                            <td className="px-4 py-3.5">₹{site.budget.toLocaleString("en-IN")}</td>
-                                            <td className="px-4 py-3.5 font-semibold text-emerald-700">
-                                              ₹{siteSales.toLocaleString("en-IN")}
-                                            </td>
-                                            <td className="px-4 py-3.5 font-semibold text-slate-800">
-                                              ₹{sitePurchases.toLocaleString("en-IN")}
-                                            </td>
-                                            <td className={`px-4 py-3.5 font-bold ${siteMargin >= 0 ? "text-emerald-700" : "text-red-700"}`}>
-                                              ₹{siteMargin.toLocaleString("en-IN")}
-                                            </td>
-                                          </tr>
-                                        );
-                                      })}
-                                    </tbody>
-                                  </table>
-                                </div>
-                              )}
-                            </div>
-
-                            {/* Operating Expenses Register (Kharch Register) */}
-                            <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-4">
-                              <div className="flex flex-wrap items-center justify-between gap-2">
-                                <div>
-                                  <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider">
-                                    {isSimpleMode ? "Operating Expenses Register (Dukaan / Factory Kharch)" : "Operating Overhead Expenses Register"}
-                                  </h3>
-                                  <p className="text-xs text-slate-500 mt-0.5">
-                                    Total Expenses Recorded: <b className="text-rose-700">₹{totalExpensesInr.toLocaleString("en-IN")}</b> ({expensesList.length} entries)
-                                  </p>
-                                </div>
-                                <button
-                                  type="button"
-                                  onClick={() => setModalOpen("expense")}
-                                  className="px-3.5 py-2 rounded-xl bg-rose-600 text-white text-xs font-bold hover:bg-rose-700 inline-flex items-center gap-1"
-                                >
-                                  <Plus className="w-3.5 h-3.5" />
-                                  <span>{isSimpleMode ? "Add Expense (Kharch)" : "+ Log Expense"}</span>
-                                </button>
-                              </div>
-
-                              {expensesList.length === 0 ? (
-                                <div className="py-6 text-center text-xs text-slate-500 bg-slate-50 rounded-xl border border-dashed border-slate-200">
-                                  No shop rent, freight, electricity, or overhead expenses recorded yet.
-                                </div>
-                              ) : (
-                                <div className="overflow-x-auto">
-                                  <table className="w-full text-left text-xs">
-                                    <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase font-semibold">
-                                      <tr>
-                                        <th className="px-4 py-3">Date</th>
-                                        <th className="px-4 py-3">Expense Note</th>
-                                        <th className="px-4 py-3">Category</th>
-                                        <th className="px-4 py-3">Mode</th>
-                                        <th className="px-4 py-3">Amount</th>
-                                        <th className="px-4 py-3 text-right">Action</th>
-                                      </tr>
-                                    </thead>
-                                    <tbody className="divide-y divide-slate-100 text-slate-700">
-                                      {expensesList.map((exp) => (
-                                        <tr key={exp.id} className="hover:bg-slate-50/60 transition">
-                                          <td className="px-4 py-3 font-mono text-[11px]">{exp.date}</td>
-                                          <td className="px-4 py-3 font-bold text-slate-900">{exp.title}</td>
-                                          <td className="px-4 py-3">
-                                            <span className="px-2 py-0.5 rounded bg-rose-50 text-rose-800 border border-rose-200 text-[11px] font-semibold">
-                                              {exp.category}
-                                            </span>
-                                          </td>
-                                          <td className="px-4 py-3 font-semibold">{exp.paymentMode}</td>
-                                          <td className="px-4 py-3 font-bold text-rose-700">
-                                            ₹{exp.amount.toLocaleString("en-IN")}
-                                          </td>
-                                          <td className="px-4 py-3 text-right">
-                                            <button
-                                              type="button"
-                                              onClick={() => handleDeleteExpense(exp.id)}
-                                              className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 transition"
-                                              title="Delete expense"
-                                            >
-                                              <Trash2 className="w-3.5 h-3.5" />
-                                            </button>
-                                          </td>
-                                        </tr>
-                                      ))}
-                                    </tbody>
-                                  </table>
-                                </div>
-                              )}
-                            </div>
-
-                            {/* ============================================================== */}
-                            {/* EXECUTIVE VISUAL ANALYTICS (CASHFLOW RING, PAYMENT DONUT, STOCK & ORDERS) */}
-                            {/* ============================================================== */}
-                            <DashboardAnalyticsCharts
-                              data={data}
-                              isSimpleMode={isSimpleMode}
-                              totalSalesInr={totalSalesInr}
-                              totalPurchasesInr={totalPurchasesInr}
-                              totalDebtorsReceivablesInr={totalDebtorsReceivablesInr}
-                              totalCreditorsPayablesInr={totalCreditorsPayablesInr}
-                              totalExpensesInr={totalExpensesInr}
-                              setActiveView={setActiveView}
-                            />
-                          </div>
-              );
-            })()}
-
-{/* 8. VENDORS DIRECTORY */ }
-{
-  activeView === "vendors" && (
-    <div className="space-y-6 max-w-7xl mx-auto">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-extrabold text-slate-950">Vendors & Subcontractors</h1>
-          <p className="text-xs text-slate-500 mt-1">Verified suppliers for steel, RMC, cement, aggregates, and machinery.</p>
-        </div>
-        <button
-          onClick={() => setModalOpen("vendor")}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold shadow-sm hover:bg-slate-800 transition"
-        >
-          <Plus className="w-3.5 h-3.5" />
-          <span>Add New Vendor</span>
-        </button>
-      </div>
-
-      {data.vendors.length === 0 ? (
-        <div className="bg-white rounded-2xl border border-dashed border-slate-200 p-12 text-center">
-          <Store className="w-10 h-10 text-slate-400 mx-auto mb-3" />
-          <h3 className="font-bold text-slate-900 text-base">No Vendors Registered</h3>
-          <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
-            Add your cement mills, steel traders, and RMC plant suppliers to manage procurement.
-          </p>
-          <button
-            onClick={() => setModalOpen("vendor")}
-            className="mt-4 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
-          >
-            + Register Vendor
-          </button>
-        </div>
-      ) : (
-        <div className="grid md:grid-cols-3 gap-6">
-          {data.vendors.map((v) => (
-            <div key={v.id} className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
-              <div className="flex items-start justify-between">
-                <h3 className="font-bold text-slate-950 text-base">{v.name}</h3>
-                <span className="text-xs font-bold text-amber-700 px-2 py-0.5 rounded bg-amber-50 border border-amber-200">
-                  ★ {v.rating}
-                </span>
-              </div>
-              <p className="text-xs text-blue-700 font-semibold mt-1">{v.category}</p>
-              <div className="mt-4 space-y-1.5 text-xs text-slate-600">
-                <p className="flex items-center gap-2"><User className="w-3.5 h-3.5 text-slate-400 shrink-0" /> Contact: <b>{v.contactPerson}</b></p>
-                <p className="flex items-center gap-2"><Phone className="w-3.5 h-3.5 text-slate-400 shrink-0" /> Phone: <b>{v.phone}</b></p>
-                <p className="flex items-center gap-2"><MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" /> Location: <b>{v.city}</b></p>
-                <p className="font-mono text-[11px] text-slate-500">GSTIN: {v.gstin}</p>
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
-  )
-}
-
-{/* 9. TENDERS & EMD BIDS */ }
-{
-  activeView === "tenders" && (
-    <div className="space-y-6 max-w-7xl mx-auto">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-extrabold text-slate-950">Tenders & Infrastructure Bidding</h1>
-          <p className="text-xs text-slate-500 mt-1">Track government tenders (NHAI, CPWD, PWD) and private bidding with EMD amounts.</p>
-        </div>
-        <button
-          onClick={() => setModalOpen("tender")}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold shadow-sm hover:bg-slate-800 transition"
-        >
-          <Plus className="w-3.5 h-3.5" />
-          <span>Track New Tender</span>
-        </button>
-      </div>
-
-      {data.tenders.length === 0 ? (
-        <div className="bg-white rounded-2xl border border-dashed border-slate-200 p-12 text-center">
-          <FileText className="w-10 h-10 text-slate-400 mx-auto mb-3" />
-          <h3 className="font-bold text-slate-900 text-base">No Tenders Tracked Yet</h3>
-          <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
-            Add upcoming CPWD, NHAI, or private civil infrastructure tenders with EMD and submission dates.
-          </p>
-          <button
-            onClick={() => setModalOpen("tender")}
-            className="mt-4 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
-          >
-            + Track Tender
-          </button>
-        </div>
-      ) : (
-        <div className="grid md:grid-cols-2 gap-6">
-          {data.tenders.map((tender) => (
-            <div key={tender.id} className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
-              <div className="flex items-start justify-between gap-3">
-                <div>
-                  <span className="text-[10px] font-mono font-bold text-slate-500 px-2 py-0.5 rounded bg-slate-100">
-                    {tender.tenderNumber}
-                  </span>
-                  <h3 className="font-bold text-slate-950 text-base mt-2">{tender.title}</h3>
-                  <p className="text-xs text-slate-500 mt-1 font-medium">🏛️ {tender.authority}</p>
-                </div>
-                <span className="text-xs px-2.5 py-1 rounded-full bg-blue-50 text-blue-700 font-bold border border-blue-200 capitalize shrink-0">
-                  {tender.status.replace("_", " ")}
-                </span>
-              </div>
-
-              <div className="mt-6 pt-4 border-t border-slate-100 grid grid-cols-2 gap-4 text-xs">
-                <div>
-                  <span className="text-slate-500">Estimated Project Value:</span>
-                  <p className="font-extrabold text-slate-950 text-base mt-0.5">
-                    ₹{tender.estimatedValue.toLocaleString("en-IN")}
-                  </p>
-                </div>
-                <div>
-                  <span className="text-slate-500">EMD Required:</span>
-                  <p className="font-extrabold text-slate-950 text-base mt-0.5">
-                    ₹{tender.emdAmount.toLocaleString("en-IN")}
-                  </p>
-                </div>
-              </div>
-
-              <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
-                <span>Submission Deadline: <b>{tender.deadline}</b></span>
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
-  )
-}
-
-{/* 10. DAILY PROGRESS REPORTS (DPR) */ }
-{
-  activeView === "dpr" && (
-    <div className="space-y-6 max-w-7xl mx-auto">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-extrabold text-slate-950">Daily Progress Reports (DPR)</h1>
-          <p className="text-xs text-slate-500 mt-1">Verified daily logs submitted by Site Engineers and confirmed by the Owner.</p>
-        </div>
-        <div className="flex items-center gap-2">
-          <button
-            onClick={() => setModalOpen("dpr")}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold shadow-sm hover:bg-slate-800 transition"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>Log DPR Directly</span>
-          </button>
-          <button
-            onClick={() => setActiveView("ai_chat")}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold shadow-sm hover:bg-indigo-700 transition"
-          >
-            <Bot className="w-3.5 h-3.5" />
-            <span>Submit via AI Chatbot</span>
-          </button>
-        </div>
-      </div>
-
-      {data.dailyReports.length === 0 ? (
-        <div className="bg-white rounded-2xl border border-dashed border-slate-200 p-12 text-center">
-          <ClipboardList className="w-10 h-10 text-slate-400 mx-auto mb-3" />
-          <h3 className="font-bold text-slate-900 text-base">No DPR Reports Logged</h3>
-          <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
-            Record daily weather, active labor, concrete casting, and site blockers.
-          </p>
-          <button
-            onClick={() => setModalOpen("dpr")}
-            className="mt-4 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
-          >
-            + Log Daily Progress
-          </button>
-        </div>
-      ) : (
-        <div className="space-y-4">
-          {data.dailyReports.map((report) => (
-            <div key={report.id} className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
-              <div className="flex items-center justify-between pb-4 border-b border-slate-100">
-                <div>
-                  <h3 className="font-bold text-slate-950 text-base">{report.siteName}</h3>
-                  <p className="text-xs text-slate-500">Report Date: {report.date} • Weather: {report.weather}</p>
-                </div>
-                <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
-                  Owner Approved
-                </span>
-              </div>
-
-              <div className="mt-4 grid md:grid-cols-2 gap-6 text-xs">
-                <div>
-                  <p className="font-bold text-slate-900 mb-1">Work Completed:</p>
-                  <p className="text-slate-700 leading-relaxed bg-slate-50 p-3 rounded-lg border border-slate-100">
-                    {report.workCompleted}
-                  </p>
-                </div>
-                <div>
-                  <p className="font-bold text-slate-900 mb-1">Active Machinery & Labor:</p>
-                  <p className="text-slate-700 bg-slate-50 p-3 rounded-lg border border-slate-100">
-                    {report.machineryActive} • <b>{report.laborCount} Workers</b> active on site.
-                  </p>
-                  {report.blockers && (
-                    <div className="mt-3">
-                      <p className="font-bold text-amber-900 mb-1">Blockers / Delays:</p>
-                      <p className="text-amber-800 bg-amber-50/50 p-2.5 rounded-lg border border-amber-200/60">
-                        {report.blockers}
-                      </p>
+            {activeView === "vendors" && (isSimpleMode || data.businessProfile?.accountType === "product_based") && (() => {
+                const isProductAcc = data.businessProfile?.accountType === "product_based";
+                return (
+                  <div className="space-y-6 max-w-7xl mx-auto">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div>
+                        <h1 className="text-2xl font-extrabold text-slate-950">
+                          {isProductAcc
+                            ? isSimpleMode
+                              ? "Suppliers & Wholesalers (Maal Dene Wale)"
+                              : "Suppliers, Wholesalers & Distributors"
+                            : "Vendors & Subcontractors"}
+                        </h1>
+                        <p className="text-xs text-slate-500 mt-1">
+                          {isProductAcc
+                            ? "Verified distributors, factories, and wholesalers for stock restocking & purchase orders."
+                            : "Verified suppliers for steel, RMC, cement, aggregates, and machinery."}
+                        </p>
+                      </div>
+                      <button
+                        onClick={() => setModalOpen("vendor")}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold shadow-sm hover:bg-slate-800 transition shrink-0"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>{isProductAcc ? "Add New Supplier" : "Add New Vendor"}</span>
+                      </button>
                     </div>
-                  )}
-                </div>
-              </div>
 
-              <div className="mt-4 pt-3 border-t border-slate-100 text-xs text-slate-500 flex justify-between">
-                <span>Logged By: <b>{report.engineerName}</b></span>
-                <span>Verified & Committed to Records</span>
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
-  )
-}
-
-{/* 11. OWNER APPROVAL QUEUE */ }
-{
-  activeView === "approvals" && (
-    <div className="space-y-6 max-w-7xl mx-auto">
-      <div>
-        <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-50 text-amber-800 text-xs font-bold border border-amber-200 mb-2">
-          <ShieldAlert className="w-3.5 h-3.5 text-amber-600" />
-          Owner Quality Control Engine
-        </div>
-        <h1 className="text-2xl font-extrabold text-slate-950">Pending Owner Confirmations</h1>
-        <p className="text-xs text-slate-500 mt-1">
-          Site supervisors and engineers input logs via conversational AI chatbot or WhatsApp.
-          All entries are structured here. Only confirmed requests write to production database tables.
-        </p>
-      </div>
-
-      {data.approvalQueue.length === 0 ? (
-        <div className="bg-white rounded-2xl border border-dashed border-slate-200 p-12 text-center">
-          <ShieldAlert className="w-10 h-10 text-slate-400 mx-auto mb-3" />
-          <h3 className="font-bold text-slate-900 text-base">Approval Queue is Clear</h3>
-          <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
-            When site engineers type or speak into the AI Chatbot, their structured logs appear here for your confirmation.
-          </p>
-        </div>
-      ) : (
-        <div className="space-y-4">
-          {data.approvalQueue.map((item) => (
-            <div
-              key={item.id}
-              className={`bg-white rounded-2xl border p-6 shadow-sm transition ${item.status === "pending"
-                ? "border-amber-300 ring-1 ring-amber-300/30"
-                : "border-slate-200 opacity-75"
-                }`}
-            >
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 border-b border-slate-100">
-                <div className="flex items-center gap-3">
-                  <span className="text-xs font-mono font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-700">
-                    REQ #{item.id}
-                  </span>
-                  <span className="text-xs font-bold text-slate-900 px-2 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 capitalize">
-                    {item.entityType.replace("_", " ")}
-                  </span>
-                  <span className="text-xs text-slate-500">Site: <b>{item.siteName}</b></span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <span className="text-xs text-slate-400">{item.timestamp}</span>
-                  <span
-                    className={`text-xs px-2.5 py-0.5 rounded-full font-bold capitalize ${item.status === "approved"
-                      ? "bg-emerald-100 text-emerald-800"
-                      : item.status === "rejected"
-                        ? "bg-red-100 text-red-800"
-                        : "bg-amber-100 text-amber-800"
-                      }`}
-                  >
-                    {item.status}
-                  </span>
-                </div>
-              </div>
-
-              <div className="mt-4 grid md:grid-cols-12 gap-6">
-                <div className="md:col-span-8 space-y-3">
-                  <div>
-                    <p className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
-                      Raw Note from {item.submitterName} ({item.submitterRole}):
-                    </p>
-                    <p className="text-sm text-slate-800 bg-slate-50 p-3 rounded-xl border border-slate-200 italic">
-                      &quot;{item.rawAiInput}&quot;
-                    </p>
-                  </div>
-
-                  <div>
-                    <p className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
-                      Structured AI Entity:
-                    </p>
-                    <div className="p-3 rounded-xl bg-slate-900 text-emerald-400 font-mono text-xs">
-                      {JSON.stringify(item.details, null, 2)}
-                    </div>
-                  </div>
-                </div>
-
-                <div className="md:col-span-4 flex flex-col justify-between bg-slate-50 p-4 rounded-xl border border-slate-200">
-                  <div>
-                    <div className="flex items-center justify-between text-xs mb-2">
-                      <span className="font-semibold text-slate-700">AI Confidence:</span>
-                      <span className="font-bold text-emerald-700">{(item.aiConfidence * 100).toFixed(0)}%</span>
-                    </div>
-                    <p className="text-xs text-slate-600 leading-relaxed">
-                      {item.summary}
-                    </p>
-                  </div>
-
-                  {item.status === "pending" ? (
-                    userRole === "owner" ? (
-                      <div className="mt-6 flex flex-col gap-2">
+                    {data.vendors.length === 0 ? (
+                      <div className="bg-white rounded-2xl border border-dashed border-slate-200 p-12 text-center">
+                        <Store className="w-10 h-10 text-slate-400 mx-auto mb-3" />
+                        <h3 className="font-bold text-slate-900 text-base">
+                          {isProductAcc ? "No Suppliers Registered" : "No Vendors Registered"}
+                        </h3>
+                        <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
+                          {isProductAcc
+                            ? "Add your wholesale suppliers, factories, and distributors to place quick repeat purchase orders."
+                            : "Add your cement mills, steel traders, and RMC plant suppliers to manage procurement."}
+                        </p>
                         <button
-                          onClick={() => handleApprovalAction(item.id, "approve")}
-                          className="w-full py-2.5 rounded-xl bg-emerald-600 text-white font-bold text-xs hover:bg-emerald-700 transition shadow-sm flex items-center justify-center gap-1.5"
+                          onClick={() => setModalOpen("vendor")}
+                          className="mt-4 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
                         >
-                          <CheckCircle2 className="w-4 h-4" />
-                          Confirm &amp; Write to Database
-                        </button>
-                        <button
-                          onClick={() => openEditApprovalModal(item)}
-                          className="w-full py-2 rounded-xl bg-white border border-slate-300 text-slate-800 font-semibold text-xs hover:bg-slate-100 transition flex items-center justify-center gap-1.5"
-                        >
-                          <Pencil className="w-3.5 h-3.5" />
-                          Edit Details Before Approving
-                        </button>
-                        <button
-                          onClick={() => handleApprovalAction(item.id, "reject")}
-                          className="w-full py-2 rounded-xl bg-white border border-red-300 text-red-700 font-semibold text-xs hover:bg-red-50 transition"
-                        >
-                          Reject Update
+                          {isProductAcc ? "+ Register Supplier" : "+ Register Vendor"}
                         </button>
                       </div>
                     ) : (
-                      <div className="mt-6 p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold flex items-center gap-2">
-                        <Lock className="w-4 h-4 shrink-0 text-amber-600" />
-                        <span>Restricted: Only the Owner can approve or reject requests.</span>
+                      <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6">
+                        {data.vendors.map((v) => {
+                          const digits = v.phone.replace(/\D/g, "");
+                          const waDigits = digits.length === 10 ? `91${digits}` : digits;
+                          const waMsg = encodeURIComponent(
+                            `Namaste ${v.contactPerson || v.name},\nPlease share rate & availability for a new restock order from ${data.businessProfile?.companyName || "our store"}.`
+                          );
+                          return (
+                            <div key={v.id} className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-xs hover:shadow-md hover:border-slate-300 transition flex flex-col justify-between gap-4">
+                              <div>
+                                <div className="flex items-start justify-between gap-2">
+                                  <h3 className="font-bold text-slate-950 text-base">{v.name}</h3>
+                                  <span className="text-xs font-bold text-amber-700 px-2 py-0.5 rounded bg-amber-50 border border-amber-200 shrink-0">
+                                    ★ {v.rating}
+                                  </span>
+                                </div>
+                                <p className="text-xs text-blue-700 font-semibold mt-1">{v.category}</p>
+                                <div className="mt-4 space-y-1.5 text-xs text-slate-600">
+                                  <p className="flex items-center gap-2"><User className="w-3.5 h-3.5 text-slate-400 shrink-0" /> Contact: <b>{v.contactPerson}</b></p>
+                                  <p className="flex items-center gap-2"><Phone className="w-3.5 h-3.5 text-slate-400 shrink-0" /> Phone: <b>{v.phone}</b></p>
+                                  <p className="flex items-center gap-2"><MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" /> Location: <b>{v.city}</b></p>
+                                  <p className="font-mono text-[11px] text-slate-500">GSTIN: {v.gstin}</p>
+                                </div>
+                              </div>
+                              {waDigits && (
+                                <div className="flex items-center gap-2 pt-2 border-t border-slate-100 text-xs font-bold">
+                                  <a
+                                    href={`tel:${waDigits}`}
+                                    className="px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-slate-800 hover:bg-slate-100 inline-flex items-center gap-1.5"
+                                  >
+                                    <Phone className="w-3.5 h-3.5 text-blue-600" />
+                                    <span>Call</span>
+                                  </a>
+                                  <a
+                                    href={`https://wa.me/${waDigits}?text=${waMsg}`}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="flex-1 py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white inline-flex items-center justify-center gap-1.5"
+                                  >
+                                    <Smartphone className="w-3.5 h-3.5" />
+                                    <span>WhatsApp Reorder</span>
+                                  </a>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
                       </div>
-                    )
-                  ) : (
-                    <div className="mt-4 p-2.5 rounded-lg bg-white border text-center text-xs font-semibold text-slate-600">
-                      {item.status === "approved" ? "✅ Live in Database" : "❌ Rejected by Owner"}
-                    </div>
-                  )}
-                </div>
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
-  )
-}
-
-{/* 11B. TEAM LOGINS & ROLE ACCESS (OWNER ONLY) */ }
-{
-  activeView === "team_logins" && (
-    <div className="space-y-6 max-w-7xl mx-auto">
-      {userRole !== "owner" ? (
-        <div className="bg-white rounded-2xl border border-red-200 p-12 text-center shadow-sm">
-          <Lock className="w-10 h-10 text-red-500 mx-auto mb-3" />
-          <h3 className="font-bold text-slate-950 text-lg">Access Denied — Owner Only</h3>
-          <p className="text-xs text-slate-500 mt-1 max-w-md mx-auto">
-            Only the Owner login can create or manage logins for Supervisors, Site Engineers, Project Managers, and Managers.
-          </p>
-        </div>
-      ) : (
-        <>
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div>
-              <h1 className="text-2xl font-extrabold text-slate-950">Team Logins & Access Control</h1>
-              <p className="text-xs text-slate-500 mt-1">
-                Create and manage restricted logins for Supervisors, Site Engineers, Project Managers, and Managers.
-              </p>
-            </div>
-            <button
-              onClick={() => setModalOpen("user_login")}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold shadow-sm hover:bg-slate-800 transition"
-            >
-              <UserPlus className="w-3.5 h-3.5" />
-              <span>+ Create Team Login</span>
-            </button>
-          </div>
-
-          <div className="p-4 rounded-2xl bg-blue-50/70 border border-blue-200 flex items-start gap-3 text-xs text-blue-950">
-            <ShieldCheck className="w-5 h-5 text-blue-600 shrink-0 mt-0.5" />
-            <div>
-              <span className="font-bold">Active Security Rules:</span> Logins created for <b>Supervisor</b>, <b>Site Engineer</b>, <b>Project Manager</b>, and <b>Manager</b> can submit DPRs, POS bills, and site updates, but <b>cannot approve pending requests</b> and <b>cannot create or manage user logins</b>.
-            </div>
-          </div>
-
-          <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto shadow-sm">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase tracking-wider font-semibold">
-                <tr>
-                  <th className="px-5 py-3.5">Staff Member</th>
-                  <th className="px-5 py-3.5">Username / Email</th>
-                  <th className="px-5 py-3.5">Password</th>
-                  <th className="px-5 py-3.5">Role & Permissions</th>
-                  <th className="px-5 py-3.5">Assigned Site</th>
-                  <th className="px-5 py-3.5">Status</th>
-                  <th className="px-5 py-3.5 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 text-slate-700">
-                {(data.users || [defaultOwnerAccount]).map((u) => (
-                  <tr key={u.id} className="hover:bg-slate-50/70 transition">
-                    <td className="px-5 py-4">
-                      <div className="font-bold text-slate-950">{u.name}</div>
-                      <div className="text-[11px] text-slate-400">{u.phone}</div>
-                    </td>
-                    <td className="px-5 py-4 font-mono font-semibold text-slate-800">{u.username}</td>
-                    <td className="px-5 py-4 font-mono text-slate-600">{u.password}</td>
-                    <td className="px-5 py-4">
-                      <span
-                        className={`px-2.5 py-0.5 rounded-full font-bold uppercase text-[10px] ${u.role === "owner"
-                          ? "bg-slate-900 text-white"
-                          : "bg-blue-50 text-blue-700 border border-blue-200"
-                          }`}
-                      >
-                        {u.role.replace("_", " ")}
-                      </span>
-                      {u.role !== "owner" && (
-                        <div className="text-[10px] text-amber-700 mt-1 flex items-center gap-1 font-medium">
-                          <Lock className="w-2.5 h-2.5" /> No Approvals / No Login Creation
-                        </div>
-                      )}
-                    </td>
-                    <td className="px-5 py-4 text-slate-700">{u.assignedSite}</td>
-                    <td className="px-5 py-4">
-                      <span
-                        className={`px-2 py-0.5 rounded-full font-bold uppercase text-[10px] ${u.status === "active"
-                          ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                          : "bg-red-50 text-red-700 border border-red-200"
-                          }`}
-                      >
-                        {u.status}
-                      </span>
-                    </td>
-                    <td className="px-5 py-4 text-right">
-                      {u.id === currentUser?.id ? (
-                        <span className="text-[11px] text-slate-400 font-semibold">Current Owner</span>
-                      ) : (
-                        <div className="inline-flex items-center gap-2">
-                          <button
-                            onClick={() => handleToggleUserStatus(u.id)}
-                            className="px-2.5 py-1 rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-100 font-semibold text-[11px]"
-                          >
-                            {u.status === "active" ? "Disable" : "Enable"}
-                          </button>
-                          <button
-                            onClick={() => handleDeleteUser(u.id)}
-                            className="px-2.5 py-1 rounded-lg border border-red-200 text-red-600 hover:bg-red-50 font-semibold text-[11px]"
-                          >
-                            Delete
-                          </button>
-                        </div>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </>
-      )}
-    </div>
-  )
-}
-
-{/* 12. SITE STAFF AI CHATBOT */ }
-{
-  activeView === "ai_chat" && (
-    <div className="space-y-6 max-w-4xl mx-auto">
-      <div>
-        <h1 className="text-2xl font-extrabold text-slate-950">Site Engineer &amp; Supervisor AI Chatbot</h1>
-        <p className="text-xs text-slate-500 mt-1">
-          Site team inputs daily updates here via conversational prompts. AI parses data and stages it for Owner approval.
-        </p>
-      </div>
-
-      <div className="bg-white rounded-2xl border border-slate-200 shadow-sm flex flex-col h-[calc(100dvh-230px)] min-h-[420px] max-h-[600px]">
-        <div className="p-4 border-b border-slate-200 flex items-center justify-between bg-slate-50/50">
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center">
-              <Bot className="w-5 h-5" />
-            </div>
-            <div>
-              <p className="text-sm font-bold text-slate-900">DAMMERZ AI Site &amp; Staff Agent</p>
-              <p className="text-[11px] text-slate-500">
-                Live Gemini Parser • Logged in: {currentUser?.name} ({userRole.replace("_", " ").toUpperCase()})
-              </p>
-            </div>
-          </div>
-          <div className="flex items-center gap-2">
-            <ModernSelect
-              value={chatSiteId}
-              onChange={(e) => setChatSiteId(e.target.value)}
-              className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-800"
-            >
-              {(data.businessProfile?.accountType === "product_based"
-                ? (data.shops || []).map((s) => ({ id: s.id, name: s.name }))
-                : data.sites.map((s) => ({ id: s.id, name: s.name }))
-              ).map((loc) => (
-                <option key={loc.id} value={String(loc.id)}>
-                  {loc.name}
-                </option>
-              ))}
-            </ModernSelect>
-            <span className="text-xs px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 font-semibold border border-emerald-200">
-              Online &amp; Ready
-            </span>
-          </div>
-        </div>
-
-        <div className="flex-1 overflow-y-auto p-4 space-y-4 text-xs">
-          {chatMessages.map((msg, i) => (
-            <div
-              key={i}
-              className={`flex flex-col ${msg.sender === "user" ? "items-end" : "items-start"}`}
-            >
-              <div
-                className={`max-w-[85%] p-3.5 rounded-2xl ${msg.sender === "user"
-                  ? "bg-slate-900 text-white rounded-tr-none shadow-sm"
-                  : "bg-slate-100 text-slate-900 rounded-tl-none border border-slate-200/70"
-                  }`}
-              >
-                <p className="whitespace-pre-line leading-relaxed">{msg.text}</p>
-                {msg.queuedItem && (
-                  <div className="mt-2.5 p-2.5 rounded-xl bg-white border border-slate-200 text-[11px] space-y-1.5">
-                    <div className="flex items-center justify-between">
-                      <span className="font-bold uppercase text-indigo-700">
-                        {msg.queuedItem.entityType.replace("_", " ")}
-                      </span>
-                      <span className="text-emerald-700 font-semibold">
-                        {(msg.queuedItem.aiConfidence * 100).toFixed(0)}% AI Confidence
-                      </span>
-                    </div>
-                    <p className="font-semibold text-slate-800">{msg.queuedItem.summary}</p>
-                    {userRole === "owner" && (
-                      <button
-                        type="button"
-                        onClick={() => handleApprovalAction(msg.queuedItem!.id, "approve")}
-                        className="mt-1 px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-semibold hover:bg-emerald-700 transition"
-                      >
-                        ✓ Approve &amp; Save to Database
-                      </button>
                     )}
                   </div>
-                )}
-              </div>
-              <span className="text-[10px] text-slate-400 mt-1 px-1">{msg.time}</span>
-            </div>
-          ))}
+                );
+              })()
+            }
 
-          {isAiChatLoading && (
-            <div className="flex items-center gap-2 text-xs text-slate-500 bg-slate-50 p-3 rounded-xl border border-slate-200 w-fit">
-              <Sparkles className="w-4 h-4 text-indigo-600 animate-spin" />
-              <span>Gemini AI is parsing entities, checking units, and staging for Owner approval...</span>
-            </div>
-          )}
-        </div>
-
-        {/* Quick Indian Construction Prompt Chips */}
-        <div className="px-4 py-2 border-t border-slate-100 bg-slate-50 flex items-center gap-1.5 overflow-x-auto text-[11px] shrink-0">
-          <span className="text-slate-400 font-semibold shrink-0">Quick Log:</span>
-          <button
-            type="button"
-            onClick={() => setChatInput("Aaj 200 bags UltraTech cement receive hua Shree Ji se challan 4410")}
-            className="px-2.5 py-1 rounded-full bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 whitespace-nowrap"
-          >
-            📦 200 Bags Cement Inward
-          </button>
-          <button
-            type="button"
-            onClick={() => setChatInput("Today 18 masons and 24 helpers present, 2 hours overtime on 4th floor slab")}
-            className="px-2.5 py-1 rounded-full bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 whitespace-nowrap"
-          >
-            👷 18 Masons & 24 Helpers Attendance
-          </button>
-          <button
-            type="button"
-            onClick={() => setChatInput("15 tons Fe-550 TMT Steel delivered by Jindal Steel for raft")}
-            className="px-2.5 py-1 rounded-full bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 whitespace-nowrap"
-          >
-            🏗️ 15 Tons TMT Steel Delivery
-          </button>
-          <button
-            type="button"
-            onClick={() => setChatInput("Sold 50 bags UltraTech cement to Sharma Builders for 22500")}
-            className="px-2.5 py-1 rounded-full bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 whitespace-nowrap"
-          >
-            💰 Log Sale (₹22,500)
-          </button>
-          <button
-            type="button"
-            onClick={() => setChatInput("Purchased 10 tons TMT steel from Jindal Steel for 620000")}
-            className="px-2.5 py-1 rounded-full bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 whitespace-nowrap"
-          >
-            🛒 Log Purchase (₹6,20,000)
-          </button>
-        </div>
-
-        <form onSubmit={handleSendChatMessage} className="p-4 border-t border-slate-200 bg-slate-50/50 flex gap-2">
-          <button
-            type="button"
-            onClick={() => {
-              const SpeechRec = (window as unknown as { SpeechRecognition?: new () => { lang: string; onresult: (e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void; onend: () => void; start: () => void }; webkitSpeechRecognition?: new () => { lang: string; onresult: (e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void; onend: () => void; start: () => void } }).SpeechRecognition || (window as unknown as { webkitSpeechRecognition?: new () => { lang: string; onresult: (e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void; onend: () => void; start: () => void } }).webkitSpeechRecognition;
-              if (SpeechRec) {
-                const rec = new SpeechRec();
-                rec.lang = "en-IN";
-                setIsListeningSpeech(true);
-                rec.onresult = (ev) => {
-                  const transcript = ev.results?.[0]?.[0]?.transcript || "";
-                  if (transcript) setChatInput(transcript);
-                };
-                rec.onend = () => setIsListeningSpeech(false);
-                rec.start();
-              } else {
-                setIsVoiceModalOpen(true);
-              }
-            }}
-            title="Dictate Site Voice Note (Hinglish/English Speech)"
-            className={`px-3.5 py-2.5 rounded-xl text-white text-xs font-semibold transition shadow-sm flex items-center gap-1.5 shrink-0 ${isListeningSpeech ? "bg-red-600 hover:bg-red-700" : "bg-amber-500 hover:bg-amber-600"
-              }`}
-          >
-            <Mic className="w-3.5 h-3.5 animate-pulse" />
-            <span className="hidden sm:inline">{isListeningSpeech ? "Listening..." : "Voice Note"}</span>
-          </button>
-          <input
-            type="text"
-            value={chatInput}
-            onChange={(e) => setChatInput(e.target.value)}
-            placeholder="Type or dictate site update (e.g., 'Aaj 200 bags UltraTech cement receive hua Shree Ji se challan 4410')..."
-            className="flex-1 px-4 py-2.5 rounded-xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-slate-900 bg-white"
-          />
-          <button
-            type="submit"
-            disabled={isAiChatLoading || !chatInput.trim()}
-            className="px-4 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 transition shadow-sm disabled:opacity-50 flex items-center gap-1.5"
-          >
-            <Send className="w-3.5 h-3.5" />
-            <span>Send</span>
-          </button>
-        </form>
-      </div>
-    </div>
-  )
-}
-
-{/* 13. WHATSAPP AI AGENT & OWNER SETUP */ }
-{
-  activeView === "whatsapp" && (
-    <div className="space-y-6 max-w-5xl mx-auto">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl sm:text-2xl font-extrabold text-slate-950">WhatsApp AI Agent &amp; Setup</h1>
-          <p className="text-xs text-slate-500 mt-1">
-            Connect your WhatsApp number below, then chat with your Dammerz WhatsApp AI Agent from the app or directly from your phone.
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={() => setWhatsappSyncToPhone(!whatsappSyncToPhone)}
-          className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border text-xs font-bold transition shadow-xs w-fit ${whatsappSyncToPhone
-            ? "bg-emerald-50 border-emerald-200 text-emerald-800"
-            : "bg-white border-slate-200 text-slate-600"
-            }`}
-        >
-          <Smartphone className="w-3.5 h-3.5" />
-          <span>{whatsappSyncToPhone ? "Deliver Replies to My WhatsApp: ON" : "Deliver Replies to My WhatsApp: OFF"}</span>
-        </button>
-      </div>
-
-      {/* Owner WhatsApp Setup & Verification Card */}
-      {userRole === "owner" && (
-        <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-sm space-y-4 text-xs">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-slate-100">
-            <div className="flex items-center gap-2.5">
-              <div className="w-9 h-9 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center shrink-0">
-                <Smartphone className="w-4 h-4 text-emerald-600" />
-              </div>
-              <div>
-                <h3 className="font-bold text-slate-950 text-sm">Connect Your WhatsApp</h3>
-                <p className="text-[11px] text-slate-500">
-                  Enter your WhatsApp number once and start chatting with your business AI Agent directly from WhatsApp.
-                </p>
-              </div>
-            </div>
-            <span
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border shrink-0 w-fit ${(whatsappOwnerPhone || data.businessProfile?.phone)
-                ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                : "bg-amber-50 text-amber-700 border-amber-200"
-                }`}
-            >
-              <span className="w-2 h-2 rounded-full bg-current" />
-              {(whatsappOwnerPhone || data.businessProfile?.phone)
-                ? "WhatsApp Linked"
-                : "Not Connected Yet"}
-            </span>
-          </div>
-
-          <div className="grid sm:grid-cols-12 gap-3 items-end">
-            <div className="sm:col-span-5">
-              <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                Your WhatsApp Number (with country code)
-              </label>
-              <input
-                type="tel"
-                placeholder="e.g. +91 98112 34567"
-                value={whatsappOwnerPhone || data.businessProfile?.phone || ""}
-                onChange={(e) => setWhatsappOwnerPhone(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+            {/* 9. TENDERS & EMD BIDS */}
+            {activeView === "tenders" && !isSimpleMode && data.businessProfile?.accountType !== "product_based" && (
+              <MidServiceTendersView
+                data={data}
+                userRole={userRole}
+                setModalOpen={setModalOpen}
+                onPrefillQuoteFromTender={(tender) => {
+                  setModalOpen("quotation");
+                  showToast(`Prepare bid quote for ${tender.tenderNumber} (${tender.authority})`);
+                }}
+                onPrefillBillFromTender={({ clientName, siteId, workDesc }) => {
+                  setSaleForm((prev) => ({
+                    ...prev,
+                    ...(clientName ? { clientName } : {}),
+                    ...(siteId ? { siteId } : {}),
+                    ...(workDesc ? { invoiceNumber: "" } : {}),
+                  }));
+                  setModalOpen("sale");
+                }}
+                onOpenCustomerPayment={(cust) => {
+                  setSelectedCustomerForPay(cust.name ? cust : null);
+                  setModalOpen("customer_payment");
+                }}
+                setSelectedInvoiceForBill={setSelectedInvoiceForBill}
+                handleUpdateTenderStatus={handleUpdateTenderStatus}
+                handleUpdateTender={handleUpdateTender}
+                handleConvertTenderToSite={handleConvertTenderToSite}
+                handleDeleteTender={handleDeleteTender}
+                showToast={showToast}
               />
-            </div>
-            <div className="sm:col-span-7 flex flex-wrap gap-2">
-              <button
-                type="button"
-                disabled={whatsappSaving}
-                onClick={async () => {
-                  const targetPhone = (whatsappOwnerPhone || data.businessProfile?.phone || "").trim();
-                  setWhatsappSaving(true);
-                  setWhatsappSetupFeedback(null);
-                  try {
-                    const res = await fetch("/api/whatsapp/setup", {
-                      method: "POST",
-                      headers: { "Content-Type": "application/json" },
-                      body: JSON.stringify({
-                        phone: targetPhone,
-                        sendTest: true,
-                        workspaceId,
-                        companyName: data.businessProfile?.companyName,
-                        crmStats: {
-                          salesTotal: totalSalesInr,
-                          inventoryCount: data.inventory.length,
-                          pendingCount: pendingApprovalsCount,
-                          staffCount: data.staff.length,
-                        },
-                      }),
-                    });
-                    const json = await res.json();
-                    if (!res.ok && !json.savedPhone) {
-                      setWhatsappSetupFeedback({ type: "error", text: json.error || "Please enter a valid 10+ digit WhatsApp number." });
-                      return;
-                    }
-                    if (json.savedPhone) {
-                      setWhatsappOwnerPhone(json.savedPhone);
-                      const nextProfile = { ...(data.businessProfile || defaultBusinessProfile), phone: json.savedPhone };
-                      updateStateAndPersist((prev) => ({ ...prev, businessProfile: nextProfile }));
-                      try {
-                        localStorage.setItem("dammerz_business_profile", JSON.stringify(nextProfile));
-                      } catch { }
-                    }
-                    if (json.welcomeMessage) {
-                      setWhatsappLogs((prev) => [
-                        ...prev,
-                        {
-                          from: "DAMMERZ WHATSAPP AGENT",
-                          text: json.welcomeMessage,
-                          time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-                          isOwner: false,
-                        },
-                      ]);
-                    }
-                    if (json.sent && json.mode === "live") {
-                      setWhatsappSetupFeedback({
-                        type: "success",
-                        text: `Connected! Welcome message sent to ${json.savedPhone} on WhatsApp. Start chatting below or reply directly on WhatsApp!`,
-                      });
-                      triggerMotionConfirm("saved", "WHATSAPP CONNECTED", `Agent messaged ${json.savedPhone}`);
-                    } else if (json.mode === "sandbox") {
-                      setWhatsappSetupFeedback({
-                        type: "success",
-                        text: `Number connected (${json.savedPhone})! Your WhatsApp AI Agent just sent your live CRM snapshot below — start chatting & managing CRM data right now.`,
-                      });
-                      triggerMotionConfirm("saved", "AGENT READY", `Connected ${json.savedPhone}`);
-                    } else {
-                      setWhatsappSetupFeedback({
-                        type: "warning",
-                        text: `Number saved (${json.savedPhone || targetPhone}), but WhatsApp Cloud delivery returned: ${json.error || "Check WHATSAPP_TOKEN & WHATSAPP_PHONE_NUMBER_ID in server env."}`,
-                      });
-                    }
-                  } catch {
-                    setWhatsappSetupFeedback({ type: "error", text: "Unable to connect WhatsApp right now. Please try again." });
-                  } finally {
-                    setWhatsappSaving(false);
-                  }
-                }}
-                className="px-5 py-2.5 rounded-xl bg-[#075E54] text-white text-xs font-bold hover:bg-[#064e46] active:scale-95 transition disabled:opacity-50 flex items-center gap-1.5 shadow-sm"
-              >
-                <Smartphone className="w-3.5 h-3.5" />
-                <span>{whatsappSaving ? "Connecting..." : "Connect My WhatsApp"}</span>
-              </button>
-            </div>
-          </div>
-
-          {whatsappSetupFeedback && (
-            <div
-              className={`p-3 rounded-xl border text-xs font-semibold ${whatsappSetupFeedback.type === "success"
-                ? "bg-emerald-50 border-emerald-200 text-emerald-800"
-                : whatsappSetupFeedback.type === "warning"
-                  ? "bg-amber-50 border-amber-200 text-amber-800"
-                  : "bg-red-50 border-red-200 text-red-800"
-                }`}
-            >
-              {whatsappSetupFeedback.text}
-            </div>
-          )}
-
-          <details className="pt-1 text-[11px] text-slate-500">
-            <summary className="cursor-pointer font-semibold hover:text-slate-800 select-none">
-              Tech Team Only: Meta WhatsApp Cloud Webhook ({whatsappGateway.provider === "meta" ? "Meta Live" : "Console Agent Ready"})
-            </summary>
-            <div className="mt-2 p-3 rounded-xl bg-slate-50 border border-slate-200/90 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <div className="min-w-0">
-                <span className="text-[10px] font-bold uppercase text-slate-400 block">Webhook Endpoint (HTTP POST)</span>
-                <span className="font-mono text-[11px] text-slate-800 break-all">
-                  {typeof window !== "undefined" ? `${window.location.origin}/api/whatsapp/webhook` : "/api/whatsapp/webhook"}
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  const fullUrl = typeof window !== "undefined" ? `${window.location.origin}/api/whatsapp/webhook` : "/api/whatsapp/webhook";
-                  navigator.clipboard?.writeText(fullUrl);
-                  showToast("Webhook URL copied!");
-                }}
-                className="px-3 py-1.5 rounded-lg bg-white border border-slate-200 text-[11px] font-bold text-slate-700 hover:bg-slate-100 shrink-0"
-              >
-                Copy Webhook URL
-              </button>
-            </div>
-          </details>
-        </div>
-      )}
-
-      <div className="grid md:grid-cols-12 gap-6 items-start">
-        <div className="md:col-span-8 bg-[#EFEAE2] rounded-2xl border border-slate-300 shadow-md flex flex-col h-[calc(100dvh-260px)] min-h-[400px] max-h-[560px]">
-          <div className="bg-[#075E54] text-white p-3.5 rounded-t-2xl flex items-center justify-between">
-            <div className="flex items-center gap-3 min-w-0">
-              <div className="w-9 h-9 rounded-full bg-white/20 flex items-center justify-center font-bold text-xs shrink-0">
-                <Bot className="w-5 h-5" />
-              </div>
-              <div className="min-w-0">
-                <p className="text-xs sm:text-sm font-bold truncate">DAMMERZ WhatsApp AI Agent</p>
-                <p className="text-[10px] text-emerald-200 truncate">
-                  Connected Number: {whatsappOwnerPhone || data.businessProfile?.phone || "Not configured yet"}
-                </p>
-              </div>
-            </div>
-            <span className="text-[10px] px-2.5 py-1 rounded-full bg-emerald-400/20 text-emerald-100 border border-emerald-300/30 font-bold shrink-0">
-              AI Online
-            </span>
-          </div>
-
-          <div className="flex-1 overflow-y-auto p-4 space-y-3 text-xs">
-            {whatsappLogs.map((log, idx) => (
-              <div
-                key={idx}
-                className={`flex flex-col ${log.isOwner ? "items-end" : "items-start"}`}
-              >
-                <div
-                  className={`max-w-[85%] p-3 rounded-xl shadow-sm ${log.isOwner
-                    ? "bg-[#DCF8C6] text-slate-900 rounded-tr-none"
-                    : "bg-white text-slate-900 rounded-tl-none"
-                    }`}
-                >
-                  <p className="whitespace-pre-line leading-relaxed">{log.text}</p>
-                  <div className="text-[9px] text-slate-500 text-right mt-1">
-                    {log.time} {log.isOwner && "✓✓"}
-                  </div>
-                </div>
-              </div>
-            ))}
-            {isWhatsappAgentLoading && (
-              <div className="flex items-start">
-                <div className="bg-white text-slate-600 px-3.5 py-2.5 rounded-xl rounded-tl-none shadow-sm text-xs flex items-center gap-2">
-                  <Sparkles className="w-3.5 h-3.5 text-emerald-600 animate-spin" />
-                  <span>WhatsApp AI Agent is checking live CRM data...</span>
-                </div>
-              </div>
             )}
-          </div>
 
-          <form onSubmit={handleSendWhatsApp} className="p-3 bg-[#F0F0F0] rounded-b-2xl flex gap-2">
-            <input
-              type="text"
-              value={whatsappInput}
-              onChange={(e) => setWhatsappInput(e.target.value)}
-              placeholder="Chat with your WhatsApp AI Agent (e.g. 'Today sales?', 'APPROVE ALL', 'Low stock items?')..."
-              className="flex-1 px-3.5 py-2.5 rounded-xl border border-slate-300 text-xs focus:outline-none bg-white"
-            />
-            <button
-              type="submit"
-              disabled={isWhatsappAgentLoading || !whatsappInput.trim()}
-              className="px-4 py-2.5 rounded-xl bg-[#075E54] hover:bg-[#064e46] text-white text-xs font-bold transition shadow-sm disabled:opacity-50"
-            >
-              Send
-            </button>
-          </form>
-        </div>
-
-        <div className="md:col-span-4 bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
-          <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider">Quick WhatsApp Agent Prompts</h3>
-          <div className="space-y-2">
-            <button
-              type="button"
-              onClick={() => setWhatsappInput("Give me today's sales, purchases & profit summary")}
-              className="w-full text-left p-2.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-medium text-slate-800 transition"
-            >
-              📊 <b>Sales &amp; Profit Summary</b>
-              <span className="block text-[11px] text-slate-500">Live revenue, purchases, and gross margin</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setWhatsappInput("Which stock items are running low right now?")}
-              className="w-full text-left p-2.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-medium text-slate-800 transition"
-            >
-              📦 <b>Low Stock &amp; Inventory Check</b>
-              <span className="block text-[11px] text-slate-500">Check critical materials &amp; godown levels</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setWhatsappInput("What requests are waiting for my approval?")}
-              className="w-full text-left p-2.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-medium text-slate-800 transition"
-            >
-              🔔 <b>Pending Approvals List</b>
-              <span className="block text-[11px] text-slate-500">Review queued updates with their #ID</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setWhatsappInput("APPROVE ALL")}
-              className="w-full text-left p-2.5 rounded-xl border border-emerald-200 bg-emerald-50/70 hover:bg-emerald-100 text-xs font-medium text-emerald-900 transition"
-            >
-              ⚡ <b>APPROVE ALL</b>
-              <span className="block text-[11px] text-emerald-700">Confirm all pending supervisor requests at once</span>
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
-  )
-}
-
-{/* 14. AI MULTI-AGENT WORKSPACE */ }
-{
-  activeView === "ai_agents" && (
-    <div className="space-y-6 max-w-7xl mx-auto">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-indigo-50 text-indigo-700 text-xs font-bold border border-indigo-200 mb-2">
-            <Sparkles className="w-3.5 h-3.5" />
-            Autonomous Multi-Agent Workspace
-          </div>
-          <h1 className="text-2xl font-extrabold text-slate-950">AI Growth & Outreach Agents</h1>
-          <p className="text-xs text-slate-500 mt-1">
-            Market Research (Google + IndiaMART) $\rightarrow$ AI Voice Calling Outreach $\rightarrow$ Meta Video Ads Generation.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-1.5 p-1 bg-slate-200/70 rounded-xl">
-          <button
-            onClick={() => setAgentTab("research")}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition ${agentTab === "research" ? "bg-white text-slate-900 shadow-sm" : "text-slate-600 hover:text-slate-900"
-              }`}
-          >
-            1. Market Research (₹{SUBSCRIPTION_PLANS[0].priceInr.toLocaleString("en-IN")}+)
-          </button>
-          <button
-            onClick={() => setAgentTab("calling")}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition ${agentTab === "calling" ? "bg-white text-slate-900 shadow-sm" : "text-slate-600 hover:text-slate-900"
-              }`}
-          >
-            2. AI Caller (₹{SUBSCRIPTION_PLANS[1].priceInr.toLocaleString("en-IN")}+)
-          </button>
-          <button
-            onClick={() => setAgentTab("meta_ads")}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition ${agentTab === "meta_ads" ? "bg-white text-slate-900 shadow-sm" : "text-slate-600 hover:text-slate-900"
-              }`}
-          >
-            3. Meta Ads Agent (₹{SUBSCRIPTION_PLANS[2].priceInr.toLocaleString("en-IN")})
-          </button>
-        </div>
-      </div>
-
-      {/* TAB 1: MARKET RESEARCH AGENT */}
-      {agentTab === "research" && (
-        <div className="space-y-6">
-          <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
-            <h2 className="text-base font-bold text-slate-950 mb-1">
-              Agent 1: Google Search & IndiaMART Lead Dossier Generator
-            </h2>
-            <p className="text-xs text-slate-500 mb-6">
-              Extracts verified high-intent contractors, commercial builders, and material demand in your region.
-            </p>
-
-            <div className="grid sm:grid-cols-3 gap-4 mb-4">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Industry / Keyword</label>
-                <input
-                  type="text"
-                  value={researchKeyword}
-                  onChange={(e) => setResearchKeyword(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-lg border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-slate-900"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Target City / State</label>
-                <input
-                  type="text"
-                  value={researchCity}
-                  onChange={(e) => setResearchCity(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-lg border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-slate-900"
-                />
-              </div>
-              <div className="flex flex-col justify-end">
-                <label className="flex items-center gap-2 text-xs font-semibold text-slate-800 cursor-pointer mb-2">
-                  <input
-                    type="checkbox"
-                    checked={includeIndiaMart}
-                    onChange={(e) => setIncludeIndiaMart(e.target.checked)}
-                    className="rounded border-slate-300 text-blue-600 focus:ring-0"
-                  />
-                  <span>Include IndiaMART B2B Integration</span>
-                </label>
-                <button
-                  onClick={handleRunMarketResearch}
-                  disabled={isResearchLoading}
-                  className="w-full py-2.5 rounded-xl bg-slate-900 text-white font-semibold text-xs hover:bg-slate-800 transition shadow-sm flex items-center justify-center gap-2 disabled:opacity-50"
-                >
-                  {isResearchLoading ? (
-                    <>
-                      <Sparkles className="w-3.5 h-3.5 animate-spin text-amber-300" />
-                      <span>Scanning Google & IndiaMART...</span>
-                    </>
-                  ) : (
-                    <>
-                      <Search className="w-3.5 h-3.5" />
-                      <span>Execute Market Research Agent</span>
-                    </>
-                  )}
-                </button>
-              </div>
-            </div>
-          </div>
-
-          <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
-            <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider mb-4">
-              {researchDossier ? "Generated Market Research Dossier" : "Market Research Leads"}
-            </h3>
-
-            {researchDossier ? (
-              <div className="space-y-4">
-                <div className="p-4 rounded-xl bg-blue-50/60 border border-blue-200 text-xs text-blue-900">
-                  <p className="font-bold mb-1">Executive Market Summary:</p>
-                  <p className="leading-relaxed">{researchDossier.marketSummary}</p>
-                  <p className="font-bold mt-2">Recommended Sales Action: {researchDossier.recommendedAction}</p>
-                </div>
-                <div className="grid md:grid-cols-2 gap-4">
-                  {researchDossier.highIntentLeads.map((lead, idx) => (
-                    <div key={idx} className="p-4 rounded-xl border border-slate-200 bg-slate-50/50 flex flex-col justify-between">
-                      <div>
-                        <div className="flex items-center justify-between">
-                          <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-blue-100 text-blue-800 uppercase">
-                            {lead.source.replace("_", " ")}
-                          </span>
-                          <span className="text-xs font-bold text-emerald-700">
-                            Lead Score: {lead.leadScore}/100
-                          </span>
-                        </div>
-                        <h4 className="font-bold text-slate-950 text-sm mt-2">{lead.companyName}</h4>
-                        <p className="text-xs text-slate-500">Contact: {lead.contactPerson} • {lead.city}</p>
-                        <p className="text-xs text-slate-700 mt-2 bg-white p-2.5 rounded-lg border border-slate-200">
-                          Requirement: {lead.estimatedRequirement}
-                        </p>
-                      </div>
-                      <div className="mt-4 pt-3 border-t border-slate-200 flex items-center justify-between">
-                        <span className="text-xs font-bold text-slate-900 inline-flex items-center gap-1"><Phone className="w-3 h-3 text-slate-500" /> {lead.phone}</span>
-                        <button
-                          onClick={() => {
-                            setCallLeadName(`${lead.companyName} (${lead.contactPerson})`);
-                            setCallLeadPhone(lead.phone);
-                            setAgentTab("calling");
-                          }}
-                          className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition flex items-center gap-1"
-                        >
-                          <PhoneCall className="w-3 h-3" />
-                          <span>Queue in AI Caller</span>
-                        </button>
-                      </div>
+            {
+              activeView === "tenders" && (isSimpleMode || data.businessProfile?.accountType === "product_based") && (
+                <div className="space-y-6 max-w-7xl mx-auto">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <h1 className="text-2xl font-extrabold text-slate-950">Tenders & Infrastructure Bidding</h1>
+                      <p className="text-xs text-slate-500 mt-1">Track government tenders (NHAI, CPWD, PWD) and private bidding with EMD amounts.</p>
                     </div>
-                  ))}
+                    <button
+                      onClick={() => setModalOpen("tender")}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold shadow-sm hover:bg-slate-800 transition"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Track New Tender</span>
+                    </button>
+                  </div>
+
+                  {data.tenders.length === 0 ? (
+                    <div className="bg-white rounded-2xl border border-dashed border-slate-200 p-12 text-center">
+                      <FileText className="w-10 h-10 text-slate-400 mx-auto mb-3" />
+                      <h3 className="font-bold text-slate-900 text-base">No Tenders Tracked Yet</h3>
+                      <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
+                        Add upcoming CPWD, NHAI, or private civil infrastructure tenders with EMD and submission dates.
+                      </p>
+                      <button
+                        onClick={() => setModalOpen("tender")}
+                        className="mt-4 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
+                      >
+                        + Track Tender
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="grid md:grid-cols-2 gap-6">
+                      {data.tenders.map((tender) => (
+                        <div key={tender.id} className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
+                          <div className="flex items-start justify-between gap-3">
+                            <div>
+                              <span className="text-[10px] font-mono font-bold text-slate-500 px-2 py-0.5 rounded bg-slate-100">
+                                {tender.tenderNumber}
+                              </span>
+                              <h3 className="font-bold text-slate-950 text-base mt-2">{tender.title}</h3>
+                              <p className="text-xs text-slate-500 mt-1 font-medium">🏛️ {tender.authority}</p>
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <select
+                                value={tender.status}
+                                onChange={(e) =>
+                                  handleUpdateTenderStatus(
+                                    tender.id,
+                                    e.target.value as MockState["tenders"][number]["status"]
+                                  )
+                                }
+                                className="text-xs px-2.5 py-1 rounded-full bg-blue-50 text-blue-700 font-bold border border-blue-200 capitalize focus:outline-none"
+                              >
+                                <option value="draft">Draft</option>
+                                <option value="submitted">Submitted</option>
+                                <option value="technical_eval">Tech Eval</option>
+                                <option value="awarded">Awarded</option>
+                                <option value="rejected">Rejected</option>
+                              </select>
+                              {userRole === "owner" && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteTender(tender.id, tender.title)}
+                                  title="Delete tender"
+                                  className="p-1.5 rounded-lg border border-slate-200 text-slate-400 hover:text-red-600 hover:bg-red-50 transition"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="mt-6 pt-4 border-t border-slate-100 grid grid-cols-2 gap-4 text-xs">
+                            <div>
+                              <span className="text-slate-500">Estimated Project Value:</span>
+                              <p className="font-extrabold text-slate-950 text-base mt-0.5">
+                                ₹{tender.estimatedValue.toLocaleString("en-IN")}
+                              </p>
+                            </div>
+                            <div>
+                              <span className="text-slate-500">EMD Required:</span>
+                              <p className="font-extrabold text-slate-950 text-base mt-0.5">
+                                ₹{tender.emdAmount.toLocaleString("en-IN")}
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="mt-4 pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+                            <span>Submission Deadline: <b>{tender.deadline}</b></span>
+                            <button
+                              type="button"
+                              onClick={() => handleConvertTenderToSite(tender)}
+                              className="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] transition"
+                            >
+                              + Convert to Active Site
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
-              </div>
+              )
+            }
+
+            {/* 10. DAILY PROGRESS REPORTS (DPR) */}
+            {activeView === "dpr" && (!isSimpleMode && data.businessProfile?.accountType !== "product_based" ? (
+              <MidServiceDprView
+                data={data}
+                userRole={userRole}
+                todayIsoDate={todayIsoDate}
+                currentDayOfMonth={currentDayOfMonth}
+                activeSite={activeServiceSite}
+                onClearSiteFilter={clearActiveLocationFilter}
+                getStaffDayStatus={getStaffDayStatus}
+                onOpenDprModal={handleOpenDprModal}
+                handleApproveDpr={handleApproveDpr}
+                handleUpdateDpr={handleUpdateDpr}
+                handleDeleteDpr={handleDeleteDpr}
+                handleUpdateSiteProgress={handleUpdateSiteProgress}
+                onConvertBlockerToSnag={handleConvertDprBlockerToSnag}
+                setActiveView={setActiveView}
+                showToast={showToast}
+              />
             ) : (
-              <div className="py-8 text-center text-xs text-slate-500 bg-slate-50 rounded-xl border border-slate-100">
-                Click &quot;Execute Market Research Agent&quot; above to discover active builders and high-intent material requirements.
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* TAB 2: AI CALLING AGENT */}
-      {agentTab === "calling" && (
-        <div className="space-y-6">
-          <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
-            <h2 className="text-base font-bold text-slate-950 mb-1">
-              Agent 2: Autonomous AI Voice Outreach Agent (India Telephony)
-            </h2>
-            <p className="text-xs text-slate-500 mb-6">
-              Calls prospects discovered from research, pitches your offering in Hindi/English, answers pricing/GST questions, and scores sentiment.
-            </p>
-
-            <div className="grid sm:grid-cols-3 gap-4 mb-4">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Target Lead Name</label>
-                <input
-                  type="text"
-                  value={callLeadName}
-                  onChange={(e) => setCallLeadName(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-lg border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-slate-900"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Phone Number</label>
-                <input
-                  type="text"
-                  value={callLeadPhone}
-                  onChange={(e) => setCallLeadPhone(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-lg border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-slate-900"
-                />
-              </div>
-              <div className="flex flex-col justify-end">
-                <button
-                  onClick={handleRunCallingAgent}
-                  disabled={isCallLoading}
-                  className="w-full py-2.5 rounded-xl bg-emerald-600 text-white font-semibold text-xs hover:bg-emerald-700 transition shadow-sm flex items-center justify-center gap-2 disabled:opacity-50"
-                >
-                  {isCallLoading ? (
-                    <>
-                      <Sparkles className="w-3.5 h-3.5 animate-spin" />
-                      <span>AI Calling in Progress...</span>
-                    </>
-                  ) : (
-                    <>
-                      <PhoneCall className="w-3.5 h-3.5" />
-                      <span>Launch Autonomous Call</span>
-                    </>
-                  )}
-                </button>
-              </div>
-            </div>
-          </div>
-
-          {callResult ? (
-            <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-5">
-              <div className="flex items-center justify-between pb-4 border-b border-slate-100">
-                <div>
-                  <h3 className="font-bold text-slate-950 text-base">
-                    Call Record: {callResult.leadName}
-                  </h3>
-                  <p className="text-xs text-slate-500">
-                    Duration: {callResult.callDurationSeconds}s • Status: Completed • India PSTN Gateway
-                  </p>
-                </div>
-                <span className="text-xs px-3 py-1 rounded-full bg-emerald-50 text-emerald-800 font-bold border border-emerald-200">
-                  Sentiment: {callResult.leadSentiment}
-                </span>
-              </div>
-
-              {/* Live Telephony Audio Wave Player */}
-              <div className="p-4 rounded-xl bg-slate-900 text-white flex items-center justify-between gap-4">
-                <div className="flex items-center gap-3">
-                  <button
-                    type="button"
-                    onClick={() => setIsCallAudioActive(!isCallAudioActive)}
-                    className="w-10 h-10 rounded-full bg-emerald-500 hover:bg-emerald-600 text-slate-950 flex items-center justify-center font-bold shadow-md transition"
-                  >
-                    {isCallAudioActive ? <Square className="w-4 h-4 fill-current" /> : <Play className="w-4 h-4 fill-current ml-0.5" />}
-                  </button>
-                  <div>
-                    <p className="text-xs font-bold text-slate-100 flex items-center gap-2">
-                      <span>Telephony Audio Stream (Hindi/English AI Pitch)</span>
-                      {isCallAudioActive && (
-                        <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 text-[10px] animate-pulse">
-                          PLAYING
-                        </span>
+                <div className="space-y-6 max-w-7xl mx-auto">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <h1 className="text-2xl font-extrabold text-slate-950">Daily Progress Reports (DPR)</h1>
+                      <p className="text-xs text-slate-500 mt-1">Verified daily logs submitted by Site Engineers and confirmed by the Owner.</p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {activeServiceSite && (
+                        <button
+                          type="button"
+                          onClick={clearActiveLocationFilter}
+                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-indigo-200 bg-indigo-50 text-indigo-800 text-xs font-semibold hover:bg-indigo-100 transition"
+                        >
+                          <span>Site: {activeServiceSite.name}</span>
+                          <X className="w-3.5 h-3.5" />
+                        </button>
                       )}
-                    </p>
-                    <p className="text-[10px] text-slate-400 font-mono mt-0.5">
-                      Prospect: {callResult.leadName} • +91 Phone Line
-                    </p>
+                      <button
+                        onClick={() => handleOpenDprModal()}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold shadow-sm hover:bg-slate-800 transition"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Log DPR Directly</span>
+                      </button>
+                      <button
+                        onClick={() => setActiveView("ai_chat")}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold shadow-sm hover:bg-indigo-700 transition"
+                      >
+                        <Bot className="w-3.5 h-3.5" />
+                        <span>Submit via AI Chatbot</span>
+                      </button>
+                    </div>
                   </div>
+
+                  {!isSimpleMode && (() => {
+                    const missingToday = data.sites.filter(
+                      (s) =>
+                        s.status === "in_progress" &&
+                        !data.dailyReports.some(
+                          (r) => (r.siteId === s.id || r.siteName === s.name) && r.date === todayIsoDate
+                        )
+                    );
+                    if (missingToday.length === 0) return null;
+                    return (
+                      <div className="rounded-2xl border border-amber-200 bg-amber-50/70 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                        <div>
+                          <p className="font-bold text-amber-950">
+                            Sites Pending Today&apos;s DPR ({todayIsoDate})
+                          </p>
+                          <p className="text-[11px] text-amber-800 mt-0.5">
+                            Click any site below to pre-fill active attendance &amp; submit daily progress
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {missingToday.map((s) => (
+                            <button
+                              key={s.id}
+                              type="button"
+                              onClick={() => handleOpenDprModal(s.id)}
+                              className="px-3 py-1.5 rounded-xl bg-white border border-amber-300 text-amber-950 font-bold hover:bg-amber-100 transition"
+                            >
+                              + {s.name}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })()}
+
+                  {branchScopedData.dailyReports.length === 0 ? (
+                    <div className="bg-white rounded-2xl border border-dashed border-slate-200 p-12 text-center">
+                      <ClipboardList className="w-10 h-10 text-slate-400 mx-auto mb-3" />
+                      <h3 className="font-bold text-slate-900 text-base">No DPR Reports Logged</h3>
+                      <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
+                        Record daily weather, active labor, concrete casting, and site blockers.
+                      </p>
+                      <button
+                        onClick={() => setModalOpen("dpr")}
+                        className="mt-4 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
+                      >
+                        + Log Daily Progress
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="space-y-4">
+                      {branchScopedData.dailyReports.map((report) => (
+                        <div key={report.id} className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
+                          <div className="flex items-center justify-between pb-4 border-b border-slate-100">
+                            <div>
+                              <h3 className="font-bold text-slate-950 text-base">{report.siteName}</h3>
+                              <p className="text-xs text-slate-500">Report Date: {report.date} • Weather: {report.weather}</p>
+                            </div>
+                            <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                              Owner Approved
+                            </span>
+                          </div>
+
+                          <div className="mt-4 grid md:grid-cols-2 gap-6 text-xs">
+                            <div>
+                              <p className="font-bold text-slate-900 mb-1">Work Completed:</p>
+                              <p className="text-slate-700 leading-relaxed bg-slate-50 p-3 rounded-lg border border-slate-100">
+                                {report.workCompleted}
+                              </p>
+                            </div>
+                            <div>
+                              <p className="font-bold text-slate-900 mb-1">Active Machinery & Labor:</p>
+                              <p className="text-slate-700 bg-slate-50 p-3 rounded-lg border border-slate-100">
+                                {report.machineryActive} • <b>{report.laborCount} Workers</b> active on site.
+                              </p>
+                              {report.blockers && (
+                                <div className="mt-3">
+                                  <p className="font-bold text-amber-900 mb-1">Blockers / Delays:</p>
+                                  <p className="text-amber-800 bg-amber-50/50 p-2.5 rounded-lg border border-amber-200/60">
+                                    {report.blockers}
+                                  </p>
+                                </div>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="mt-4 pt-3 border-t border-slate-100 text-xs text-slate-500 flex flex-wrap items-center justify-between gap-2">
+                            <span>Logged By: <b>{report.engineerName}</b> • Verified</span>
+                            <a
+                              href={`https://wa.me/?text=${encodeURIComponent(
+                                `🏗️ *Daily Site Progress Update (${report.siteName})*\n` +
+                                `• Date: ${report.date} (${report.weather})\n` +
+                                `• Workers Present: ${report.laborCount}\n` +
+                                `• Work Done: ${report.workCompleted}\n` +
+                                (report.machineryActive && report.machineryActive !== "None"
+                                  ? `• Tools / Machinery: ${report.machineryActive}\n`
+                                  : "") +
+                                (report.blockers ? `• Note / Blocker: ${report.blockers}` : "")
+                              )}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold hover:bg-emerald-100 transition"
+                            >
+                              <Smartphone className="w-3.5 h-3.5" />
+                              <span>WhatsApp Client Update</span>
+                            </a>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
+            ))}
 
-                {/* Animated Equalizer Waveform */}
-                <div className="flex items-center gap-1 h-6">
-                  {[40, 75, 100, 60, 90, 45, 80, 95, 55, 85, 30, 70].map((h, idx) => (
-                    <span
-                      key={idx}
-                      className={`w-1 rounded-full bg-emerald-400 transition-all duration-300 ${isCallAudioActive ? "animate-pulse" : "opacity-30"
-                        }`}
-                      style={{ height: isCallAudioActive ? `${h}%` : "30%" }}
-                    />
-                  ))}
-                </div>
-
-                <span className="font-mono text-xs text-slate-300 font-semibold shrink-0">
-                  {isCallAudioActive ? "00:28" : "00:00"} / 01:15
-                </span>
-              </div>
-
-              <div className="space-y-4 text-xs">
-                <div>
-                  <p className="font-bold text-slate-800 mb-1">Sales Pitch Used:</p>
-                  <p className="bg-slate-50 p-3 rounded-lg border border-slate-200 text-slate-700">
-                    {callResult.pitchScript}
-                  </p>
-                </div>
-
-                <div>
-                  <p className="font-bold text-slate-800 mb-1">Verbatim Call Dialogue Transcript:</p>
-                  <div className="bg-slate-900 text-slate-100 p-4 rounded-xl font-mono leading-relaxed whitespace-pre-line">
-                    {callResult.transcript}
-                  </div>
-                </div>
-
-                <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-between">
+            {/* 11. OWNER APPROVAL QUEUE */}
+            {
+              activeView === "approvals" && (
+                <div className="space-y-6 max-w-7xl mx-auto">
                   <div>
-                    <p className="font-bold text-emerald-900">Next Action Item:</p>
-                    <p className="text-emerald-800 mt-0.5">
-                      {callResult.nextSteps}
+                    <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-50 text-amber-800 text-xs font-bold border border-amber-200 mb-2">
+                      <ShieldAlert className="w-3.5 h-3.5 text-amber-600" />
+                      Owner Quality Control Engine
+                    </div>
+                    <h1 className="text-2xl font-extrabold text-slate-950">Pending Owner Confirmations</h1>
+                    <p className="text-xs text-slate-500 mt-1">
+                      Site supervisors and engineers input logs via conversational AI chatbot or WhatsApp.
+                      All entries are structured here. Only confirmed requests write to production database tables.
                     </p>
                   </div>
-                  <button
-                    onClick={() => {
-                      setWhatsappLogs((prev) => [
-                        ...prev,
-                        {
-                          from: "+91 98112 34567 (Owner)",
-                          text: `Sending Official Rate Card & GST Quotation to ${callResult.leadName} (${callResult.phoneNumber || callLeadPhone}): 400 Tons Fe550D TMT Steel @ ₹54,500/Ton + 18% GST. Delivery: 24 Hours.`,
-                          time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-                          isOwner: true,
-                        },
-                        {
-                          from: "DAMMERZ AI BOT",
-                          text: `✅ WhatsApp PDF Quotation & Test Certificate delivered to ${callResult.phoneNumber || callLeadPhone}. Lead status updated to: Quotation Sent.`,
-                          time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-                          isOwner: false,
-                        },
-                      ]);
-                      setActiveView("whatsapp");
-                    }}
-                    className="px-3 py-1.5 rounded-lg bg-emerald-700 text-white text-xs font-semibold shadow-sm hover:bg-emerald-800 transition flex items-center gap-1.5"
-                  >
-                    <Send className="w-3.5 h-3.5" />
-                    <span>Send WhatsApp Quotation</span>
-                  </button>
-                </div>
-              </div>
-            </div>
-          ) : (
-            <div className="py-8 text-center text-xs text-slate-500 bg-slate-50 rounded-xl border border-slate-100">
-              Enter a prospect name and phone number above to simulate the autonomous AI outreach caller.
-            </div>
-          )}
-        </div>
-      )}
 
-      {/* TAB 3: AI META ADS AGENT */}
-      {agentTab === "meta_ads" && (
-        <div className="space-y-6">
-          <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
-            <h2 className="text-base font-bold text-slate-950 mb-1">
-              Agent 3: Autonomous Meta Ads Engine (Instagram Reels & Facebook)
-            </h2>
-            <p className="text-xs text-slate-500 mb-6">
-              Give a video/drone asset and prompt $\rightarrow$ Generates scroll-stopping hooks, high-converting copy, and audience targeting ready for Meta Graph API.
-            </p>
-
-            <div className="space-y-4">
-              <div className="grid sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Video Asset / Drone Tour Title</label>
-                  <input
-                    type="text"
-                    value={videoTitle}
-                    onChange={(e) => setVideoTitle(e.target.value)}
-                    className="w-full px-3.5 py-2.5 rounded-lg border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Daily Ad Budget (INR)</label>
-                  <input
-                    type="number"
-                    value={adBudget}
-                    onChange={(e) => setAdBudget(Number(e.target.value))}
-                    className="w-full px-3.5 py-2.5 rounded-lg border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Creative Prompt & Target Audience Goal</label>
-                <textarea
-                  rows={3}
-                  value={adPrompt}
-                  onChange={(e) => setAdPrompt(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-lg border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-slate-900"
-                />
-              </div>
-
-              <button
-                onClick={handleRunMetaAds}
-                disabled={isMetaLoading}
-                className="py-3 px-6 rounded-xl bg-purple-600 hover:bg-purple-700 text-white font-semibold text-xs transition shadow-sm flex items-center justify-center gap-2 disabled:opacity-50"
-              >
-                {isMetaLoading ? (
-                  <>
-                    <Sparkles className="w-3.5 h-3.5 animate-spin" />
-                    <span>Synthesizing Meta Ad Campaign...</span>
-                  </>
-                ) : (
-                  <>
-                    <Video className="w-3.5 h-3.5" />
-                    <span>Generate & Launch Instagram Ads Campaign</span>
-                  </>
-                )}
-              </button>
-            </div>
-          </div>
-
-          {metaAdResult ? (
-            <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-6">
-              <div className="flex items-center justify-between pb-4 border-b border-slate-100">
-                <div>
-                  <span className="text-[10px] font-bold text-purple-700 px-2 py-0.5 rounded bg-purple-50 border border-purple-200">
-                    Instagram Reels & Stories Campaign
-                  </span>
-                  <h3 className="font-bold text-slate-950 text-base mt-2">
-                    {metaAdResult.campaignName}
-                  </h3>
-                </div>
-                <span className="text-xs px-3 py-1 rounded-full bg-emerald-50 text-emerald-800 font-bold border border-emerald-200">
-                  Active & Optimized
-                </span>
-              </div>
-
-              <div className="grid md:grid-cols-2 gap-6 text-xs">
-                <div className="space-y-3">
-                  <p className="font-bold text-slate-900">3-Second Video Reel Hooks (Scroll Stoppers):</p>
-                  <div className="space-y-2">
-                    {metaAdResult.hookOptions.map((hook, i) => (
-                      <div key={i} className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 font-medium text-slate-800">
-                        {hook}
-                      </div>
-                    ))}
-                  </div>
-
-                  <div className="pt-2">
-                    <p className="font-bold text-slate-900 mb-1">Target Audience Parameters:</p>
-                    <p className="bg-slate-50 p-3 rounded-lg border border-slate-200 text-slate-600">
-                      {JSON.stringify(metaAdResult.targetAudience, null, 2)}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="space-y-3">
-                  <p className="font-bold text-slate-900">Primary Ad Copy (Caption):</p>
-                  <p className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-700 leading-relaxed whitespace-pre-line">
-                    {metaAdResult.primaryAdCopy}
-                  </p>
-
-                  <div className="pt-2">
-                    <p className="font-bold text-slate-900 mb-1">Meta Graph API Payload Preview:</p>
-                    <div className="p-3.5 rounded-xl bg-slate-900 text-purple-300 font-mono text-[11px] overflow-x-auto">
-                      {JSON.stringify(metaAdResult.metaApiPayloadPreview, null, 2)}
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Live Instagram Reels & Stories Mobile Mockup */}
-              <div className="p-5 rounded-2xl bg-gradient-to-br from-purple-950 via-slate-950 to-indigo-950 text-white border border-purple-900/50 shadow-inner">
-                <div className="flex items-center justify-between mb-4 pb-3 border-b border-white/10">
-                  <div className="flex items-center gap-2">
-                    <span className="w-2.5 h-2.5 rounded-full bg-purple-400 animate-ping" />
-                    <h4 className="text-xs font-bold uppercase tracking-wider text-purple-200">
-                      Live Instagram Reels & Stories Ad Mockup
-                    </h4>
-                  </div>
-                  <span className="text-[10px] px-2 py-0.5 rounded bg-white/10 text-slate-300 font-mono">
-                    Aspect Ratio 9:16
-                  </span>
-                </div>
-
-                <div className="grid md:grid-cols-12 gap-6 items-center">
-                  {/* Phone Mockup Frame */}
-                  <div className="md:col-span-5 mx-auto w-64 bg-slate-950 rounded-3xl p-3 shadow-2xl border-2 border-slate-700">
-                    <div className="relative rounded-2xl bg-gradient-to-b from-slate-800 to-slate-900 h-96 flex flex-col justify-between p-3.5 overflow-hidden">
-                      {/* Top Profile Bar */}
-                      <div className="flex items-center justify-between z-10">
-                        <div className="flex items-center gap-2">
-                          <div className="w-7 h-7 rounded-full bg-purple-600 flex items-center justify-center font-bold text-[10px]">
-                            DM
-                          </div>
-                          <div>
-                            <p className="text-[11px] font-bold text-white leading-none">dammerz_infra</p>
-                            <p className="text-[9px] text-slate-400 leading-none mt-0.5">Sponsored</p>
-                          </div>
-                        </div>
-                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-white/20 text-white font-semibold">
-                          Follow
-                        </span>
-                      </div>
-
-                      {/* Center 3-Second Hook Sticker */}
-                      <div className="my-auto text-center z-10">
-                        <div className="inline-block p-2.5 rounded-xl bg-purple-600/90 text-white font-black text-xs shadow-lg backdrop-blur-sm transform -rotate-1 border border-purple-400">
-                          ⚡ {metaAdResult.hookOptions[0] || "Build Faster. Save 18%."}
-                        </div>
-                      </div>
-
-                      {/* Bottom Caption & CTA */}
-                      <div className="z-10 space-y-2">
-                        <p className="text-[10px] text-slate-200 line-clamp-2 leading-relaxed">
-                          {metaAdResult.primaryAdCopy}
-                        </p>
-                        <div className="w-full py-2 rounded-xl bg-purple-600 hover:bg-purple-700 text-white text-center text-[11px] font-bold shadow-md cursor-pointer flex items-center justify-center gap-1.5">
-                          <span>Send WhatsApp Message</span>
-                          <ArrowRight className="w-3 h-3" />
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Campaign Target Spec Card */}
-                  <div className="md:col-span-7 space-y-3 text-xs">
-                    <div className="p-3.5 rounded-xl bg-white/5 border border-white/10">
-                      <p className="text-purple-300 font-bold mb-1">Target Geographies & Audiences:</p>
-                      <p className="text-slate-300 leading-relaxed">
-                        Delhi NCR, Gurugram, Noida, Bengaluru • Civil Structural Contractors, Commercial Developers, Project Directors (Age 28-60)
+                  {data.approvalQueue.length === 0 ? (
+                    <div className="bg-white rounded-2xl border border-dashed border-slate-200 p-12 text-center">
+                      <ShieldAlert className="w-10 h-10 text-slate-400 mx-auto mb-3" />
+                      <h3 className="font-bold text-slate-900 text-base">Approval Queue is Clear</h3>
+                      <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
+                        When site engineers type or speak into the AI Chatbot, their structured logs appear here for your confirmation.
                       </p>
                     </div>
-                    <div className="p-3.5 rounded-xl bg-white/5 border border-white/10 flex items-center justify-between">
-                      <div>
-                        <p className="text-purple-300 font-bold">Daily Ad Spend:</p>
-                        <p className="text-xl font-extrabold text-white">₹{adBudget.toLocaleString("en-IN")}/day</p>
-                      </div>
-                      <div className="text-right">
-                        <p className="text-purple-300 font-bold">Est. Reach:</p>
-                        <p className="text-emerald-400 font-mono font-bold">18,500 - 32,000 views</p>
-                      </div>
+                  ) : (
+                    <div className="space-y-4">
+                      {data.approvalQueue.map((item) => (
+                        <div
+                          key={item.id}
+                          className={`bg-white rounded-2xl border p-6 shadow-sm transition ${item.status === "pending"
+                            ? "border-amber-300 ring-1 ring-amber-300/30"
+                            : "border-slate-200 opacity-75"
+                            }`}
+                        >
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 border-b border-slate-100">
+                            <div className="flex items-center gap-3">
+                              <span className="text-xs font-mono font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-700">
+                                REQ #{item.id}
+                              </span>
+                              <span className="text-xs font-bold text-slate-900 px-2 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 capitalize">
+                                {item.entityType.replace("_", " ")}
+                              </span>
+                              <span className="text-xs text-slate-500">Site: <b>{item.siteName}</b></span>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <span className="text-xs text-slate-400">{item.timestamp}</span>
+                              <span
+                                className={`text-xs px-2.5 py-0.5 rounded-full font-bold capitalize ${item.status === "approved"
+                                  ? "bg-emerald-100 text-emerald-800"
+                                  : item.status === "rejected"
+                                    ? "bg-red-100 text-red-800"
+                                    : "bg-amber-100 text-amber-800"
+                                  }`}
+                              >
+                                {item.status}
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="mt-4 grid md:grid-cols-12 gap-6">
+                            <div className="md:col-span-8 space-y-3">
+                              <div>
+                                <p className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
+                                  Raw Note from {item.submitterName} ({item.submitterRole}):
+                                </p>
+                                <p className="text-sm text-slate-800 bg-slate-50 p-3 rounded-xl border border-slate-200 italic">
+                                  &quot;{item.rawAiInput}&quot;
+                                </p>
+                              </div>
+
+                              <div>
+                                <p className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
+                                  Structured AI Entity:
+                                </p>
+                                <div className="p-3 rounded-xl bg-slate-900 text-emerald-400 font-mono text-xs">
+                                  {JSON.stringify(item.details, null, 2)}
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="md:col-span-4 flex flex-col justify-between bg-slate-50 p-4 rounded-xl border border-slate-200">
+                              <div>
+                                <div className="flex items-center justify-between text-xs mb-2">
+                                  <span className="font-semibold text-slate-700">AI Confidence:</span>
+                                  <span className="font-bold text-emerald-700">{(item.aiConfidence * 100).toFixed(0)}%</span>
+                                </div>
+                                <p className="text-xs text-slate-600 leading-relaxed">
+                                  {item.summary}
+                                </p>
+                              </div>
+
+                              {item.status === "pending" ? (
+                                userRole === "owner" ? (
+                                  <div className="mt-6 flex flex-col gap-2">
+                                    <button
+                                      onClick={() => handleApprovalAction(item.id, "approve")}
+                                      className="w-full py-2.5 rounded-xl bg-emerald-600 text-white font-bold text-xs hover:bg-emerald-700 transition shadow-sm flex items-center justify-center gap-1.5"
+                                    >
+                                      <CheckCircle2 className="w-4 h-4" />
+                                      Confirm &amp; Write to Database
+                                    </button>
+                                    <button
+                                      onClick={() => openEditApprovalModal(item)}
+                                      className="w-full py-2 rounded-xl bg-white border border-slate-300 text-slate-800 font-semibold text-xs hover:bg-slate-100 transition flex items-center justify-center gap-1.5"
+                                    >
+                                      <Pencil className="w-3.5 h-3.5" />
+                                      Edit Details Before Approving
+                                    </button>
+                                    <button
+                                      onClick={() => handleApprovalAction(item.id, "reject")}
+                                      className="w-full py-2 rounded-xl bg-white border border-red-300 text-red-700 font-semibold text-xs hover:bg-red-50 transition"
+                                    >
+                                      Reject Update
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <div className="mt-6 p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold flex items-center gap-2">
+                                    <Lock className="w-4 h-4 shrink-0 text-amber-600" />
+                                    <span>Restricted: Only the Owner can approve or reject requests.</span>
+                                  </div>
+                                )
+                              ) : (
+                                <div className="mt-4 p-2.5 rounded-lg bg-white border text-center text-xs font-semibold text-slate-600">
+                                  {item.status === "approved" ? "✅ Live in Database" : "❌ Rejected by Owner"}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      ))}
                     </div>
-                  </div>
+                  )}
                 </div>
-              </div>
-            </div>
-          ) : (
-            <div className="py-8 text-center text-xs text-slate-500 bg-slate-50 rounded-xl border border-slate-100">
-              Provide a video asset name and prompt above to generate complete Instagram Reels hooks and targeting copy.
-            </div>
-          )}
-        </div>
-      )}
-    </div>
-  )
-}
-      </div >
-    </main >
-      </div >
+              )
+            }
 
-  {/* ============================================================== */ }
-{/* 1. PRINTABLE GST TAX INVOICE BILL MODAL */ }
-{/* ============================================================== */ }
-{
-  selectedInvoiceForBill && (
-    <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
-      <div className="bg-white rounded-2xl max-w-3xl w-full p-8 shadow-2xl border border-slate-200 text-slate-900 my-8">
-        {/* Top Toolbar */}
-        <div className="flex items-center justify-between pb-4 border-b border-slate-200 print:hidden">
-          <div className="flex items-center gap-2">
-            <span className="text-xs font-bold px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 uppercase">
-              GST Tax Invoice
-            </span>
-            <span className="text-xs text-slate-500">#{selectedInvoiceForBill.invoiceNumber}</span>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <a
-              href={`https://wa.me/?text=${encodeURIComponent(
-                `*${data.businessProfile?.companyName || "DAMMERZ CRM"} — GST Tax Invoice*\nInvoice No: ${selectedInvoiceForBill.invoiceNumber}\nClient: ${selectedInvoiceForBill.clientName}\nProject/Shop: ${selectedInvoiceForBill.siteName}\nTaxable: ₹${selectedInvoiceForBill.amount.toLocaleString("en-IN")}\nGST (18%): ₹${selectedInvoiceForBill.taxGst.toLocaleString("en-IN")}\n*Total Amount: ₹${selectedInvoiceForBill.totalAmount.toLocaleString("en-IN")}*\nStatus: ${selectedInvoiceForBill.paymentStatus.toUpperCase()} (Due: ${selectedInvoiceForBill.dueDate})`
-              )}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 transition shadow-sm"
-            >
-              <Smartphone className="w-3.5 h-3.5" />
-              <span>Send on WhatsApp</span>
-            </a>
-            <button
-              onClick={() => window.print()}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 transition shadow-sm"
-            >
-              <Printer className="w-3.5 h-3.5" />
-              <span>Print / Save PDF</span>
-            </button>
-            <button
-              onClick={() => setSelectedInvoiceForBill(null)}
-              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition"
-            >
-              <X className="w-5 h-5" />
-            </button>
-          </div>
-        </div>
+            {/* 11B. TEAM LOGINS & ROLE ACCESS (OWNER ONLY) */}
+            {activeView === "team_logins" && (
+              <TeamLoginsView
+                userRole={userRole}
+                currentUser={currentUser}
+                data={data}
+                setModalOpen={setModalOpen}
+                onPrefillLoginForStaff={(st) => {
+                  const slug = st.name
+                    .toLowerCase()
+                    .replace(/[^a-z0-9]+/g, ".")
+                    .replace(/(^\.|\.$)/g, "");
+                  setUserForm({
+                    name: st.name,
+                    username: st.email || (slug ? `${slug}@dammerz.in` : ""),
+                    password: `Dmr@${Math.floor(1000 + Math.random() * 9000)}`,
+                    role: st.trade.toLowerCase().includes("manager")
+                      ? "project_manager"
+                      : st.trade.toLowerCase().includes("engineer")
+                        ? "site_engineer"
+                        : "supervisor",
+                    assignedSite: st.siteName || "",
+                    phone: st.phone || "",
+                  });
+                  setModalOpen("user_login");
+                }}
+                handleUpdateStaffOnboarding={handleUpdateStaffOnboarding}
+                handleUpdateUserAccount={handleUpdateUserAccount}
+                handleToggleUserStatus={handleToggleUserStatus}
+                handleDeleteUser={handleDeleteUser}
+                showToast={showToast}
+              />
+            )}
 
-        {/* Printable Invoice Document Canvas */}
-        <div className="mt-6 font-sans">
-          {/* Header */}
-          <div className="flex justify-between items-start pb-6 border-b border-slate-300">
-            <div>
-              <div className="flex items-center gap-2">
-                <div className="w-8 h-8 rounded-lg bg-slate-900 flex items-center justify-center text-white font-bold text-sm">
-                  <Building2 className="w-4 h-4" />
-                </div>
-                <span className="font-extrabold text-xl tracking-tight text-slate-950">DAMMERZ INFRASTRUCTURE</span>
-              </div>
-              <p className="text-xs text-slate-600 mt-2 font-medium">DAMMERZ CIVIL PROJECTS & TECHNOLOGIES PVT LTD</p>
-              <p className="text-xs text-slate-500">Corporate Tower B, Golf Course Extension, Gurugram, Haryana - 122002</p>
-              <p className="text-xs font-mono text-slate-700 mt-1">
-                <b>GSTIN:</b> 07AABCD1234F1Z5 • <b>PAN:</b> AABCD1234F • <b>State Code:</b> 07
-              </p>
-            </div>
-            <div className="text-right">
-              <h2 className="text-2xl font-black text-slate-900 tracking-tight">TAX INVOICE</h2>
-              <p className="text-xs text-slate-500 mt-1">(Original for Recipient)</p>
-              <div className="mt-3 text-xs space-y-1">
-                <p><b>Invoice No:</b> <span className="font-mono">{selectedInvoiceForBill.invoiceNumber}</span></p>
-                <p><b>Invoice Date:</b> {new Date().toLocaleDateString("en-IN")}</p>
-                <p><b>Due Date:</b> {selectedInvoiceForBill.dueDate}</p>
-                <p>
-                  <b>Status:</b>{" "}
-                  <span className="capitalize font-semibold text-emerald-700">
-                    {selectedInvoiceForBill.paymentStatus}
-                  </span>
-                </p>
-              </div>
-            </div>
-          </div>
+            {/* 12. SITE STAFF AI CHATBOT */}
+            {activeView === "ai_chat" && (
+              <SiteAiChatView
+                data={data}
+                currentUser={currentUser}
+                userRole={userRole}
+                chatSiteId={chatSiteId}
+                setChatSiteId={setChatSiteId}
+                chatMessages={chatMessages}
+                isAiChatLoading={isAiChatLoading}
+                chatInput={chatInput}
+                setChatInput={setChatInput}
+                isListeningSpeech={isListeningSpeech}
+                setIsListeningSpeech={setIsListeningSpeech}
+                setIsVoiceModalOpen={setIsVoiceModalOpen}
+                handleApprovalAction={handleApprovalAction}
+                handleSendChatMessage={handleSendChatMessage}
+              />
+            )}
 
-          {/* Billed To / Shipped To */}
-          <div className="grid grid-cols-2 gap-6 py-6 border-b border-slate-200 text-xs">
-            <div className="p-4 rounded-xl bg-slate-50 border border-slate-200/80">
-              <p className="font-bold text-slate-500 uppercase tracking-wider text-[10px] mb-1">Billed To (Client):</p>
-              <p className="font-bold text-slate-950 text-sm">{selectedInvoiceForBill.clientName}</p>
-              <p className="text-slate-600 mt-1">Project: {selectedInvoiceForBill.siteName}</p>
-              <p className="font-mono text-slate-600 mt-1">GSTIN: 07AAAPL8899C1Z4</p>
-              <p className="text-slate-500">State / Code: Delhi (07)</p>
-            </div>
-            <div className="p-4 rounded-xl bg-slate-50 border border-slate-200/80">
-              <p className="font-bold text-slate-500 uppercase tracking-wider text-[10px] mb-1">Project Site Location:</p>
-              <p className="font-bold text-slate-950 text-sm">{selectedInvoiceForBill.siteName}</p>
-              <p className="text-slate-600 mt-1">Civil Construction & Structural Works Package</p>
-              <p className="text-slate-500 mt-1">Delivery: Verified On-Site Measurement Sheet</p>
-            </div>
-          </div>
+            {/* 13. WHATSAPP AI AGENT & OWNER SETUP */}
+            {activeView === "whatsapp" && (
+              <WhatsAppAgentView
+                data={data}
+                userRole={userRole}
+                workspaceId={workspaceId}
+                whatsappSyncToPhone={whatsappSyncToPhone}
+                setWhatsappSyncToPhone={setWhatsappSyncToPhone}
+                whatsappOwnerPhone={whatsappOwnerPhone}
+                setWhatsappOwnerPhone={setWhatsappOwnerPhone}
+                whatsappPhoneEdited={whatsappPhoneEdited}
+                setWhatsappPhoneEdited={setWhatsappPhoneEdited}
+                whatsappSaving={whatsappSaving}
+                setWhatsappSaving={setWhatsappSaving}
+                whatsappSetupFeedback={whatsappSetupFeedback}
+                setWhatsappSetupFeedback={setWhatsappSetupFeedback}
+                whatsappGateway={whatsappGateway}
+                whatsappLogs={whatsappLogs}
+                setWhatsappLogs={setWhatsappLogs}
+                whatsappInput={whatsappInput}
+                setWhatsappInput={setWhatsappInput}
+                isWhatsappAgentLoading={isWhatsappAgentLoading}
+                handleSendWhatsApp={handleSendWhatsApp}
+                totalSalesInr={totalSalesInr}
+                pendingApprovalsCount={pendingApprovalsCount}
+                updateStateAndPersist={updateStateAndPersist}
+                triggerMotionConfirm={triggerMotionConfirm}
+                showToast={showToast}
+              />
+            )}
 
-          {/* Itemized Table */}
-          <div className="py-6 border-b border-slate-200">
-            <table className="w-full text-left text-xs">
-              <thead className="border-b border-slate-300 text-slate-600 uppercase font-semibold">
-                <tr>
-                  <th className="py-2.5">#</th>
-                  <th className="py-2.5">Description of Service / Works</th>
-                  <th className="py-2.5">HSN/SAC</th>
-                  <th className="py-2.5 text-right">Taxable Value (INR)</th>
-                  <th className="py-2.5 text-right">CGST (9%)</th>
-                  <th className="py-2.5 text-right">SGST (9%)</th>
-                  <th className="py-2.5 text-right">Total (INR)</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 text-slate-800">
-                <tr>
-                  <td className="py-3 font-medium">1</td>
-                  <td className="py-3 font-semibold text-slate-950">
-                    Running Account (RA) Billing for Civil Structural Casting & Material Supply
-                    <span className="block text-[11px] text-slate-500 font-normal mt-0.5">
-                      As per milestone measurement book (MB) certified by Site Engineer.
-                    </span>
-                  </td>
-                  <td className="py-3 font-mono">9954</td>
-                  <td className="py-3 text-right font-medium">
-                    ₹{selectedInvoiceForBill.amount.toLocaleString("en-IN")}
-                  </td>
-                  <td className="py-3 text-right text-slate-600">
-                    ₹{Math.round(selectedInvoiceForBill.taxGst / 2).toLocaleString("en-IN")}
-                  </td>
-                  <td className="py-3 text-right text-slate-600">
-                    ₹{Math.round(selectedInvoiceForBill.taxGst / 2).toLocaleString("en-IN")}
-                  </td>
-                  <td className="py-3 text-right font-bold text-slate-950">
-                    ₹{selectedInvoiceForBill.totalAmount.toLocaleString("en-IN")}
-                  </td>
-                </tr>
-              </tbody>
-            </table>
+            {/* 14. AI MULTI-AGENT WORKSPACE */}
+            {activeView === "ai_agents" && (
+              <AiGrowthAgentsView
+                agentTab={agentTab}
+                setAgentTab={setAgentTab}
+                researchKeyword={researchKeyword}
+                setResearchKeyword={setResearchKeyword}
+                researchCity={researchCity}
+                setResearchCity={setResearchCity}
+                includeIndiaMart={includeIndiaMart}
+                setIncludeIndiaMart={setIncludeIndiaMart}
+                isResearchLoading={isResearchLoading}
+                handleRunMarketResearch={handleRunMarketResearch}
+                researchDossier={researchDossier}
+                callLeadName={callLeadName}
+                setCallLeadName={setCallLeadName}
+                callLeadPhone={callLeadPhone}
+                setCallLeadPhone={setCallLeadPhone}
+                isCallLoading={isCallLoading}
+                handleRunCallingAgent={handleRunCallingAgent}
+                callResult={callResult}
+                isCallAudioActive={isCallAudioActive}
+                setIsCallAudioActive={setIsCallAudioActive}
+                setWhatsappLogs={setWhatsappLogs}
+                setActiveView={setActiveView}
+                videoTitle={videoTitle}
+                setVideoTitle={setVideoTitle}
+                adBudget={adBudget}
+                setAdBudget={setAdBudget}
+                adPrompt={adPrompt}
+                setAdPrompt={setAdPrompt}
+                isMetaLoading={isMetaLoading}
+                handleRunMetaAds={handleRunMetaAds}
+                metaAdResult={metaAdResult}
+              />
+            )}
           </div>
-
-          {/* Totals & Bank Details */}
-          <div className="grid grid-cols-2 gap-6 py-6 border-b border-slate-200 text-xs">
-            <div>
-              <p className="font-bold text-slate-800 mb-1">Bank Payment Details (RTGS/NEFT):</p>
-              <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 font-mono text-[11px] text-slate-700 space-y-1">
-                <p>Bank: <b>HDFC Bank Ltd</b></p>
-                <p>Account Name: <b>DAMMERZ INFRASTRUCTURE PVT LTD</b></p>
-                <p>A/C Number: <b>50200088991234</b> (Current)</p>
-                <p>IFSC Code: <b>HDFC0001234</b></p>
-                <p>Branch: Cyber City Branch, Gurugram</p>
-              </div>
-            </div>
-
-            <div className="space-y-2">
-              <div className="flex justify-between text-slate-600">
-                <span>Taxable Subtotal:</span>
-                <span>₹{selectedInvoiceForBill.amount.toLocaleString("en-IN")}</span>
-              </div>
-              <div className="flex justify-between text-slate-600">
-                <span>CGST (9.00%):</span>
-                <span>₹{Math.round(selectedInvoiceForBill.taxGst / 2).toLocaleString("en-IN")}</span>
-              </div>
-              <div className="flex justify-between text-slate-600">
-                <span>SGST (9.00%):</span>
-                <span>₹{Math.round(selectedInvoiceForBill.taxGst / 2).toLocaleString("en-IN")}</span>
-              </div>
-              <div className="flex justify-between items-baseline pt-2 border-t border-slate-300 font-bold text-base text-slate-950">
-                <span>Total Invoice Value:</span>
-                <span className="text-xl text-blue-700">
-                  ₹{selectedInvoiceForBill.totalAmount.toLocaleString("en-IN")}
-                </span>
-              </div>
-            </div>
-          </div>
-
-          {/* Footer & Signatures */}
-          <div className="pt-6 flex justify-between items-end text-xs text-slate-500">
-            <div>
-              <p className="font-semibold text-slate-700">Terms & Conditions:</p>
-              <p className="text-[11px] mt-0.5">1. Payment to be remitted within agreed milestone terms.</p>
-              <p className="text-[11px]">2. Standard GST input tax credit available under SAC 9954.</p>
-            </div>
-            <div className="text-right">
-              <div className="h-12 border-b border-slate-300 w-44 ml-auto mb-2 flex items-end justify-center">
-                <span className="text-[10px] text-slate-400 italic font-mono">[Digitally Signed]</span>
-              </div>
-              <p className="font-bold text-slate-900">For DAMMERZ INFRASTRUCTURE PVT LTD</p>
-              <p className="text-[11px]">Authorized Signatory</p>
-            </div>
-          </div>
-        </div>
+        </main>
       </div>
+
+      <DashboardPrintModals
+        selectedInvoiceForBill={selectedInvoiceForBill}
+        setSelectedInvoiceForBill={setSelectedInvoiceForBill}
+        selectedPoForBill={selectedPoForBill}
+        setSelectedPoForBill={setSelectedPoForBill}
+        selectedStaffForPayslip={selectedStaffForPayslip}
+        setSelectedStaffForPayslip={setSelectedStaffForPayslip}
+        isVoiceModalOpen={isVoiceModalOpen}
+        setIsVoiceModalOpen={setIsVoiceModalOpen}
+        data={data}
+        isSimpleMode={isSimpleMode}
+        currentYearMonth={currentYearMonth}
+        daysInCurrentMonth={daysInCurrentMonth}
+        getStaffAttendanceSummary={getStaffAttendanceSummary}
+        setChatInput={setChatInput}
+      />
+
+      <DashboardModals
+        modalOpen={modalOpen}
+        setModalOpen={setModalOpen}
+        data={data}
+        workspaceId={workspaceId}
+        userRole={userRole}
+        currentUser={currentUser}
+        authMethod={authMethod}
+        activeView={activeView}
+        setActiveView={setActiveView}
+        isSimpleMode={isSimpleMode}
+        pendingApprovalsCount={pendingApprovalsCount}
+        siteForm={siteForm}
+        setSiteForm={setSiteForm}
+        handleCreateSite={handleCreateSite}
+        warehouseForm={warehouseForm}
+        setWarehouseForm={setWarehouseForm}
+        handleCreateWarehouse={handleCreateWarehouse}
+        inventoryForm={inventoryForm}
+        setInventoryForm={setInventoryForm}
+        handleCreateInventory={handleCreateInventory}
+        saleForm={saleForm}
+        setSaleForm={setSaleForm}
+        handleCreateSale={handleCreateSale}
+        purchaseForm={purchaseForm}
+        setPurchaseForm={setPurchaseForm}
+        handleCreatePurchase={handleCreatePurchase}
+        staffForm={staffForm}
+        setStaffForm={setStaffForm}
+        handleCreateStaff={handleCreateStaff}
+        vendorForm={vendorForm}
+        setVendorForm={setVendorForm}
+        handleCreateVendor={handleCreateVendor}
+        tenderForm={tenderForm}
+        setTenderForm={setTenderForm}
+        handleCreateTender={handleCreateTender}
+        dprForm={dprForm}
+        setDprForm={setDprForm}
+        handleCreateDpr={handleCreateDpr}
+        shopForm={shopForm}
+        setShopForm={setShopForm}
+        handleCreateShop={handleCreateShop}
+        posForm={posForm}
+        setPosForm={setPosForm}
+        handleCreateShopSale={handleCreateShopSale}
+        orderForm={orderForm}
+        setOrderForm={setOrderForm}
+        handleCreateCustomerOrder={handleCreateCustomerOrder}
+        transferForm={transferForm}
+        setTransferForm={setTransferForm}
+        handleCreateTransfer={handleCreateTransfer}
+        grnForm={grnForm}
+        setGrnForm={setGrnForm}
+        handleCreateGRN={handleCreateGRN}
+        issueForm={issueForm}
+        setIssueForm={setIssueForm}
+        handleCreateIssue={handleCreateIssue}
+        selectedShopBillForPrint={selectedShopBillForPrint}
+        setSelectedShopBillForPrint={setSelectedShopBillForPrint}
+        userForm={userForm}
+        setUserForm={setUserForm}
+        handleCreateUser={handleCreateUser}
+        profileDraft={profileDraft}
+        setProfileDraft={setProfileDraft}
+        profileConfirmPassword={profileConfirmPassword}
+        setProfileConfirmPassword={setProfileConfirmPassword}
+        profileConfirmError={profileConfirmError}
+        setProfileConfirmError={setProfileConfirmError}
+        updateStateAndPersist={updateStateAndPersist}
+        showToast={showToast}
+        triggerMotionConfirm={triggerMotionConfirm}
+        editingApprovalId={editingApprovalId}
+        approvalEditForm={approvalEditForm}
+        setApprovalEditForm={setApprovalEditForm}
+        approvalEditError={approvalEditError}
+        handleSaveApprovalEdit={handleSaveApprovalEdit}
+        selectedPoForPayId={selectedPoForPayId}
+        selectedCustomerForPay={selectedCustomerForPay}
+        handleReceiveCustomerPayment={handleReceiveCustomerPayment}
+        handleQuickAddProduct={handleQuickAddProduct}
+      />
     </div>
-  )
-}
-
-{/* ============================================================== */ }
-{/* 2. PRINTABLE PURCHASE ORDER (PO) SLIP MODAL */ }
-{/* ============================================================== */ }
-{
-  selectedPoForBill && (
-    <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
-      <div className="bg-white rounded-2xl max-w-2xl w-full p-8 shadow-2xl border border-slate-200 text-slate-900 my-8">
-        <div className="flex items-center justify-between pb-4 border-b border-slate-200 print:hidden">
-          <div className="flex items-center gap-2">
-            <span className="text-xs font-bold px-2 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 uppercase">
-              Purchase Order
-            </span>
-            <span className="text-xs text-slate-500">#{selectedPoForBill.poNumber}</span>
-          </div>
-          <div className="flex items-center gap-2">
-            <button
-              onClick={() => window.print()}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 transition shadow-sm"
-            >
-              <Printer className="w-3.5 h-3.5" />
-              <span>Print Slip</span>
-            </button>
-            <button
-              onClick={() => setSelectedPoForBill(null)}
-              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition"
-            >
-              <X className="w-5 h-5" />
-            </button>
-          </div>
-        </div>
-
-        <div className="mt-6 font-sans text-xs">
-          <div className="flex justify-between items-start pb-4 border-b border-slate-200">
-            <div>
-              <h3 className="font-bold text-base text-slate-950">DAMMERZ INFRASTRUCTURE</h3>
-              <p className="text-slate-500">Procurement & Material Dispatch Slip</p>
-              <p className="font-mono text-slate-600 mt-1">GSTIN: 07AABCD1234F1Z5</p>
-            </div>
-            <div className="text-right">
-              <p className="font-mono font-bold text-sm text-slate-900">PO: {selectedPoForBill.poNumber}</p>
-              <p className="text-slate-500 mt-0.5">Date: {new Date().toLocaleDateString("en-IN")}</p>
-              <p className="text-slate-700 mt-1">Delivery: <b>{selectedPoForBill.deliveryStatus.toUpperCase()}</b></p>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-4 py-4 border-b border-slate-200">
-            <div className="p-3 bg-slate-50 rounded-xl border border-slate-200">
-              <p className="font-bold text-slate-500 text-[10px] uppercase">Vendor Details:</p>
-              <p className="font-bold text-slate-900 text-sm mt-0.5">{selectedPoForBill.vendorName}</p>
-              <p className="font-mono text-slate-600 mt-1">GSTIN: {selectedPoForBill.vendorGstin}</p>
-            </div>
-            <div className="p-3 bg-slate-50 rounded-xl border border-slate-200">
-              <p className="font-bold text-slate-500 text-[10px] uppercase">Destination Site:</p>
-              <p className="font-bold text-slate-900 text-sm mt-0.5">{selectedPoForBill.siteName}</p>
-              <p className="text-slate-600 mt-1">To the Attention of: Site In-Charge / Storekeeper</p>
-            </div>
-          </div>
-
-          <div className="py-4 border-b border-slate-200">
-            <table className="w-full text-left">
-              <thead className="border-b border-slate-200 text-slate-500 uppercase font-semibold">
-                <tr>
-                  <th className="py-2">Item Description</th>
-                  <th className="py-2 text-right">Order Value (INR)</th>
-                  <th className="py-2 text-right">Payment Status</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <td className="py-3 font-semibold text-slate-900">{selectedPoForBill.itemsSummary}</td>
-                  <td className="py-3 text-right font-bold text-slate-950">
-                    ₹{selectedPoForBill.totalAmount.toLocaleString("en-IN")}
-                  </td>
-                  <td className="py-3 text-right">
-                    <span className="capitalize font-semibold text-blue-700">{selectedPoForBill.paymentStatus}</span>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-
-          <div className="pt-6 flex justify-between items-end text-slate-500">
-            <p className="text-[11px]">Material to be received with physical tax invoice & test certificates.</p>
-            <div className="text-right">
-              <div className="h-10 border-b border-slate-300 w-36 ml-auto mb-1"></div>
-              <p className="font-bold text-slate-900">Procurement Officer</p>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
-  )
-}
-
-{/* ============================================================== */ }
-{/* 2B. PRINTABLE LABOR WAGE BILL / SALARY SLIP MODAL */ }
-{/* ============================================================== */ }
-{
-  selectedStaffForPayslip && (
-    <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
-      <div className="bg-white rounded-2xl max-w-2xl w-full p-8 shadow-2xl border border-slate-200 text-slate-900 my-8">
-        <div className="flex items-center justify-between pb-4 border-b border-slate-200 print:hidden">
-          <div className="flex items-center gap-2">
-            <span className="text-xs font-bold px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 uppercase">
-              {selectedStaffForPayslip.dailyWage ? "Daily Labor Wage Bill" : "Monthly Salary Payslip"}
-            </span>
-            <span className="text-xs text-slate-500">ID #{selectedStaffForPayslip.id}</span>
-          </div>
-          <div className="flex items-center gap-2">
-            <button
-              onClick={() => window.print()}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 transition shadow-sm"
-            >
-              <Printer className="w-3.5 h-3.5" />
-              <span>Print Slip</span>
-            </button>
-            <button
-              onClick={() => setSelectedStaffForPayslip(null)}
-              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition"
-            >
-              <X className="w-5 h-5" />
-            </button>
-          </div>
-        </div>
-
-        <div className="mt-6 font-sans text-xs">
-          {/* Slip Header */}
-          <div className="flex justify-between items-start pb-4 border-b border-slate-300">
-            <div>
-              <div className="flex items-center gap-2">
-                <Building2 className="w-5 h-5 text-slate-900" />
-                <span className="font-extrabold text-lg text-slate-950">DAMMERZ INFRASTRUCTURE</span>
-              </div>
-              <p className="text-slate-600 mt-1">Labor & Staff Payroll Voucher (India Region)</p>
-              <p className="text-slate-500 font-mono text-[11px]">Site Office: {selectedStaffForPayslip.siteName}</p>
-            </div>
-            <div className="text-right">
-              <h3 className="text-base font-bold text-slate-900">
-                {selectedStaffForPayslip.dailyWage ? "LABOR WAGE DISBURSEMENT" : "SALARY PAYSLIP"}
-              </h3>
-              <p className="text-slate-500 mt-0.5">Pay Period: {new Date().toLocaleString("en-IN", { month: "long", year: "numeric" })}</p>
-              <p className="font-mono text-slate-700 mt-0.5">Date: {new Date().toLocaleDateString("en-IN")}</p>
-            </div>
-          </div>
-
-          {/* Employee / Worker Profile */}
-          <div className="grid grid-cols-2 gap-4 py-4 border-b border-slate-200">
-            <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-1">
-              <p className="font-bold text-slate-500 text-[10px] uppercase">Beneficiary Name:</p>
-              <p className="font-bold text-slate-950 text-sm">{selectedStaffForPayslip.name}</p>
-              <p className="text-slate-600">Trade: <b>{selectedStaffForPayslip.trade}</b></p>
-              <p className="font-mono text-slate-500">Phone: {selectedStaffForPayslip.phone}</p>
-            </div>
-            <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-1">
-              <p className="font-bold text-slate-500 text-[10px] uppercase">Employment Details:</p>
-              <p className="text-slate-700">Category: <b className="capitalize">{selectedStaffForPayslip.roleType.replace("_", " ")}</b></p>
-              <p className="text-slate-700">Assigned Site: <b>{selectedStaffForPayslip.siteName}</b></p>
-              <p className="text-slate-700">Attendance Status: <span className="text-emerald-700 font-bold">Present / Active</span></p>
-            </div>
-          </div>
-
-          {/* Earnings & Deductions Breakdown */}
-          <div className="py-4 border-b border-slate-200">
-            <table className="w-full text-left">
-              <thead className="border-b border-slate-200 text-slate-500 uppercase font-semibold">
-                <tr>
-                  <th className="py-2">Description</th>
-                  <th className="py-2 text-center">Unit / Rate</th>
-                  <th className="py-2 text-right">Amount (INR)</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 text-slate-800">
-                {selectedStaffForPayslip.dailyWage ? (
-                  <>
-                    <tr>
-                      <td className="py-2.5 font-medium">Present Working Days (Calendar)</td>
-                      <td className="py-2.5 text-center">
-                        {getStaffAttendanceSummary(selectedStaffForPayslip).effectiveDays} Days @ ₹{selectedStaffForPayslip.dailyWage}/day
-                      </td>
-                      <td className="py-2.5 text-right font-semibold">
-                        ₹{getStaffAttendanceSummary(selectedStaffForPayslip).earnedSalary.toLocaleString("en-IN")}
-                      </td>
-                    </tr>
-                  </>
-                ) : (
-                  <>
-                    <tr>
-                      <td className="py-2.5 font-medium">Pro-Rata Salary (Present Basis)</td>
-                      <td className="py-2.5 text-center">
-                        {getStaffAttendanceSummary(selectedStaffForPayslip).effectiveDays} / {daysInCurrentMonth} Days (Base: ₹{(selectedStaffForPayslip.monthlySalary || 45000).toLocaleString("en-IN")})
-                      </td>
-                      <td className="py-2.5 text-right font-semibold">
-                        ₹{getStaffAttendanceSummary(selectedStaffForPayslip).earnedSalary.toLocaleString("en-IN")}
-                      </td>
-                    </tr>
-                    <tr>
-                      <td className="py-2.5 font-medium text-red-600">Less: Employee Provident Fund (PF 12% of Basic)</td>
-                      <td className="py-2.5 text-center text-slate-500">Statutory PF Deduction</td>
-                      <td className="py-2.5 text-right font-semibold text-red-600">
-                        -₹{Math.round(getStaffAttendanceSummary(selectedStaffForPayslip).earnedSalary * 0.5 * 0.12).toLocaleString("en-IN")}
-                      </td>
-                    </tr>
-                  </>
-                )}
-              </tbody>
-            </table>
-          </div>
-
-          {/* Net Payable Calculation */}
-          <div className="py-4 border-b border-slate-200 flex justify-between items-baseline">
-            <div>
-              <p className="text-slate-500 text-[11px]">Payment Mode: <b>Direct UPI / Cash Voucher</b></p>
-              <p className="text-slate-500 text-[11px]">Calculated on Actual Present Days ({getStaffAttendanceSummary(selectedStaffForPayslip).effectiveDays} Days)</p>
-            </div>
-            <div className="text-right">
-              <span className="text-xs font-semibold text-slate-500">Net Take-Home Disbursed:</span>
-              <p className="text-2xl font-extrabold text-emerald-700">
-                ₹{selectedStaffForPayslip.dailyWage
-                  ? getStaffAttendanceSummary(selectedStaffForPayslip).earnedSalary.toLocaleString("en-IN")
-                  : Math.round(
-                    getStaffAttendanceSummary(selectedStaffForPayslip).earnedSalary -
-                    getStaffAttendanceSummary(selectedStaffForPayslip).earnedSalary * 0.5 * 0.12
-                  ).toLocaleString("en-IN")}
-              </p>
-            </div>
-          </div>
-
-          {/* Signatures */}
-          <div className="pt-6 grid grid-cols-2 gap-8 text-slate-500">
-            <div>
-              <div className="h-12 border-b border-slate-300 w-44 mb-1"></div>
-              <p className="font-bold text-slate-900">Worker / Employee Signature</p>
-              <p className="text-[10px]">Or Thumb Impression</p>
-            </div>
-            <div className="text-right">
-              <div className="h-12 border-b border-slate-300 w-44 ml-auto mb-1"></div>
-              <p className="font-bold text-slate-900">Site In-Charge / Timekeeper</p>
-              <p className="text-[10px]">DAMMERZ Projects Pvt Ltd</p>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
-  )
-}
-
-{/* ============================================================== */ }
-{/* 2C. INDIAN CONSTRUCTION VOICE NOTE DICTATION DRAWER / MODAL */ }
-{/* ============================================================== */ }
-{
-  isVoiceModalOpen && (
-    <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 text-slate-900">
-        <div className="flex items-center justify-between pb-3 border-b border-slate-200">
-          <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-lg bg-amber-500 text-white flex items-center justify-center">
-              <Mic className="w-4 h-4 animate-bounce" />
-            </div>
-            <div>
-              <h3 className="font-bold text-slate-950 text-sm">Site Voice Note Dictation</h3>
-              <p className="text-[11px] text-slate-500">Audio Speech-to-Text for Site Engineers</p>
-            </div>
-          </div>
-          <button
-            onClick={() => setIsVoiceModalOpen(false)}
-            className="p-1 rounded-lg text-slate-400 hover:text-slate-700"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
-
-        {/* Sound Wave Animation Visualizer */}
-        <div className="py-6 px-4 my-4 bg-slate-950 rounded-xl text-center text-white">
-          <div className="flex items-center justify-center gap-1.5 h-12 mb-3">
-            <span className="w-1.5 bg-amber-400 rounded-full animate-pulse h-8" />
-            <span className="w-1.5 bg-amber-400 rounded-full animate-pulse h-12" />
-            <span className="w-1.5 bg-emerald-400 rounded-full animate-pulse h-6" />
-            <span className="w-1.5 bg-amber-400 rounded-full animate-pulse h-10" />
-            <span className="w-1.5 bg-emerald-400 rounded-full animate-pulse h-11" />
-            <span className="w-1.5 bg-amber-400 rounded-full animate-pulse h-7" />
-            <span className="w-1.5 bg-amber-400 rounded-full animate-pulse h-9" />
-          </div>
-          <p className="text-xs font-semibold text-emerald-400 flex items-center justify-center gap-1.5">
-            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping" />
-            <span>Listening for Hinglish / English Construction Dictation...</span>
-          </p>
-          <p className="text-[11px] text-slate-400 mt-1">Tap any preset below or dictate your custom note.</p>
-        </div>
-
-        {/* Quick Field Presets */}
-        <div className="space-y-2 text-xs">
-          <p className="font-bold text-slate-700 uppercase tracking-wider text-[10px]">
-            One-Tap On-Site Voice Presets:
-          </p>
-
-          <button
-            type="button"
-            onClick={() => {
-              setChatInput("Aaj CyberCity site pe 200 bags UltraTech cement receive hua Shree Ji Traders se challan number 4410");
-              setIsVoiceModalOpen(false);
-            }}
-            className="w-full text-left p-3 rounded-xl bg-slate-50 border border-slate-200 hover:bg-amber-50 hover:border-amber-300 transition text-slate-800"
-          >
-            🎙️ <b>Cement Inward:</b> &quot;Aaj 200 bags UltraTech cement receive hua Shree Ji Traders se challan 4410&quot;
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setChatInput("Received 15 tons Fe-550 TMT Steel rebar from Jindal Steel for foundation raft");
-              setIsVoiceModalOpen(false);
-            }}
-            className="w-full text-left p-3 rounded-xl bg-slate-50 border border-slate-200 hover:bg-amber-50 hover:border-amber-300 transition text-slate-800"
-          >
-            🎙️ <b>Steel Rebar Delivery:</b> &quot;Received 15 tons Fe-550 TMT Steel rebar from Jindal Steel&quot;
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setChatInput("Waterlogging issue at basement pit due to heavy rain, concrete pour delayed by 4 hours");
-              setIsVoiceModalOpen(false);
-            }}
-            className="w-full text-left p-3 rounded-xl bg-slate-50 border border-slate-200 hover:bg-amber-50 hover:border-amber-300 transition text-slate-800"
-          >
-            🎙️ <b>Site Blocker Log:</b> &quot;Waterlogging issue at basement pit, concrete delayed by 4 hours&quot;
-          </button>
-        </div>
-      </div>
-    </div>
-  )
-}
-
-<DashboardModals
-  modalOpen={modalOpen}
-  setModalOpen={setModalOpen}
-  data={data}
-  workspaceId={workspaceId}
-  userRole={userRole}
-  currentUser={currentUser}
-  activeView={activeView}
-  setActiveView={setActiveView}
-  isSimpleMode={isSimpleMode}
-  pendingApprovalsCount={pendingApprovalsCount}
-  siteForm={siteForm}
-  setSiteForm={setSiteForm}
-  handleCreateSite={handleCreateSite}
-  warehouseForm={warehouseForm}
-  setWarehouseForm={setWarehouseForm}
-  handleCreateWarehouse={handleCreateWarehouse}
-  inventoryForm={inventoryForm}
-  setInventoryForm={setInventoryForm}
-  handleCreateInventory={handleCreateInventory}
-  saleForm={saleForm}
-  setSaleForm={setSaleForm}
-  handleCreateSale={handleCreateSale}
-  purchaseForm={purchaseForm}
-  setPurchaseForm={setPurchaseForm}
-  handleCreatePurchase={handleCreatePurchase}
-  staffForm={staffForm}
-  setStaffForm={setStaffForm}
-  handleCreateStaff={handleCreateStaff}
-  vendorForm={vendorForm}
-  setVendorForm={setVendorForm}
-  handleCreateVendor={handleCreateVendor}
-  tenderForm={tenderForm}
-  setTenderForm={setTenderForm}
-  handleCreateTender={handleCreateTender}
-  dprForm={dprForm}
-  setDprForm={setDprForm}
-  handleCreateDpr={handleCreateDpr}
-  shopForm={shopForm}
-  setShopForm={setShopForm}
-  handleCreateShop={handleCreateShop}
-  posForm={posForm}
-  setPosForm={setPosForm}
-  handleCreateShopSale={handleCreateShopSale}
-  orderForm={orderForm}
-  setOrderForm={setOrderForm}
-  handleCreateCustomerOrder={handleCreateCustomerOrder}
-  transferForm={transferForm}
-  setTransferForm={setTransferForm}
-  handleCreateTransfer={handleCreateTransfer}
-  grnForm={grnForm}
-  setGrnForm={setGrnForm}
-  handleCreateGRN={handleCreateGRN}
-  issueForm={issueForm}
-  setIssueForm={setIssueForm}
-  handleCreateIssue={handleCreateIssue}
-  selectedShopBillForPrint={selectedShopBillForPrint}
-  setSelectedShopBillForPrint={setSelectedShopBillForPrint}
-  userForm={userForm}
-  setUserForm={setUserForm}
-  handleCreateUser={handleCreateUser}
-  profileDraft={profileDraft}
-  setProfileDraft={setProfileDraft}
-  profileConfirmPassword={profileConfirmPassword}
-  setProfileConfirmPassword={setProfileConfirmPassword}
-  profileConfirmError={profileConfirmError}
-  setProfileConfirmError={setProfileConfirmError}
-  updateStateAndPersist={updateStateAndPersist}
-  showToast={showToast}
-  triggerMotionConfirm={triggerMotionConfirm}
-  editingApprovalId={editingApprovalId}
-  approvalEditForm={approvalEditForm}
-  setApprovalEditForm={setApprovalEditForm}
-  approvalEditError={approvalEditError}
-  handleSaveApprovalEdit={handleSaveApprovalEdit}
-  selectedPoForPayId={selectedPoForPayId}
-/>
-    </div >
   );
 }
 

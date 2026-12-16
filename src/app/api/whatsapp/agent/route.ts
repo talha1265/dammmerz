@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { generateGeminiJson } from "@/lib/gemini";
 import { whatsappService } from "@/lib/whatsapp";
+import { getSessionFromRequest } from "@/lib/auth";
+import { sql } from "@/lib/db";
 
 export interface AgentMutation {
   action: "add_inventory" | "add_sale" | "add_purchase" | "mark_attendance" | "none";
@@ -33,7 +35,8 @@ interface AgentRequestBody {
 }
 
 interface AgentResponseShape extends AgentMutation {
-  replyMessage: string;
+  replyMessage?: string;
+  replyText?: string;
 }
 
 export async function POST(req: NextRequest) {
@@ -43,6 +46,11 @@ export async function POST(req: NextRequest) {
 
     if (!message?.trim()) {
       return NextResponse.json({ success: false, error: "Message is required" }, { status: 400 });
+    }
+
+    const session = getSessionFromRequest(req);
+    if (sql && !session) {
+      return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 });
     }
 
     const pendingList = (crmContext?.pendingApprovals || [])
@@ -69,11 +77,10 @@ If the Owner asks to perform a CRM operation, classify "action":
 - "mark_attendance" (fill staffName, attendanceStatus: "present"|"half_day"|"absent")
 - "none" (for questions, summaries, reports, greetings)
 
-Respond as a crisp, helpful WhatsApp AI Assistant in English or Hinglish with exact INR numbers, bullet points, and confirmation of any operation.
 Return JSON: { "action": "...", "itemName": "...", "quantity": 0, "unit": "...", "unitCost": 0, "partyName": "...", "amount": 0, "itemsSummary": "...", "staffName": "...", "attendanceStatus": "present", "replyMessage": "..." }`;
 
     const ai = await generateGeminiJson<AgentResponseShape>(prompt);
-    const reply = ai.replyMessage || "Message processed by Dammerz WhatsApp AI Agent.";
+    const reply = ai.replyMessage || ai.replyText || "Message processed by Dammerz WhatsApp AI Agent.";
 
     const mutation: AgentMutation = {
       action: ai.action || "none",
@@ -90,7 +97,12 @@ Return JSON: { "action": "...", "itemName": "...", "quantity": 0, "unit": "...",
 
     let deliveredToPhone = false;
     let deliveryError: string | undefined;
-    if (sendToWhatsapp && ownerPhone && ownerPhone.replace(/\D/g, "").length >= 10) {
+    if (
+      sendToWhatsapp &&
+      ownerPhone &&
+      ownerPhone.replace(/\D/g, "").length >= 10 &&
+      (!session || session.role === "owner")
+    ) {
       const sendRes = await whatsappService.sendWhatsAppText(ownerPhone, reply);
       deliveredToPhone = sendRes.sent;
       deliveryError = sendRes.error;
