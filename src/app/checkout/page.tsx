@@ -29,6 +29,7 @@ function CheckoutContent() {
   const googleTokenParam = searchParams.get("google_token") || "";
   const googleEmailParam = searchParams.get("email") || "";
   const googleNameParam = searchParams.get("name") || "";
+  const workspaceParam = searchParams.get("workspace") || "";
 
   const [selectedPlan, setSelectedPlan] = useState<SubscriptionTier>(
     SUBSCRIPTION_PLANS.find((p) => p.tierKey === tierKey) || SUBSCRIPTION_PLANS[1]
@@ -97,7 +98,32 @@ function CheckoutContent() {
   }, [paymentFailed, failReason, urlError]);
 
   useEffect(() => {
-    // Pre-fill existing logged-in owner & business profile if present
+    if (workspaceParam && workspaceParam !== "default") {
+      setExistingWorkspaceId(workspaceParam);
+      try {
+        const pendingRaw = sessionStorage.getItem("dammerz_pending_checkout_profile");
+        if (pendingRaw) {
+          const p = JSON.parse(pendingRaw);
+          setFormData((prev) => ({
+            ...prev,
+            name: prev.name || p.ownerName || "",
+            companyName: prev.companyName || p.companyName || "",
+            email: prev.email || p.email || "",
+            phone: prev.phone || (p.phone || "").replace(/^\+91\s*/, ""),
+            gstin: prev.gstin || p.gstin || "",
+            city: p.city || prev.city,
+            state: p.state || prev.state,
+            accountType: p.accountType || prev.accountType,
+            businessSize: p.businessSize || prev.businessSize,
+            industryCategory: p.industryCategory || prev.industryCategory,
+          }));
+        }
+      } catch { }
+    }
+  }, [workspaceParam]);
+
+  useEffect(() => {
+    // Pre-fill existing logged-in owner & business profile ONLY for non-default registered workspaces
     let cancelled = false;
     const loadSessionAndProfile = async () => {
       try {
@@ -108,8 +134,8 @@ function CheckoutContent() {
         const sessRes = await fetch("/api/auth/session", { cache: "no-store", credentials: "include" });
         if (!cancelled && sessRes.ok) {
           const sessJson = await sessRes.json();
-          if (sessJson.authenticated && sessJson.user) {
-            const ws = sessJson.workspaceId || storedWs || "default";
+          const ws = sessJson.workspaceId || storedWs || "";
+          if (sessJson.authenticated && sessJson.user && ws && ws !== "default") {
             setIsExistingAuth(true);
             setExistingWorkspaceId(ws);
             setFormData((prev) => ({
@@ -443,14 +469,14 @@ function CheckoutContent() {
                     className="w-full px-3.5 py-2.5 rounded-lg border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-slate-900 disabled:bg-slate-50"
                   />
                 </div>
-                {!isExistingAuth ? (
+                {!isExistingAuth && !existingWorkspaceId ? (
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1">
                       {googleSignupToken ? "Owner Password (Optional)" : "Create Owner Password *"}
                     </label>
                     <input
                       type="password"
-                      required={!googleSignupToken}
+                      required={!googleSignupToken && !existingWorkspaceId}
                       placeholder={googleSignupToken ? "Optional backup password" : "Minimum 4 characters"}
                       value={formData.password}
                       onChange={(e) => setFormData({ ...formData, password: e.target.value })}

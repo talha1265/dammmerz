@@ -15,7 +15,9 @@ import {
   hashPassword,
   signSessionToken,
   verifyGoogleSignupToken,
+  verifyPassword,
 } from "@/lib/auth";
+import { sql } from "@/lib/db";
 
 export async function POST(req: NextRequest) {
   try {
@@ -62,9 +64,61 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Prevent duplicate workspace registration for an already-registered login email
+    // Prevent duplicate workspace registration for an already-registered active login email,
+    // while allowing seamless retry if the workspace was left pendingPayment during Checkout.
     const existing = await findWorkspaceByEmail(email);
     if (existing) {
+      const existingOwner = (existing.state.users || []).find(
+        (u) => u.username.trim().toLowerCase() === email
+      );
+      const isRetryPending =
+        Boolean(body.pendingPayment) &&
+        existing.state.businessProfile?.paymentStatus === "pending";
+      const secretMatches =
+        isGoogleVerified ||
+        Boolean(existingOwner && password && verifyPassword(password, existingOwner.password));
+
+      if (isRetryPending && secretMatches && existingOwner) {
+        const cleanPhone = (body.phone || "").trim();
+        const accountType: BusinessAccountType =
+          body.accountType === "product_based" ? "product_based" : "service_based";
+        const businessSize: BusinessSize =
+          body.businessSize === "mid_enterprise" ? "mid_enterprise" : "small_local";
+
+        const refreshedState: MockState = {
+          ...existing.state,
+          businessProfile: {
+            ...existing.state.businessProfile,
+            companyName,
+            ownerName,
+            phone: cleanPhone || existing.state.businessProfile.phone,
+            gstin: (body.gstin || "").trim().toUpperCase(),
+            city: (body.city || "").trim() || existing.state.businessProfile.city,
+            state: (body.state || "").trim() || existing.state.businessProfile.state,
+            accountType,
+            businessSize,
+            industryCategory:
+              (body.industryCategory || "").trim() ||
+              existing.state.businessProfile.industryCategory,
+            subscriptionTier: body.subscriptionTier || existing.state.businessProfile.subscriptionTier,
+          },
+        };
+        const savedRetry = await saveWorkspaceState(existing.workspaceId, refreshedState);
+        if (sql && !savedRetry) {
+          return NextResponse.json(
+            { success: false, error: "Database write failed while resuming your workspace. Please try again." },
+            { status: 500 }
+          );
+        }
+        return NextResponse.json({
+          success: true,
+          workspaceId: existing.workspaceId,
+          pendingPayment: true,
+          user: { ...existingOwner, password: "" },
+          state: refreshedState,
+        });
+      }
+
       return NextResponse.json(
         {
           success: false,
@@ -129,7 +183,16 @@ export async function POST(req: NextRequest) {
       businessProfile: profile,
     };
 
-    await saveWorkspaceState(workspaceId, newState);
+    const saved = await saveWorkspaceState(workspaceId, newState);
+    if (sql && !saved) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: "Could not save your workspace to the database. Please check database connectivity and try again.",
+        },
+        { status: 500 }
+      );
+    }
 
     const safeUser: UserAccount = {
       ...ownerUser,

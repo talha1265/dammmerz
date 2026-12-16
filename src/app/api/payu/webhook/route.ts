@@ -1,8 +1,20 @@
+import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { payu, getSubscriptionPlans } from "@/lib/payu";
 import { sql } from "@/lib/db";
-import { loadWorkspaceState, saveWorkspaceState } from "@/lib/db/workspace-store";
-import { SESSION_COOKIE_NAME, signSessionToken } from "@/lib/auth";
+import {
+  findWorkspaceByEmail,
+  findWorkspaceByPhone,
+  loadWorkspaceState,
+  saveWorkspaceState,
+} from "@/lib/db/workspace-store";
+import { SESSION_COOKIE_NAME, hashPassword, signSessionToken } from "@/lib/auth";
+import {
+  defaultBusinessProfile,
+  initialMockState,
+  MockState,
+  UserAccount,
+} from "@/lib/data/mock-db";
 
 function getOrigin(req: NextRequest): string {
   const configured = (process.env.NEXT_PUBLIC_BASE_URL || "").trim();
@@ -17,15 +29,68 @@ async function activateWorkspaceSubscription(
   workspaceId: string,
   tier: string,
   txnid?: string,
-  amount?: number
-): Promise<{ ok: boolean; sessionToken: string | null }> {
-  if (!workspaceId) return { ok: false, sessionToken: null };
+  amount?: number,
+  payerInfo?: { firstname?: string; email?: string; phone?: string }
+): Promise<{ ok: boolean; workspaceId: string; sessionToken: string | null }> {
+  let resolvedWorkspaceId = (workspaceId || "default").trim() || "default";
+  let existingState = await loadWorkspaceState(resolvedWorkspaceId);
 
-  const existingState = await loadWorkspaceState(workspaceId);
+  // Fallback 1: IfPayU stripped udf2 or pointed to default/missing row, locate workspace by payer email
+  if (!existingState && payerInfo?.email) {
+    const byEmail = await findWorkspaceByEmail(payerInfo.email);
+    if (byEmail) {
+      resolvedWorkspaceId = byEmail.workspaceId;
+      existingState = byEmail.state;
+    }
+  }
+
+  // Fallback 2: Try locating workspace by payer phone
+  if (!existingState && payerInfo?.phone) {
+    const byPhone = await findWorkspaceByPhone(payerInfo.phone);
+    if (byPhone) {
+      resolvedWorkspaceId = byPhone.workspaceId;
+      existingState = byPhone.state;
+    }
+  }
+
+  // Fallback 3: Payment is cryptographically verified by PayU — never strand a paid customer with "Workspace not found".
+  // Provision/seed their workspace cleanly if no pre-existing DB row matched.
   if (!existingState) {
-    // When PostgreSQL is offline (!sql), allow local demo checkout fallback cleanly;
-    // when PostgreSQL IS configured, do not pretend an unknown workspace was activated.
-    return { ok: !sql, sessionToken: null };
+    if (!sql) {
+      return { ok: true, workspaceId: resolvedWorkspaceId, sessionToken: null };
+    }
+    const cleanEmail = (payerInfo?.email || "").trim().toLowerCase() || `owner.${Date.now().toString(36)}@dammerz.in`;
+    const cleanName = (payerInfo?.firstname || "").trim() || "Workspace Owner";
+    const cleanPhone = (payerInfo?.phone || "").trim();
+    if (resolvedWorkspaceId === "default") {
+      const slug = cleanEmail.split("@")[0].replace(/[^a-z0-9]+/g, "").slice(0, 12) || "biz";
+      resolvedWorkspaceId = `biz_${slug}_${Date.now().toString(36)}`;
+    }
+    const newOwner: UserAccount = {
+      id: Date.now(),
+      name: cleanName,
+      username: cleanEmail,
+      password: hashPassword(crypto.randomBytes(24).toString("hex")),
+      role: "owner",
+      assignedSite: "Head Office & All Locations",
+      phone: cleanPhone,
+      status: "active",
+      createdAt: new Date().toISOString().split("T")[0],
+    };
+    existingState = {
+      ...initialMockState,
+      users: [newOwner],
+      businessProfile: {
+        ...defaultBusinessProfile,
+        companyName: `${cleanName}'s Business`,
+        ownerName: cleanName,
+        email: cleanEmail,
+        phone: cleanPhone,
+        subscriptionTier: tier || defaultBusinessProfile.subscriptionTier,
+        onboardingCompleted: true,
+        paymentStatus: "active",
+      },
+    } as MockState;
   }
 
   // Replay guard: do not re-mint owner credentials on replayed webhooks for an already-settled txnid
@@ -35,7 +100,7 @@ async function activateWorkspaceSubscription(
       existingState.businessProfile?.lastPaymentTxnId === txnid
   );
   if (isDuplicateTxn) {
-    return { ok: true, sessionToken: null };
+    return { ok: true, workspaceId: resolvedWorkspaceId, sessionToken: null };
   }
 
   const updatedState = {
@@ -51,15 +116,15 @@ async function activateWorkspaceSubscription(
     },
   };
 
-  const saved = await saveWorkspaceState(workspaceId, updatedState);
+  const saved = await saveWorkspaceState(resolvedWorkspaceId, updatedState);
   if (!saved && sql) {
-    return { ok: false, sessionToken: null };
+    return { ok: false, workspaceId: resolvedWorkspaceId, sessionToken: null };
   }
 
   const owner =
     (updatedState.users || []).find((u) => u.role === "owner" && u.status === "active") ||
     (updatedState.users || [])[0];
-  if (!owner) return { ok: true, sessionToken: null };
+  if (!owner) return { ok: true, workspaceId: resolvedWorkspaceId, sessionToken: null };
 
   const sessionToken = signSessionToken({
     id: owner.id,
@@ -67,16 +132,17 @@ async function activateWorkspaceSubscription(
     username: owner.username,
     role: owner.role,
     assignedSite: owner.assignedSite,
-    workspaceId,
+    workspaceId: resolvedWorkspaceId,
     authMethod: "payu",
   });
 
-  return { ok: true, sessionToken };
+  return { ok: true, workspaceId: resolvedWorkspaceId, sessionToken };
 }
 
 export async function POST(req: NextRequest) {
   const origin = getOrigin(req);
   try {
+    const reqUrl = new URL(req.url);
     const formData = await req.formData();
     const data: Record<string, string> = {};
     formData.forEach((value, key) => {
@@ -85,8 +151,8 @@ export async function POST(req: NextRequest) {
 
     const isVerified = payu.verifyResponseHash(data);
     const status = (data.status || "").toLowerCase();
-    const tier = data.udf1 || "tier2_6999";
-    const workspaceId = data.udf2 || "default";
+    const tier = data.udf1 || reqUrl.searchParams.get("tier") || "tier2_6999";
+    const workspaceId = data.udf2 || reqUrl.searchParams.get("workspace") || "default";
     const txnid = data.mihpayid || data.txnid || "";
     const amountNum = Number(data.amount) || 0;
 
@@ -101,11 +167,12 @@ export async function POST(req: NextRequest) {
         workspaceId,
         tier,
         txnid,
-        amountNum || undefined
+        amountNum || undefined,
+        { firstname: data.firstname, email: data.email, phone: data.phone }
       );
       if (!activation.ok) {
         return NextResponse.redirect(
-          new URL(`/checkout?payment=failed&tier=${encodeURIComponent(tier)}&reason=Workspace+not+found+for+payment`, origin),
+          new URL(`/checkout?payment=failed&tier=${encodeURIComponent(tier)}&workspace=${encodeURIComponent(workspaceId)}&reason=Workspace+activation+failed`, origin),
           { status: 303 }
         );
       }
@@ -113,7 +180,7 @@ export async function POST(req: NextRequest) {
       const dest = new URL("/dashboard", origin);
       dest.searchParams.set("payment", "success");
       dest.searchParams.set("tier", tier);
-      if (workspaceId) dest.searchParams.set("workspace", workspaceId);
+      if (activation.workspaceId) dest.searchParams.set("workspace", activation.workspaceId);
       if (txnid) dest.searchParams.set("txnid", txnid);
 
       const res = NextResponse.redirect(dest, { status: 303 });
@@ -135,6 +202,9 @@ export async function POST(req: NextRequest) {
     const failUrl = new URL("/checkout", origin);
     failUrl.searchParams.set("payment", "failed");
     failUrl.searchParams.set("tier", tier);
+    if (workspaceId && workspaceId !== "default") {
+      failUrl.searchParams.set("workspace", workspaceId);
+    }
     const reasonMsg =
       status === "success" && !isVerified
         ? "PayU response signature verification failed"
@@ -182,7 +252,7 @@ export async function GET(req: NextRequest) {
     const dest = new URL("/dashboard", origin);
     dest.searchParams.set("payment", "success");
     dest.searchParams.set("tier", tier);
-    if (workspaceId) dest.searchParams.set("workspace", workspaceId);
+    if (activation.workspaceId) dest.searchParams.set("workspace", activation.workspaceId);
     if (txnid) dest.searchParams.set("txnid", txnid);
 
     const res = NextResponse.redirect(dest, { status: 303 });

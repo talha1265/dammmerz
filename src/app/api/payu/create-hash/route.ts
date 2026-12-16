@@ -58,6 +58,9 @@ export async function POST(req: NextRequest) {
       (phone || "9876543210").replace(/\D/g, "").slice(-10) || "9876543210";
     const safeMode = ["upi", "card", "netbanking"].includes(paymentMode) ? paymentMode : "upi";
 
+    const safeWs = workspaceId || "default";
+    const callbackUrl = `${baseUrl}/api/payu/webhook?workspace=${encodeURIComponent(safeWs)}&tier=${encodeURIComponent(plan.tierKey)}`;
+
     const params = {
       txnid,
       amount,
@@ -65,10 +68,10 @@ export async function POST(req: NextRequest) {
       firstname: cleanFirstName,
       email: (email || "customer@example.com").trim().toLowerCase(),
       phone: cleanPhone,
-      surl: `${baseUrl}/api/payu/webhook`,
-      furl: `${baseUrl}/api/payu/webhook`,
+      surl: callbackUrl,
+      furl: callbackUrl,
       udf1: plan.tierKey,
-      udf2: workspaceId || "default",
+      udf2: safeWs,
       udf3: String(plan.priceInr),
       udf4: safeMode,
       udf5: "",
