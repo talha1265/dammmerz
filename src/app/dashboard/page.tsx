@@ -791,9 +791,6 @@ function DashboardContent() {
     if (st.attendanceLog && st.attendanceLog[dateKey]) {
       return st.attendanceLog[dateKey];
     }
-    if (dateKey === todayIsoDate) {
-      return st.attendanceToday;
-    }
     if (dateKey > todayIsoDate) {
       return "future";
     }
@@ -874,22 +871,24 @@ function DashboardContent() {
   const handleSetStaffAttendance = (
     staffId: number,
     dateKey: string,
-    status: "present" | "half_day" | "absent"
+    status: "present" | "half_day" | "absent" | "unmarked"
   ) => {
     updateStateAndPersist((prev) => ({
       ...prev,
-      staff: prev.staff.map((st) =>
-        st.id === staffId
-          ? {
-            ...st,
-            attendanceToday: dateKey === todayIsoDate ? status : st.attendanceToday,
-            attendanceLog: {
-              ...(st.attendanceLog || {}),
-              [dateKey]: status,
-            },
-          }
-          : st
-      ),
+      staff: prev.staff.map((st) => {
+        if (st.id !== staffId) return st;
+        const nextLog = { ...(st.attendanceLog || {}) };
+        if (status === "unmarked") {
+          delete nextLog[dateKey];
+        } else {
+          nextLog[dateKey] = status;
+        }
+        return {
+          ...st,
+          attendanceToday: dateKey === todayIsoDate ? status : nextLog[todayIsoDate] || "unmarked",
+          attendanceLog: nextLog,
+        };
+      }),
     }));
   };
 
@@ -1599,7 +1598,7 @@ function DashboardContent() {
             staffCount: data.staff.length,
             ordersCount: (data.customerOrders || []).length,
             inventoryNames: data.inventory.map((i) => `${i.name} (${i.currentStock} ${i.unit})`),
-            staffNames: data.staff.map((s) => `${s.name} (${s.attendanceToday})`),
+            staffNames: data.staff.map((s) => `${s.name} (${getStaffDayStatusForDate(s, todayIsoDate)})`),
             lowStockNames,
             pendingApprovals: data.approvalQueue
               .filter((q) => q.status === "pending")
@@ -2784,8 +2783,8 @@ function DashboardContent() {
       ...(createdUser ? { linkedUserId: createdUser.id } : {}),
       dailyWage: staffForm.dailyWage ? Number(staffForm.dailyWage) : undefined,
       monthlySalary: staffForm.monthlySalary ? Number(staffForm.monthlySalary) : undefined,
-      attendanceToday: "present" as const,
-      attendanceLog: { [todayIsoDate]: "present" as const },
+      attendanceToday: "unmarked" as const,
+      attendanceLog: {},
     };
     updateStateAndPersist((prev) => ({
       ...prev,
@@ -2805,7 +2804,7 @@ function DashboardContent() {
     showToast(
       createdUser
         ? `${newStaff.name} onboarded + CRM login (${createdUser.username}) created!`
-        : `${newStaff.name} (${newStaff.employeeCode}) onboarded & marked Present today.`
+        : `${newStaff.name} (${newStaff.employeeCode}) registered! Mark today's attendance when ready.`
     );
   };
 
@@ -3025,13 +3024,13 @@ function DashboardContent() {
         for (let d = 1; d <= cutoffDay; d++) {
           const dKey = `${yearMonth}-${String(d).padStart(2, "0")}`;
           if (!nextLog[dKey]) {
-            nextLog[dKey] = d === currentDayOfMonth && yearMonth === currentYearMonth ? st.attendanceToday : "present";
+            nextLog[dKey] = "present";
             filled += 1;
           }
         }
         return {
           ...st,
-          attendanceToday: yearMonth === currentYearMonth ? nextLog[todayIsoDate] || st.attendanceToday : st.attendanceToday,
+          attendanceToday: yearMonth === currentYearMonth ? nextLog[todayIsoDate] || "unmarked" : st.attendanceToday,
           attendanceLog: nextLog,
         };
       }),
@@ -4280,7 +4279,9 @@ function DashboardContent() {
   const estimatedInputTaxGstInr = Math.round(totalPurchasesInr * (18 / 118));
   const netGstPayableInr = Math.max(0, totalSalesGstInr - estimatedInputTaxGstInr);
   const grossProfitInr = totalSalesInr - totalPurchasesInr - totalExpensesInr;
-  const totalLaborActive = branchScopedData.staff.filter((s) => s.attendanceToday === "present").length;
+  const totalLaborActive = branchScopedData.staff.filter(
+    (s) => getStaffDayStatusForDate(s, todayIsoDate) === "present"
+  ).length;
 
   // Indian Accounting & Warehouse Metrics
   const totalInventoryValuationInr = branchScopedData.inventory.reduce((acc, i) => acc + (i.currentStock * i.unitCost), 0);
@@ -8097,10 +8098,22 @@ function DashboardContent() {
                                     {st.dailyWage ? `₹${st.dailyWage}/day` : `₹${st.monthlySalary?.toLocaleString("en-IN")}/mo`}
                                   </td>
                                   <td className="px-5 py-4">
-                                    <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-[11px] font-bold">
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                      {todayStatus === "unmarked" && (
+                                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200">
+                                          {isSimpleMode ? "Not Marked (Baki)" : "Unmarked"}
+                                        </span>
+                                      )}
+                                      <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-[11px] font-bold">
                                       <button
                                         type="button"
-                                        onClick={() => handleSetStaffAttendance(st.id, todayIsoDate, "present")}
+                                        onClick={() =>
+                                          handleSetStaffAttendance(
+                                            st.id,
+                                            todayIsoDate,
+                                            todayStatus === "present" ? "unmarked" : "present"
+                                          )
+                                        }
                                         className={`px-2 py-1 rounded-md transition ${todayStatus === "present"
                                           ? "bg-emerald-600 text-white shadow-2xs"
                                           : "text-slate-600 hover:text-slate-900"
@@ -8110,7 +8123,13 @@ function DashboardContent() {
                                       </button>
                                       <button
                                         type="button"
-                                        onClick={() => handleSetStaffAttendance(st.id, todayIsoDate, "half_day")}
+                                        onClick={() =>
+                                          handleSetStaffAttendance(
+                                            st.id,
+                                            todayIsoDate,
+                                            todayStatus === "half_day" ? "unmarked" : "half_day"
+                                          )
+                                        }
                                         className={`px-2 py-1 rounded-md transition ${todayStatus === "half_day"
                                           ? "bg-amber-500 text-white shadow-2xs"
                                           : "text-slate-600 hover:text-slate-900"
@@ -8120,7 +8139,13 @@ function DashboardContent() {
                                       </button>
                                       <button
                                         type="button"
-                                        onClick={() => handleSetStaffAttendance(st.id, todayIsoDate, "absent")}
+                                        onClick={() =>
+                                          handleSetStaffAttendance(
+                                            st.id,
+                                            todayIsoDate,
+                                            todayStatus === "absent" ? "unmarked" : "absent"
+                                          )
+                                        }
                                         className={`px-2 py-1 rounded-md transition ${todayStatus === "absent"
                                           ? "bg-red-600 text-white shadow-2xs"
                                           : "text-slate-600 hover:text-slate-900"
@@ -8128,6 +8153,7 @@ function DashboardContent() {
                                       >
                                         Absent
                                       </button>
+                                      </div>
                                     </div>
                                   </td>
                                   <td className="px-5 py-4">

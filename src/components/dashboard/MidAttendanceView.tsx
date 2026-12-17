@@ -55,7 +55,7 @@ export interface MidAttendanceViewProps {
   handleSetStaffAttendance: (
     staffId: number,
     dateKey: string,
-    status: "present" | "half_day" | "absent"
+    status: "present" | "half_day" | "absent" | "unmarked"
   ) => void;
   handleMarkAllPresentOnDate: (scopedStaffIds: number[], dateKey: string) => void;
   handleFillUnmarkedMonthPresent: (staffId: number, yearMonth: string) => void;
@@ -68,7 +68,7 @@ export interface MidAttendanceViewProps {
 }
 
 type DayStatus = "present" | "half_day" | "absent" | "unmarked" | "future";
-type MarkableStatus = "present" | "half_day" | "absent";
+type MarkableStatus = "present" | "half_day" | "absent" | "unmarked";
 
 const WEEKDAY_LABELS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
 const WEEKDAY_SHORT = ["S", "M", "T", "W", "T", "F", "S"] as const;
@@ -135,7 +135,7 @@ const DAY_STATUS_META: Record<
     tileCls: "bg-rose-50 border-rose-200 text-rose-700 hover:bg-rose-100",
     miniCls: "bg-rose-100 text-rose-700 border-rose-200 hover:bg-rose-200",
     matrixCls: "bg-rose-100 text-rose-700 hover:bg-rose-200",
-    nextStatus: "present",
+    nextStatus: "unmarked",
   },
   unmarked: {
     short: "·",
@@ -216,7 +216,7 @@ const AttendanceToggleGroup: React.FC<SegmentedAttendanceProps> = ({
   onSelect,
   fullWidth = false,
 }) => {
-  const choices: MarkableStatus[] = ["present", "half_day", "absent"];
+  const choices: Array<"present" | "half_day" | "absent"> = ["present", "half_day", "absent"];
   return (
     <div
       role="group"
@@ -233,7 +233,7 @@ const AttendanceToggleGroup: React.FC<SegmentedAttendanceProps> = ({
             key={choice}
             type="button"
             aria-pressed={isActive}
-            onClick={() => onSelect(choice)}
+            onClick={() => onSelect(isActive ? "unmarked" : choice)}
             className={`${
               fullWidth ? "py-2 justify-center" : "px-2.5 py-1.5"
             } rounded-lg inline-flex items-center gap-1 transition cursor-pointer ${

@@ -121,7 +121,7 @@ Live CRM Data:
 - Purchases: ₹${state.purchases.reduce((a, p) => a + p.totalAmount, 0).toLocaleString("en-IN")} (${state.purchases.length} POs)
 - Inventory (${state.inventory.length}): ${state.inventory.slice(0, 10).map((i) => `${i.name}: ${i.currentStock} ${i.unit}`).join(", ") || "Empty"}
 - Low Stock Alerts: ${lowStock.join(", ") || "None"}
-- Staff (${state.staff.length}): ${state.staff.slice(0, 10).map((s) => `${s.name} (${s.attendanceToday})`).join(", ") || "Empty"}
+- Staff (${state.staff.length}): ${state.staff.slice(0, 10).map((s) => `${s.name} (${s.attendanceLog?.[new Date().toISOString().split("T")[0]] || "unmarked"})`).join(", ") || "Empty"}
 - Pending Approvals (${pendingList.length}): ${pendingList.slice(0, 6).map((q) => `#${q.id} ${q.summary}`).join("; ") || "None"}
 
 Classify "action" as ONE of:

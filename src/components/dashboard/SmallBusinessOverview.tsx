@@ -163,10 +163,12 @@ export const SmallBusinessOverview: React.FC<SmallBusinessOverviewProps> = ({
   const activeOrders = (data.customerOrders || []).filter((o) => o.orderStatus !== "cancelled");
   const pendingQueue = data.approvalQueue.filter((q) => q.status === "pending");
 
+  const todayIsoKey = new Date().toISOString().split("T")[0];
   const staffTotal = data.staff.length;
-  const staffPresentCount = data.staff.filter(
-    (s) => s.attendanceToday === "present" || s.attendanceToday === "half_day"
-  ).length;
+  const staffPresentCount = data.staff.filter((s) => {
+    const st = s.attendanceLog?.[todayIsoKey];
+    return st === "present" || st === "half_day";
+  }).length;
 
   const totalBillsCount = shopSales.length + data.sales.length;
   const recentSavedEntries = [...shopSales].sort((a, b) => b.id - a.id).slice(0, 3);

@@ -265,7 +265,7 @@ export interface MockState {
     monthlySalary?: number;
     advancePaid?: number;
     overtimePay?: number;
-    attendanceToday: "present" | "absent" | "half_day";
+    attendanceToday: "present" | "absent" | "half_day" | "unmarked";
     attendanceLog?: Record<string, "present" | "half_day" | "absent">;
   }>;
   sales: Array<{
@@ -715,7 +715,7 @@ export const sampleTemplateState: MockState = {
       trade: "Senior Project Engineer",
       phone: "+91 98112 43210",
       monthlySalary: 75000,
-      attendanceToday: "present",
+      attendanceToday: "unmarked",
     },
     {
       id: 202,
@@ -726,7 +726,7 @@ export const sampleTemplateState: MockState = {
       trade: "Master Mason (Raj Mistri)",
       phone: "+91 98765 11223",
       dailyWage: 750,
-      attendanceToday: "present",
+      attendanceToday: "unmarked",
     },
   ],
   sales: [
@@ -1548,7 +1548,7 @@ export const productTemplateState: MockState = {
       trade: "Showroom & POS Manager",
       phone: "+91 98110 22334",
       monthlySalary: 42000,
-      attendanceToday: "present",
+      attendanceToday: "unmarked",
     },
     {
       id: 2,
@@ -1559,7 +1559,7 @@ export const productTemplateState: MockState = {
       trade: "Warehouse Dispatch Supervisor",
       phone: "+91 98112 77889",
       monthlySalary: 28000,
-      attendanceToday: "present",
+      attendanceToday: "unmarked",
     },
   ],
   users: [
