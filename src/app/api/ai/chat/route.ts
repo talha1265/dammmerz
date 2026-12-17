@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { generateGeminiJson } from "@/lib/gemini";
+import { generateGeminiJson, getGeminiConfigStatus } from "@/lib/gemini";
 import { whatsappService } from "@/lib/whatsapp";
 import { getSessionFromRequest } from "@/lib/auth";
 import { loadWorkspaceState, saveWorkspaceState } from "@/lib/db/workspace-store";
@@ -13,10 +13,23 @@ interface ChatRequestBody {
   siteName: string;
   ownerPhone?: string;
   workspaceId?: string;
+  inventoryNames?: string[];
+  staffNames?: string[];
+  summaryContext?: {
+    totalSalesInr?: number;
+    totalPurchasesInr?: number;
+    totalExpensesInr?: number;
+    attendanceSummary?: string;
+    staffSummaryList?: string[];
+    inventorySummaryList?: string[];
+    lowStockNames?: string[];
+    pendingCount?: number;
+    recentUpdates?: string[];
+  };
 }
 
 interface ParsedAction {
-  entityType?: "inventory_log" | "attendance" | "daily_progress" | "purchase_order" | "sales" | "site_expense";
+  entityType?: "inventory_log" | "attendance" | "daily_progress" | "purchase_order" | "sales" | "site_expense" | "summary";
   summary?: string;
   extractedDetails?: Record<string, unknown>;
   confidence?: number;
@@ -38,17 +51,122 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 });
     }
 
+    const dbState = await loadWorkspaceState(activeWorkspaceId);
+    const mergedInventory = Array.from(
+      new Set([
+        ...(Array.isArray(body.inventoryNames) ? body.inventoryNames : []),
+        ...(dbState?.inventory || []).map((i) => i.name),
+      ])
+    )
+      .filter(Boolean)
+      .slice(0, 50)
+      .join(" | ");
+    const mergedStaff = Array.from(
+      new Set([
+        ...(Array.isArray(body.staffNames) ? body.staffNames : []),
+        ...(dbState?.staff || []).map((s) => s.name),
+      ])
+    )
+      .filter(Boolean)
+      .slice(0, 50)
+      .join(" | ");
+
+    const todayIso = new Date().toISOString().split("T")[0];
+    const totalSalesInr =
+      body.summaryContext?.totalSalesInr ??
+      ((dbState?.sales || []).reduce((acc, s) => acc + (s.totalAmount || 0), 0) +
+        (dbState?.shopSales || []).reduce((acc, s) => acc + (s.totalAmount || 0), 0));
+    const totalPurchasesInr =
+      body.summaryContext?.totalPurchasesInr ??
+      (dbState?.purchases || []).reduce((acc, p) => acc + (p.totalAmount || 0), 0);
+    const totalExpensesInr =
+      body.summaryContext?.totalExpensesInr ??
+      (dbState?.expenses || []).reduce((acc, e) => acc + (e.amount || 0), 0);
+
+    const dbStaffStatuses = (dbState?.staff || []).map((s) => {
+      const st = s.attendanceLog?.[todayIso] || "unmarked";
+      return `${s.name} (${st})`;
+    });
+    const staffSummaryLine =
+      (body.summaryContext?.staffSummaryList || []).join(", ") ||
+      dbStaffStatuses.slice(0, 15).join(", ") ||
+      "None";
+
+    let attendanceSummaryLine = body.summaryContext?.attendanceSummary || "";
+    if (!attendanceSummaryLine && dbState?.staff) {
+      let p = 0;
+      let hd = 0;
+      let ab = 0;
+      let um = 0;
+      for (const s of dbState.staff) {
+        const st = s.attendanceLog?.[todayIso] || "unmarked";
+        if (st === "present") p += 1;
+        else if (st === "half_day") hd += 1;
+        else if (st === "absent") ab += 1;
+        else um += 1;
+      }
+      attendanceSummaryLine = `${p} Present, ${hd} Half Day, ${ab} Absent, ${um} Unmarked (Total ${dbState.staff.length})`;
+    }
+
+    const inventorySummaryLine =
+      (body.summaryContext?.inventorySummaryList || []).join(", ") ||
+      (dbState?.inventory || [])
+        .slice(0, 12)
+        .map((i) => `${i.name} (${i.currentStock} ${i.unit})`)
+        .join(", ") ||
+      "None";
+
+    const lowStockLine =
+      (body.summaryContext?.lowStockNames || []).join(", ") ||
+      (dbState?.inventory || [])
+        .filter((i) => i.currentStock <= i.minThreshold)
+        .map((i) => `${i.name} (${i.currentStock} ${i.unit})`)
+        .join(", ") ||
+      "None";
+
+    const pendingCount =
+      body.summaryContext?.pendingCount ??
+      (dbState?.approvalQueue || []).filter((q) => q.status === "pending").length;
+
+    const recentUpdatesLine =
+      (body.summaryContext?.recentUpdates || []).join(" | ") ||
+      [
+        ...(dbState?.dailyReports || []).slice(0, 3).map((r) => `${r.siteName}: ${r.workCompleted}`),
+        ...(dbState?.approvalQueue || []).slice(0, 3).map((q) => `${q.summary} [${q.status}]`),
+      ]
+        .filter(Boolean)
+        .slice(0, 5)
+        .join(" | ") ||
+      "None";
+
     const prompt = `You are an AI Site & Shop Operations Assistant for an Indian Business CRM.
 Submitter: "${submitterName}" (${submitterRole})
 Location: "${siteName}" (ID: ${siteId})
 Input: "${message}"
+CatalogItems: "${mergedInventory}"
+StaffList: "${mergedStaff}"
+Live Business Context:
+- Total Billed Sales: ₹${totalSalesInr.toLocaleString("en-IN")}
+- Total Purchases: ₹${totalPurchasesInr.toLocaleString("en-IN")}
+- Total Expenses: ₹${totalExpensesInr.toLocaleString("en-IN")}
+- Attendance Summary: ${attendanceSummaryLine || "0 Staff"}
+- Staff (${dbState?.staff?.length || body.staffNames?.length || 0}): ${staffSummaryLine}
+- Inventory Items (${dbState?.inventory?.length || body.inventoryNames?.length || 0}): ${inventorySummaryLine}
+- Low Stock Alerts: ${lowStockLine}
+- Pending Approvals (${pendingCount}): ${pendingCount} pending
+- Recent Updates: ${recentUpdatesLine}
+
+Important extraction rules:
+- Use entityType: "summary" if the user asks for a summary, status, report, counts, remaining stock, or asks a question in English or Hinglish ('hinglish', 'batao', 'kitna', 'kitne', etc.) without giving an update command. Put the accurate Hinglish/English business summary (using ONLY numbers from Live Business Context above) in responseToUser and leave extractedDetails as {}.
+- Use entityType: "attendance" (extractedDetails: { staffName: exact match from StaffList or "ALL", attendanceStatus: "present"|"half_day"|"absent", dayOfMonth?: number, presentCount?: number }), "inventory_log" (extractedDetails: { item: exact match from CatalogItems or item name, quantity: number, unit: string, type: "inward"|"outward", unitCost?: number }), "sales" (extractedDetails: { clientName, totalAmount, quantity, unit, item }), "purchase_order" (extractedDetails: { vendorName, totalAmount, quantity, unit }), "site_expense" (extractedDetails: { category, amount, totalAmount, item }), or "daily_progress" (extractedDetails: { laborCount, remarks }).
+- Keep stock item quantity separate from rupee amount. Reply in clear natural Hinglish if the user asks in Hinglish or mentions 'hinglish'.
 
 Task:
-1. Determine "entityType": "inventory_log" | "attendance" | "sales" | "purchase_order" | "daily_progress" | "site_expense".
+1. Determine "entityType": "summary" | "inventory_log" | "attendance" | "sales" | "purchase_order" | "daily_progress" | "site_expense".
 2. Extract clean structured details in "extractedDetails" (always numeric values for quantity, presentCount, totalAmount).
 3. Create a crisp 1-sentence "summary".
 4. Calculate a "confidence" score (0.80 to 0.99).
-5. Generate an encouraging "responseToUser" in clear English or Hinglish confirming it is queued for Owner approval.
+5. Generate "responseToUser" in English or natural Hinglish.
 
 Return JSON matching:
 {
@@ -60,6 +178,22 @@ Return JSON matching:
 }`;
 
     const parsed = await generateGeminiJson<ParsedAction>(prompt);
+
+    if (
+      parsed.entityType === "summary" ||
+      String(parsed.entityType || "").toLowerCase() === "none" ||
+      String(parsed.entityType || "").toLowerCase() === "query"
+    ) {
+      return NextResponse.json({
+        success: true,
+        queuedItem: null,
+        isSummary: true,
+        aiResponse:
+          parsed.responseToUser ||
+          `Sales: ₹${totalSalesInr.toLocaleString("en-IN")} | Purchases: ₹${totalPurchasesInr.toLocaleString("en-IN")} | Attendance: ${attendanceSummaryLine} | Low Stock: ${lowStockLine}`,
+        aiEngine: getGeminiConfigStatus().configured ? "gemini" : "smart_parser",
+      });
+    }
 
     const queuedId = Math.floor(1000 + Math.random() * 9000);
     const summaryText = parsed.summary || message.trim();
@@ -78,11 +212,10 @@ Return JSON matching:
       summary: summaryText,
       details: parsed.extractedDetails || {},
       aiConfidence: Number(parsed.confidence) || 0.94,
-      status: "pending" as const,
+      status: "pending" as "pending" | "approved" | "rejected",
       timestamp: "Just now",
     };
 
-    const dbState = await loadWorkspaceState(activeWorkspaceId);
     if (dbState) {
       await saveWorkspaceState(activeWorkspaceId, {
         ...dbState,
@@ -92,18 +225,25 @@ Return JSON matching:
 
     const ownerPhone = body.ownerPhone || dbState?.businessProfile?.phone;
 
-    await whatsappService.sendPendingApprovalNotification(
-      queuedId,
-      queuedItem.siteName,
-      queuedItem.submitterName,
-      queuedItem.summary,
-      ownerPhone
-    );
+    // Never let an external Meta WhatsApp HTTP call hang the chatbot UI
+    await Promise.race([
+      whatsappService
+        .sendPendingApprovalNotification(
+          queuedId,
+          queuedItem.siteName,
+          queuedItem.submitterName,
+          queuedItem.summary,
+          ownerPhone
+        )
+        .catch(() => false),
+      new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 3000)),
+    ]);
 
     return NextResponse.json({
       success: true,
       queuedItem,
       aiResponse: responseText,
+      aiEngine: getGeminiConfigStatus().configured ? "gemini" : "smart_parser",
     });
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : "Internal error";

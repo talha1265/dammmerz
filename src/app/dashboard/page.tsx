@@ -1082,16 +1082,16 @@ function DashboardContent() {
       staff: prev.staff.map((st) =>
         st.name.trim().toLowerCase() === newUser.name.toLowerCase()
           ? {
-              ...st,
-              linkedUserId: newUser.id,
-              onboardingChecklist: {
-                idVerified: Boolean(st.onboardingChecklist?.idVerified || st.idProofLast4),
-                bankKycAdded: Boolean(st.onboardingChecklist?.bankKycAdded || st.bankAccount || st.panNumber),
-                siteInductionDone: Boolean(st.onboardingChecklist?.siteInductionDone),
-                safetyGearIssued: Boolean(st.onboardingChecklist?.safetyGearIssued),
-                crmLoginGranted: true,
-              },
-            }
+            ...st,
+            linkedUserId: newUser.id,
+            onboardingChecklist: {
+              idVerified: Boolean(st.onboardingChecklist?.idVerified || st.idProofLast4),
+              bankKycAdded: Boolean(st.onboardingChecklist?.bankKycAdded || st.bankAccount || st.panNumber),
+              siteInductionDone: Boolean(st.onboardingChecklist?.siteInductionDone),
+              safetyGearIssued: Boolean(st.onboardingChecklist?.safetyGearIssued),
+              crmLoginGranted: true,
+            },
+          }
           : st
       ),
     }));
@@ -1109,13 +1109,13 @@ function DashboardContent() {
       users: (prev.users || []).map((u) =>
         u.id === userId
           ? {
-              ...u,
-              name: cleanName,
-              role: patch.role,
-              assignedSite: patch.assignedSite.trim() || u.assignedSite,
-              phone: patch.phone.trim() || u.phone,
-              ...(patch.password && patch.password.trim() ? { password: patch.password.trim() } : {}),
-            }
+            ...u,
+            name: cleanName,
+            role: patch.role,
+            assignedSite: patch.assignedSite.trim() || u.assignedSite,
+            phone: patch.phone.trim() || u.phone,
+            ...(patch.password && patch.password.trim() ? { password: patch.password.trim() } : {}),
+          }
           : u
       ),
     }));
@@ -1441,36 +1441,126 @@ function DashboardContent() {
       const subName = currentUser?.name || "Site Team Member";
       const subRole = userRole.replace("_", " ").toUpperCase();
 
-      const res = await fetch("/api/ai/chat", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "include",
-        body: JSON.stringify({
-          workspaceId,
-          message: userText,
-          submitterName: subName,
-          submitterRole: subRole,
-          siteId: chosen.id,
-          siteName: chosen.name,
-          ownerPhone: data.businessProfile?.phone,
-        }),
+      const byLinesOrSemi = userText
+        .split(/[\n;]+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const clauses: string[] = [];
+      for (const chunk of byLinesOrSemi) {
+        const parts = chunk
+          .split(
+            /\s+(?:and|&|aur)\s+(?=(?:mark|add|receive|received|inward|outward|issue|issued|used|deduct|sold|sale|bill|purchase|bought|expense|spent|paid|kharch|present|absent|half|set|update|log)\b)/i
+          )
+          .map((s) => s.trim())
+          .filter(Boolean);
+        clauses.push(...(parts.length > 0 ? parts : [chunk]));
+      }
+      const commandClauses = clauses.length > 0 ? clauses : [userText];
+      const staffNames = data.staff.map((s) => s.name).filter(Boolean).slice(0, 50);
+      const inventoryNames = data.inventory.map((i) => i.name).filter(Boolean).slice(0, 50);
+
+      let presCount = 0;
+      let halfCount = 0;
+      let absCount = 0;
+      let unmCount = 0;
+      const staffSummaryList = data.staff.slice(0, 20).map((s) => {
+        const st = getStaffDayStatusForDate(s, todayIsoDate);
+        if (st === "present") presCount += 1;
+        else if (st === "half_day") halfCount += 1;
+        else if (st === "absent") absCount += 1;
+        else unmCount += 1;
+        return `${s.name} (${st})`;
       });
-      const result = await res.json();
+      const summaryContext = {
+        totalSalesInr:
+          (data.sales || []).reduce((acc, s) => acc + (s.totalAmount || 0), 0) +
+          (data.shopSales || []).reduce((acc, s) => acc + (s.totalAmount || 0), 0),
+        totalPurchasesInr: (data.purchases || []).reduce((acc, p) => acc + (p.totalAmount || 0), 0),
+        totalExpensesInr: (data.expenses || []).reduce((acc, e) => acc + (e.amount || 0), 0),
+        attendanceSummary: `${presCount} Present, ${halfCount} Half Day, ${absCount} Absent, ${unmCount} Unmarked (Total ${data.staff.length})`,
+        staffSummaryList,
+        inventorySummaryList: data.inventory.slice(0, 15).map((i) => `${i.name} (${i.currentStock} ${i.unit})`),
+        lowStockNames: data.inventory
+          .filter((i) => i.currentStock <= i.minThreshold)
+          .map((i) => `${i.name} (${i.currentStock} ${i.unit})`),
+        pendingCount: data.approvalQueue.filter((q) => q.status === "pending").length,
+        recentUpdates: [
+          ...(data.dailyReports || []).slice(0, 3).map((r) => `${r.siteName}: ${r.workCompleted}`),
+          ...(data.approvalQueue || []).slice(0, 3).map((q) => `${q.summary} [${q.status}]`),
+        ]
+          .filter(Boolean)
+          .slice(0, 5),
+      };
+
+      const collectedItems: MockState["approvalQueue"] = [];
+      const collectedReplies: string[] = [];
+      let lastResult: {
+        success?: boolean;
+        error?: string;
+        isSummary?: boolean;
+        aiResponse?: string;
+        queuedItem?: MockState["approvalQueue"][number];
+      } = {};
+
+      for (const clauseText of commandClauses) {
+        const res = await fetch("/api/ai/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "include",
+          body: JSON.stringify({
+            workspaceId,
+            message: clauseText,
+            submitterName: subName,
+            submitterRole: subRole,
+            siteId: chosen.id,
+            siteName: chosen.name,
+            ownerPhone: data.businessProfile?.phone,
+            staffNames,
+            inventoryNames,
+            summaryContext,
+          }),
+        });
+        const clauseResult = await res.json();
+        lastResult = clauseResult;
+        if (res.ok && clauseResult?.success) {
+          if (clauseResult.queuedItem) {
+            collectedItems.push({
+              ...clauseResult.queuedItem,
+              status: "pending" as const,
+            });
+          }
+          if (clauseResult.aiResponse) {
+            collectedReplies.push(clauseResult.aiResponse);
+          }
+        }
+      }
+
+      const result = {
+        ...lastResult,
+        success: collectedItems.length > 0 || Boolean(lastResult?.success),
+        aiResponse: collectedReplies.join("\n") || lastResult?.aiResponse,
+        queuedItem: collectedItems[0] || lastResult?.queuedItem,
+      };
 
       if (result.success) {
-        if (result.queuedItem) {
+        if (collectedItems.length > 0) {
           updateStateAndPersist((prev) => ({
             ...prev,
-            approvalQueue: [result.queuedItem, ...prev.approvalQueue],
+            approvalQueue: [...collectedItems, ...prev.approvalQueue],
           }));
         }
+        const statusFooter =
+          collectedItems.length > 0
+            ? `\n\n[Request ${collectedItems.map((q) => `#${q.id}`).join(", ")} Staged for Owner Approval]`
+            : "";
         setChatMessages((prev) => [
           ...prev,
           {
             sender: "ai",
-            text: result.queuedItem
-              ? `✅ ${result.aiResponse}\n\n[Record #${result.queuedItem.id} Staged for Owner Confirmation]`
-              : `${result.aiResponse || "Logged."}`,
+            text:
+              collectedItems.length > 0
+                ? `✅ ${result.aiResponse}${statusFooter}`
+                : `${result.aiResponse || "Logged."}`,
             time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
             queuedItem: result.queuedItem,
           },
@@ -1489,6 +1579,14 @@ function DashboardContent() {
     } catch (err) {
       console.error(err);
       showToast("Network error contacting AI assistant.");
+      setChatMessages((prev) => [
+        ...prev,
+        {
+          sender: "ai",
+          text: "⚠️ Network or server error while contacting the AI assistant. Please try again.",
+          time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+        },
+      ]);
     } finally {
       setIsAiChatLoading(false);
     }
@@ -1594,6 +1692,12 @@ function DashboardContent() {
             companyName: data.businessProfile?.companyName,
             totalSalesInr: totalSalesInr + posTotal,
             totalPurchasesInr,
+            totalExpensesInr: (data.expenses || []).reduce((acc, e) => acc + (e.amount || 0), 0),
+            attendanceSummary: `${data.staff.filter((s) => getStaffDayStatusForDate(s, todayIsoDate) === "present").length} Present, ${data.staff.filter((s) => getStaffDayStatusForDate(s, todayIsoDate) === "half_day").length} Half Day, ${data.staff.filter((s) => getStaffDayStatusForDate(s, todayIsoDate) === "absent").length} Absent, ${data.staff.filter((s) => getStaffDayStatusForDate(s, todayIsoDate) === "unmarked").length} Unmarked (Total ${data.staff.length})`,
+            recentUpdates: [
+              ...(data.dailyReports || []).slice(0, 3).map((r) => `${r.siteName}: ${r.workCompleted}`),
+              ...(data.approvalQueue || []).slice(0, 3).map((q) => `${q.summary} [${q.status}]`),
+            ].filter(Boolean),
             inventoryCount: data.inventory.length,
             staffCount: data.staff.length,
             ordersCount: (data.customerOrders || []).length,
@@ -1619,8 +1723,27 @@ function DashboardContent() {
             const qty = Number(mut.quantity) || 1;
             const unitStr = mut.unit || "Units";
             const itemLower = mut.itemName.toLowerCase();
+            const itemTokens = itemLower
+              .split(/\s+/)
+              .filter(
+                (t: string) =>
+                  t.length > 2 &&
+                  !["bags", "tons", "inward", "outward", "received", "units", "pcs", "boxes", "stock"].includes(t)
+              );
             updateStateAndPersist((prev) => {
-              const idx = prev.inventory.findIndex((i) => i.name.toLowerCase().includes(itemLower));
+              let idx = -1;
+              let bestScore = 0;
+              prev.inventory.forEach((i, iIdx) => {
+                const nLower = i.name.toLowerCase();
+                let sc = nLower === itemLower || nLower.includes(itemLower) ? 100 : 0;
+                for (const tok of itemTokens) {
+                  if (nLower.includes(tok)) sc += 10;
+                }
+                if (sc > bestScore) {
+                  bestScore = sc;
+                  idx = iIdx;
+                }
+              });
               if (idx >= 0) {
                 const copy = [...prev.inventory];
                 const nextQty = Math.max(0, copy[idx].currentStock + qty);
@@ -1693,11 +1816,82 @@ function DashboardContent() {
               ],
             }));
           } else if (mut.action === "mark_attendance" && mut.staffName) {
-            const targetLower = mut.staffName.toLowerCase();
+            const targetLower = mut.staffName.trim().toLowerCase();
             const status = mut.attendanceStatus || "present";
-            const matched = data.staff.find((s) => s.name.toLowerCase().includes(targetLower));
-            if (matched) {
-              handleSetStaffAttendance(matched.id, todayIsoDate, status);
+            const isAllStaff =
+              targetLower === "all" ||
+              /\b(all\s+staff|all\s+workers|all\s+team|sabhi|everyone)\b/i.test(targetLower);
+            if (isAllStaff) {
+              updateStateAndPersist((prev) => ({
+                ...prev,
+                staff: prev.staff.map((st) => ({
+                  ...st,
+                  attendanceToday: status,
+                  attendanceLog: {
+                    ...(st.attendanceLog || {}),
+                    [todayIsoDate]: status,
+                  },
+                })),
+              }));
+            } else {
+              const targetTokens = targetLower
+                .replace(/^(?:er\.|mr\.|ms\.|shri)\s+/i, "")
+                .split(/\s+/)
+                .filter((t: string) => t.length >= 3);
+              const matched = data.staff.find((s) => {
+                const sLower = s.name.toLowerCase();
+                const sClean = sLower.replace(/^(?:er\.|mr\.|ms\.|shri)\s+/i, "").trim();
+                const sTokens = sClean.split(/\s+/).filter((t: string) => t.length >= 3);
+                return (
+                  sLower.includes(targetLower) ||
+                  sClean.includes(targetLower) ||
+                  (sClean.length >= 3 && targetLower.includes(sClean)) ||
+                  targetTokens.some((tt: string) => sTokens.some((stTok: string) => stTok === tt || stTok.includes(tt)))
+                );
+              });
+              if (matched) {
+                handleSetStaffAttendance(matched.id, todayIsoDate, status);
+              }
+            }
+          } else if (mut.action === "add_expense") {
+            const expMut = mut as {
+              category?: string;
+              amount?: number;
+              description?: string;
+              itemsSummary?: string;
+            };
+            const amountNum = Number(expMut.amount || 0);
+            if (amountNum > 0) {
+              const siteFallback = data.sites?.[0] || data.shops?.[0] || { id: 1, name: "Main Branch" };
+              const synthId = Date.now() + 97;
+              updateStateAndPersist((prev) => {
+                const synthQueueItem = {
+                  id: synthId,
+                  entityType: "site_expense" as const,
+                  siteId: siteFallback.id,
+                  siteName: siteFallback.name,
+                  submitterName: currentUser?.name || "Owner",
+                  submitterRole: "Owner",
+                  rawAiInput: expMut.description || expMut.itemsSummary || "Expense via AI Agent",
+                  summary: `${expMut.category || "Other Petty Expense"}: ₹${amountNum.toLocaleString("en-IN")}`,
+                  details: {
+                    category: expMut.category || "Other Petty Expense",
+                    amount: amountNum,
+                    description: expMut.description || expMut.itemsSummary || "Logged via AI Agent",
+                  },
+                  aiConfidence: 0.96,
+                  status: "approved" as const,
+                  timestamp: "Just now",
+                };
+                return applyApprovalToState(
+                  {
+                    ...prev,
+                    approvalQueue: [synthQueueItem, ...prev.approvalQueue],
+                  },
+                  synthId,
+                  "approve"
+                );
+              });
             }
           }
         }
@@ -2065,16 +2259,16 @@ function DashboardContent() {
       warehouses: (prev.warehouses || []).map((w) =>
         w.id === whId
           ? {
-              ...w,
-              name: cleanName,
-              code: patch.code.trim().toUpperCase() || w.code,
-              type: patch.type,
-              location: patch.location.trim() || w.location,
-              city: patch.city.trim() || w.city,
-              managerName: patch.managerName.trim() || w.managerName,
-              contactPhone: patch.contactPhone.trim() || w.contactPhone,
-              capacitySqft: Number(patch.capacitySqft) || w.capacitySqft,
-            }
+            ...w,
+            name: cleanName,
+            code: patch.code.trim().toUpperCase() || w.code,
+            type: patch.type,
+            location: patch.location.trim() || w.location,
+            city: patch.city.trim() || w.city,
+            managerName: patch.managerName.trim() || w.managerName,
+            contactPhone: patch.contactPhone.trim() || w.contactPhone,
+            capacitySqft: Number(patch.capacitySqft) || w.capacitySqft,
+          }
           : w
       ),
       inventory: prev.inventory.map((item) =>
@@ -2616,15 +2810,15 @@ function DashboardContent() {
       inventory:
         deductMap.size > 0
           ? prev.inventory.map((item) => {
-              const qtyOut = deductMap.get(item.id);
-              if (!qtyOut) return item;
-              const nextQty = Math.max(0, item.currentStock - qtyOut);
-              return {
-                ...item,
-                currentStock: nextQty,
-                status: computeStockStatus(nextQty, item.minThreshold),
-              };
-            })
+            const qtyOut = deductMap.get(item.id);
+            if (!qtyOut) return item;
+            const nextQty = Math.max(0, item.currentStock - qtyOut);
+            return {
+              ...item,
+              currentStock: nextQty,
+              status: computeStockStatus(nextQty, item.minThreshold),
+            };
+          })
           : prev.inventory,
     }));
     setSaleForm({
@@ -2657,8 +2851,8 @@ function DashboardContent() {
     const sId = isWhPo
       ? Number(rawSiteStr.slice(3)) || data.warehouses?.[0]?.id || 1
       : Number(rawSiteStr) ||
-        (isProduct ? data.shops?.[0]?.id || data.warehouses?.[0]?.id : data.sites[0]?.id) ||
-        1;
+      (isProduct ? data.shops?.[0]?.id || data.warehouses?.[0]?.id : data.sites[0]?.id) ||
+      1;
     const targetLoc = isWhPo
       ? (data.warehouses || []).find((w) => w.id === sId)
       : isProduct
@@ -6413,8 +6607,8 @@ function DashboardContent() {
                                   setActiveView("sites");
                                 }}
                                 className={`p-4 rounded-xl border cursor-pointer hover:border-blue-300 hover:shadow-md transition ${selectedSiteFilter === site.id
-                                    ? "border-blue-500 bg-blue-50/30 ring-1 ring-blue-200"
-                                    : "border-slate-100 bg-slate-50/50"
+                                  ? "border-blue-500 bg-blue-50/30 ring-1 ring-blue-200"
+                                  : "border-slate-100 bg-slate-50/50"
                                   }`}
                               >
                                 <div className="flex items-start justify-between">
@@ -6840,8 +7034,8 @@ function DashboardContent() {
                             <div className="flex items-center gap-2 min-w-0">
                               <span
                                 className={`text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0 ${v.kind === "extra_work"
-                                    ? "bg-amber-100 text-amber-800"
-                                    : "bg-blue-100 text-blue-800"
+                                  ? "bg-amber-100 text-amber-800"
+                                  : "bg-blue-100 text-blue-800"
                                   }`}
                               >
                                 {v.kind === "extra_work" ? "Extra Work" : "Snag / Task"}
@@ -6875,8 +7069,8 @@ function DashboardContent() {
                                   type="button"
                                   onClick={() => handleToggleVariationDone(v.id)}
                                   className={`px-2.5 py-1 rounded-lg border ${v.status === "done"
-                                      ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                                      : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
+                                    ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                    : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
                                     }`}
                                 >
                                   {v.status === "done" ? "✓ Done" : "Mark Done"}
@@ -8105,54 +8299,54 @@ function DashboardContent() {
                                         </span>
                                       )}
                                       <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-[11px] font-bold">
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          handleSetStaffAttendance(
-                                            st.id,
-                                            todayIsoDate,
-                                            todayStatus === "present" ? "unmarked" : "present"
-                                          )
-                                        }
-                                        className={`px-2 py-1 rounded-md transition ${todayStatus === "present"
-                                          ? "bg-emerald-600 text-white shadow-2xs"
-                                          : "text-slate-600 hover:text-slate-900"
-                                          }`}
-                                      >
-                                        Present
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          handleSetStaffAttendance(
-                                            st.id,
-                                            todayIsoDate,
-                                            todayStatus === "half_day" ? "unmarked" : "half_day"
-                                          )
-                                        }
-                                        className={`px-2 py-1 rounded-md transition ${todayStatus === "half_day"
-                                          ? "bg-amber-500 text-white shadow-2xs"
-                                          : "text-slate-600 hover:text-slate-900"
-                                          }`}
-                                      >
-                                        Half
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          handleSetStaffAttendance(
-                                            st.id,
-                                            todayIsoDate,
-                                            todayStatus === "absent" ? "unmarked" : "absent"
-                                          )
-                                        }
-                                        className={`px-2 py-1 rounded-md transition ${todayStatus === "absent"
-                                          ? "bg-red-600 text-white shadow-2xs"
-                                          : "text-slate-600 hover:text-slate-900"
-                                          }`}
-                                      >
-                                        Absent
-                                      </button>
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            handleSetStaffAttendance(
+                                              st.id,
+                                              todayIsoDate,
+                                              todayStatus === "present" ? "unmarked" : "present"
+                                            )
+                                          }
+                                          className={`px-2 py-1 rounded-md transition ${todayStatus === "present"
+                                            ? "bg-emerald-600 text-white shadow-2xs"
+                                            : "text-slate-600 hover:text-slate-900"
+                                            }`}
+                                        >
+                                          Present
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            handleSetStaffAttendance(
+                                              st.id,
+                                              todayIsoDate,
+                                              todayStatus === "half_day" ? "unmarked" : "half_day"
+                                            )
+                                          }
+                                          className={`px-2 py-1 rounded-md transition ${todayStatus === "half_day"
+                                            ? "bg-amber-500 text-white shadow-2xs"
+                                            : "text-slate-600 hover:text-slate-900"
+                                            }`}
+                                        >
+                                          Half
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            handleSetStaffAttendance(
+                                              st.id,
+                                              todayIsoDate,
+                                              todayStatus === "absent" ? "unmarked" : "absent"
+                                            )
+                                          }
+                                          className={`px-2 py-1 rounded-md transition ${todayStatus === "absent"
+                                            ? "bg-red-600 text-white shadow-2xs"
+                                            : "text-slate-600 hover:text-slate-900"
+                                            }`}
+                                        >
+                                          Absent
+                                        </button>
                                       </div>
                                     </div>
                                   </td>
@@ -8643,8 +8837,8 @@ function DashboardContent() {
                                     {matchedGrn ? (
                                       <span
                                         className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${matchedGrn.qcStatus === "passed"
-                                            ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                                            : "bg-red-50 text-red-700 border-red-200"
+                                          ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                          : "bg-red-50 text-red-700 border-red-200"
                                           }`}
                                       >
                                         3-Way QC {matchedGrn.qcStatus} ({matchedGrn.grnNo})
@@ -8894,104 +9088,104 @@ function DashboardContent() {
             )}
 
             {activeView === "vendors" && (isSimpleMode || data.businessProfile?.accountType === "product_based") && (() => {
-                const isProductAcc = data.businessProfile?.accountType === "product_based";
-                return (
-                  <div className="space-y-6 max-w-7xl mx-auto">
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                      <div>
-                        <h1 className="text-2xl font-extrabold text-slate-950">
-                          {isProductAcc
-                            ? isSimpleMode
-                              ? "Suppliers & Wholesalers (Maal Dene Wale)"
-                              : "Suppliers, Wholesalers & Distributors"
-                            : "Vendors & Subcontractors"}
-                        </h1>
-                        <p className="text-xs text-slate-500 mt-1">
-                          {isProductAcc
-                            ? "Verified distributors, factories, and wholesalers for stock restocking & purchase orders."
-                            : "Verified suppliers for steel, RMC, cement, aggregates, and machinery."}
-                        </p>
-                      </div>
+              const isProductAcc = data.businessProfile?.accountType === "product_based";
+              return (
+                <div className="space-y-6 max-w-7xl mx-auto">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div>
+                      <h1 className="text-2xl font-extrabold text-slate-950">
+                        {isProductAcc
+                          ? isSimpleMode
+                            ? "Suppliers & Wholesalers (Maal Dene Wale)"
+                            : "Suppliers, Wholesalers & Distributors"
+                          : "Vendors & Subcontractors"}
+                      </h1>
+                      <p className="text-xs text-slate-500 mt-1">
+                        {isProductAcc
+                          ? "Verified distributors, factories, and wholesalers for stock restocking & purchase orders."
+                          : "Verified suppliers for steel, RMC, cement, aggregates, and machinery."}
+                      </p>
+                    </div>
+                    <button
+                      onClick={() => setModalOpen("vendor")}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold shadow-sm hover:bg-slate-800 transition shrink-0"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>{isProductAcc ? "Add New Supplier" : "Add New Vendor"}</span>
+                    </button>
+                  </div>
+
+                  {data.vendors.length === 0 ? (
+                    <div className="bg-white rounded-2xl border border-dashed border-slate-200 p-12 text-center">
+                      <Store className="w-10 h-10 text-slate-400 mx-auto mb-3" />
+                      <h3 className="font-bold text-slate-900 text-base">
+                        {isProductAcc ? "No Suppliers Registered" : "No Vendors Registered"}
+                      </h3>
+                      <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
+                        {isProductAcc
+                          ? "Add your wholesale suppliers, factories, and distributors to place quick repeat purchase orders."
+                          : "Add your cement mills, steel traders, and RMC plant suppliers to manage procurement."}
+                      </p>
                       <button
                         onClick={() => setModalOpen("vendor")}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold shadow-sm hover:bg-slate-800 transition shrink-0"
+                        className="mt-4 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
                       >
-                        <Plus className="w-3.5 h-3.5" />
-                        <span>{isProductAcc ? "Add New Supplier" : "Add New Vendor"}</span>
+                        {isProductAcc ? "+ Register Supplier" : "+ Register Vendor"}
                       </button>
                     </div>
-
-                    {data.vendors.length === 0 ? (
-                      <div className="bg-white rounded-2xl border border-dashed border-slate-200 p-12 text-center">
-                        <Store className="w-10 h-10 text-slate-400 mx-auto mb-3" />
-                        <h3 className="font-bold text-slate-900 text-base">
-                          {isProductAcc ? "No Suppliers Registered" : "No Vendors Registered"}
-                        </h3>
-                        <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
-                          {isProductAcc
-                            ? "Add your wholesale suppliers, factories, and distributors to place quick repeat purchase orders."
-                            : "Add your cement mills, steel traders, and RMC plant suppliers to manage procurement."}
-                        </p>
-                        <button
-                          onClick={() => setModalOpen("vendor")}
-                          className="mt-4 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
-                        >
-                          {isProductAcc ? "+ Register Supplier" : "+ Register Vendor"}
-                        </button>
-                      </div>
-                    ) : (
-                      <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6">
-                        {data.vendors.map((v) => {
-                          const digits = v.phone.replace(/\D/g, "");
-                          const waDigits = digits.length === 10 ? `91${digits}` : digits;
-                          const waMsg = encodeURIComponent(
-                            `Namaste ${v.contactPerson || v.name},\nPlease share rate & availability for a new restock order from ${data.businessProfile?.companyName || "our store"}.`
-                          );
-                          return (
-                            <div key={v.id} className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-xs hover:shadow-md hover:border-slate-300 transition flex flex-col justify-between gap-4">
-                              <div>
-                                <div className="flex items-start justify-between gap-2">
-                                  <h3 className="font-bold text-slate-950 text-base">{v.name}</h3>
-                                  <span className="text-xs font-bold text-amber-700 px-2 py-0.5 rounded bg-amber-50 border border-amber-200 shrink-0">
-                                    ★ {v.rating}
-                                  </span>
-                                </div>
-                                <p className="text-xs text-blue-700 font-semibold mt-1">{v.category}</p>
-                                <div className="mt-4 space-y-1.5 text-xs text-slate-600">
-                                  <p className="flex items-center gap-2"><User className="w-3.5 h-3.5 text-slate-400 shrink-0" /> Contact: <b>{v.contactPerson}</b></p>
-                                  <p className="flex items-center gap-2"><Phone className="w-3.5 h-3.5 text-slate-400 shrink-0" /> Phone: <b>{v.phone}</b></p>
-                                  <p className="flex items-center gap-2"><MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" /> Location: <b>{v.city}</b></p>
-                                  <p className="font-mono text-[11px] text-slate-500">GSTIN: {v.gstin}</p>
-                                </div>
+                  ) : (
+                    <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6">
+                      {data.vendors.map((v) => {
+                        const digits = v.phone.replace(/\D/g, "");
+                        const waDigits = digits.length === 10 ? `91${digits}` : digits;
+                        const waMsg = encodeURIComponent(
+                          `Namaste ${v.contactPerson || v.name},\nPlease share rate & availability for a new restock order from ${data.businessProfile?.companyName || "our store"}.`
+                        );
+                        return (
+                          <div key={v.id} className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-xs hover:shadow-md hover:border-slate-300 transition flex flex-col justify-between gap-4">
+                            <div>
+                              <div className="flex items-start justify-between gap-2">
+                                <h3 className="font-bold text-slate-950 text-base">{v.name}</h3>
+                                <span className="text-xs font-bold text-amber-700 px-2 py-0.5 rounded bg-amber-50 border border-amber-200 shrink-0">
+                                  ★ {v.rating}
+                                </span>
                               </div>
-                              {waDigits && (
-                                <div className="flex items-center gap-2 pt-2 border-t border-slate-100 text-xs font-bold">
-                                  <a
-                                    href={`tel:${waDigits}`}
-                                    className="px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-slate-800 hover:bg-slate-100 inline-flex items-center gap-1.5"
-                                  >
-                                    <Phone className="w-3.5 h-3.5 text-blue-600" />
-                                    <span>Call</span>
-                                  </a>
-                                  <a
-                                    href={`https://wa.me/${waDigits}?text=${waMsg}`}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="flex-1 py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white inline-flex items-center justify-center gap-1.5"
-                                  >
-                                    <Smartphone className="w-3.5 h-3.5" />
-                                    <span>WhatsApp Reorder</span>
-                                  </a>
-                                </div>
-                              )}
+                              <p className="text-xs text-blue-700 font-semibold mt-1">{v.category}</p>
+                              <div className="mt-4 space-y-1.5 text-xs text-slate-600">
+                                <p className="flex items-center gap-2"><User className="w-3.5 h-3.5 text-slate-400 shrink-0" /> Contact: <b>{v.contactPerson}</b></p>
+                                <p className="flex items-center gap-2"><Phone className="w-3.5 h-3.5 text-slate-400 shrink-0" /> Phone: <b>{v.phone}</b></p>
+                                <p className="flex items-center gap-2"><MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" /> Location: <b>{v.city}</b></p>
+                                <p className="font-mono text-[11px] text-slate-500">GSTIN: {v.gstin}</p>
+                              </div>
                             </div>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                );
-              })()
+                            {waDigits && (
+                              <div className="flex items-center gap-2 pt-2 border-t border-slate-100 text-xs font-bold">
+                                <a
+                                  href={`tel:${waDigits}`}
+                                  className="px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-slate-800 hover:bg-slate-100 inline-flex items-center gap-1.5"
+                                >
+                                  <Phone className="w-3.5 h-3.5 text-blue-600" />
+                                  <span>Call</span>
+                                </a>
+                                <a
+                                  href={`https://wa.me/${waDigits}?text=${waMsg}`}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="flex-1 py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white inline-flex items-center justify-center gap-1.5"
+                                >
+                                  <Smartphone className="w-3.5 h-3.5" />
+                                  <span>WhatsApp Reorder</span>
+                                </a>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })()
             }
 
             {/* 9. TENDERS & EMD BIDS */}
@@ -9154,152 +9348,152 @@ function DashboardContent() {
                 showToast={showToast}
               />
             ) : (
-                <div className="space-y-6 max-w-7xl mx-auto">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <h1 className="text-2xl font-extrabold text-slate-950">Daily Progress Reports (DPR)</h1>
-                      <p className="text-xs text-slate-500 mt-1">Verified daily logs submitted by Site Engineers and confirmed by the Owner.</p>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      {activeServiceSite && (
-                        <button
-                          type="button"
-                          onClick={clearActiveLocationFilter}
-                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-indigo-200 bg-indigo-50 text-indigo-800 text-xs font-semibold hover:bg-indigo-100 transition"
-                        >
-                          <span>Site: {activeServiceSite.name}</span>
-                          <X className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-                      <button
-                        onClick={() => handleOpenDprModal()}
-                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold shadow-sm hover:bg-slate-800 transition"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                        <span>Log DPR Directly</span>
-                      </button>
-                      <button
-                        onClick={() => setActiveView("ai_chat")}
-                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold shadow-sm hover:bg-indigo-700 transition"
-                      >
-                        <Bot className="w-3.5 h-3.5" />
-                        <span>Submit via AI Chatbot</span>
-                      </button>
-                    </div>
+              <div className="space-y-6 max-w-7xl mx-auto">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h1 className="text-2xl font-extrabold text-slate-950">Daily Progress Reports (DPR)</h1>
+                    <p className="text-xs text-slate-500 mt-1">Verified daily logs submitted by Site Engineers and confirmed by the Owner.</p>
                   </div>
+                  <div className="flex items-center gap-2">
+                    {activeServiceSite && (
+                      <button
+                        type="button"
+                        onClick={clearActiveLocationFilter}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-indigo-200 bg-indigo-50 text-indigo-800 text-xs font-semibold hover:bg-indigo-100 transition"
+                      >
+                        <span>Site: {activeServiceSite.name}</span>
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                    <button
+                      onClick={() => handleOpenDprModal()}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold shadow-sm hover:bg-slate-800 transition"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Log DPR Directly</span>
+                    </button>
+                    <button
+                      onClick={() => setActiveView("ai_chat")}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold shadow-sm hover:bg-indigo-700 transition"
+                    >
+                      <Bot className="w-3.5 h-3.5" />
+                      <span>Submit via AI Chatbot</span>
+                    </button>
+                  </div>
+                </div>
 
-                  {!isSimpleMode && (() => {
-                    const missingToday = data.sites.filter(
-                      (s) =>
-                        s.status === "in_progress" &&
-                        !data.dailyReports.some(
-                          (r) => (r.siteId === s.id || r.siteName === s.name) && r.date === todayIsoDate
-                        )
-                    );
-                    if (missingToday.length === 0) return null;
-                    return (
-                      <div className="rounded-2xl border border-amber-200 bg-amber-50/70 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-                        <div>
-                          <p className="font-bold text-amber-950">
-                            Sites Pending Today&apos;s DPR ({todayIsoDate})
-                          </p>
-                          <p className="text-[11px] text-amber-800 mt-0.5">
-                            Click any site below to pre-fill active attendance &amp; submit daily progress
-                          </p>
+                {!isSimpleMode && (() => {
+                  const missingToday = data.sites.filter(
+                    (s) =>
+                      s.status === "in_progress" &&
+                      !data.dailyReports.some(
+                        (r) => (r.siteId === s.id || r.siteName === s.name) && r.date === todayIsoDate
+                      )
+                  );
+                  if (missingToday.length === 0) return null;
+                  return (
+                    <div className="rounded-2xl border border-amber-200 bg-amber-50/70 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                      <div>
+                        <p className="font-bold text-amber-950">
+                          Sites Pending Today&apos;s DPR ({todayIsoDate})
+                        </p>
+                        <p className="text-[11px] text-amber-800 mt-0.5">
+                          Click any site below to pre-fill active attendance &amp; submit daily progress
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {missingToday.map((s) => (
+                          <button
+                            key={s.id}
+                            type="button"
+                            onClick={() => handleOpenDprModal(s.id)}
+                            className="px-3 py-1.5 rounded-xl bg-white border border-amber-300 text-amber-950 font-bold hover:bg-amber-100 transition"
+                          >
+                            + {s.name}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })()}
+
+                {branchScopedData.dailyReports.length === 0 ? (
+                  <div className="bg-white rounded-2xl border border-dashed border-slate-200 p-12 text-center">
+                    <ClipboardList className="w-10 h-10 text-slate-400 mx-auto mb-3" />
+                    <h3 className="font-bold text-slate-900 text-base">No DPR Reports Logged</h3>
+                    <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
+                      Record daily weather, active labor, concrete casting, and site blockers.
+                    </p>
+                    <button
+                      onClick={() => setModalOpen("dpr")}
+                      className="mt-4 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
+                    >
+                      + Log Daily Progress
+                    </button>
+                  </div>
+                ) : (
+                  <div className="space-y-4">
+                    {branchScopedData.dailyReports.map((report) => (
+                      <div key={report.id} className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
+                        <div className="flex items-center justify-between pb-4 border-b border-slate-100">
+                          <div>
+                            <h3 className="font-bold text-slate-950 text-base">{report.siteName}</h3>
+                            <p className="text-xs text-slate-500">Report Date: {report.date} • Weather: {report.weather}</p>
+                          </div>
+                          <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                            Owner Approved
+                          </span>
                         </div>
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          {missingToday.map((s) => (
-                            <button
-                              key={s.id}
-                              type="button"
-                              onClick={() => handleOpenDprModal(s.id)}
-                              className="px-3 py-1.5 rounded-xl bg-white border border-amber-300 text-amber-950 font-bold hover:bg-amber-100 transition"
-                            >
-                              + {s.name}
-                            </button>
-                          ))}
+
+                        <div className="mt-4 grid md:grid-cols-2 gap-6 text-xs">
+                          <div>
+                            <p className="font-bold text-slate-900 mb-1">Work Completed:</p>
+                            <p className="text-slate-700 leading-relaxed bg-slate-50 p-3 rounded-lg border border-slate-100">
+                              {report.workCompleted}
+                            </p>
+                          </div>
+                          <div>
+                            <p className="font-bold text-slate-900 mb-1">Active Machinery & Labor:</p>
+                            <p className="text-slate-700 bg-slate-50 p-3 rounded-lg border border-slate-100">
+                              {report.machineryActive} • <b>{report.laborCount} Workers</b> active on site.
+                            </p>
+                            {report.blockers && (
+                              <div className="mt-3">
+                                <p className="font-bold text-amber-900 mb-1">Blockers / Delays:</p>
+                                <p className="text-amber-800 bg-amber-50/50 p-2.5 rounded-lg border border-amber-200/60">
+                                  {report.blockers}
+                                </p>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="mt-4 pt-3 border-t border-slate-100 text-xs text-slate-500 flex flex-wrap items-center justify-between gap-2">
+                          <span>Logged By: <b>{report.engineerName}</b> • Verified</span>
+                          <a
+                            href={`https://wa.me/?text=${encodeURIComponent(
+                              `🏗️ *Daily Site Progress Update (${report.siteName})*\n` +
+                              `• Date: ${report.date} (${report.weather})\n` +
+                              `• Workers Present: ${report.laborCount}\n` +
+                              `• Work Done: ${report.workCompleted}\n` +
+                              (report.machineryActive && report.machineryActive !== "None"
+                                ? `• Tools / Machinery: ${report.machineryActive}\n`
+                                : "") +
+                              (report.blockers ? `• Note / Blocker: ${report.blockers}` : "")
+                            )}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold hover:bg-emerald-100 transition"
+                          >
+                            <Smartphone className="w-3.5 h-3.5" />
+                            <span>WhatsApp Client Update</span>
+                          </a>
                         </div>
                       </div>
-                    );
-                  })()}
-
-                  {branchScopedData.dailyReports.length === 0 ? (
-                    <div className="bg-white rounded-2xl border border-dashed border-slate-200 p-12 text-center">
-                      <ClipboardList className="w-10 h-10 text-slate-400 mx-auto mb-3" />
-                      <h3 className="font-bold text-slate-900 text-base">No DPR Reports Logged</h3>
-                      <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
-                        Record daily weather, active labor, concrete casting, and site blockers.
-                      </p>
-                      <button
-                        onClick={() => setModalOpen("dpr")}
-                        className="mt-4 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
-                      >
-                        + Log Daily Progress
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="space-y-4">
-                      {branchScopedData.dailyReports.map((report) => (
-                        <div key={report.id} className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
-                          <div className="flex items-center justify-between pb-4 border-b border-slate-100">
-                            <div>
-                              <h3 className="font-bold text-slate-950 text-base">{report.siteName}</h3>
-                              <p className="text-xs text-slate-500">Report Date: {report.date} • Weather: {report.weather}</p>
-                            </div>
-                            <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
-                              Owner Approved
-                            </span>
-                          </div>
-
-                          <div className="mt-4 grid md:grid-cols-2 gap-6 text-xs">
-                            <div>
-                              <p className="font-bold text-slate-900 mb-1">Work Completed:</p>
-                              <p className="text-slate-700 leading-relaxed bg-slate-50 p-3 rounded-lg border border-slate-100">
-                                {report.workCompleted}
-                              </p>
-                            </div>
-                            <div>
-                              <p className="font-bold text-slate-900 mb-1">Active Machinery & Labor:</p>
-                              <p className="text-slate-700 bg-slate-50 p-3 rounded-lg border border-slate-100">
-                                {report.machineryActive} • <b>{report.laborCount} Workers</b> active on site.
-                              </p>
-                              {report.blockers && (
-                                <div className="mt-3">
-                                  <p className="font-bold text-amber-900 mb-1">Blockers / Delays:</p>
-                                  <p className="text-amber-800 bg-amber-50/50 p-2.5 rounded-lg border border-amber-200/60">
-                                    {report.blockers}
-                                  </p>
-                                </div>
-                              )}
-                            </div>
-                          </div>
-
-                          <div className="mt-4 pt-3 border-t border-slate-100 text-xs text-slate-500 flex flex-wrap items-center justify-between gap-2">
-                            <span>Logged By: <b>{report.engineerName}</b> • Verified</span>
-                            <a
-                              href={`https://wa.me/?text=${encodeURIComponent(
-                                `🏗️ *Daily Site Progress Update (${report.siteName})*\n` +
-                                `• Date: ${report.date} (${report.weather})\n` +
-                                `• Workers Present: ${report.laborCount}\n` +
-                                `• Work Done: ${report.workCompleted}\n` +
-                                (report.machineryActive && report.machineryActive !== "None"
-                                  ? `• Tools / Machinery: ${report.machineryActive}\n`
-                                  : "") +
-                                (report.blockers ? `• Note / Blocker: ${report.blockers}` : "")
-                              )}`}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold hover:bg-emerald-100 transition"
-                            >
-                              <Smartphone className="w-3.5 h-3.5" />
-                              <span>WhatsApp Client Update</span>
-                            </a>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             ))}
 
             {/* 11. OWNER APPROVAL QUEUE */}

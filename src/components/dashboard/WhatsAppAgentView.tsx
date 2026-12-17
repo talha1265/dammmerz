@@ -325,6 +325,15 @@ export const WhatsAppAgentView: React.FC<WhatsAppAgentViewProps> = ({
           <div className="space-y-2">
             <button
               type="button"
+              onClick={() => setWhatsappInput("Aaj ke saare business updates, attendance aur stock ka summary Hinglish mein batao")}
+              className="w-full text-left p-2.5 rounded-xl border border-indigo-200 bg-indigo-50/70 hover:bg-indigo-100 text-xs font-medium text-indigo-950 transition"
+            >
+              🗣️ <b>Hinglish Business Summary</b>
+              <span className="block text-[11px] text-indigo-700">Sales, attendance, stock &amp; pending updates in Hinglish</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setWhatsappInput("Give me today's sales, purchases & profit summary")}
               className="w-full text-left p-2.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-medium text-slate-800 transition"
             >

@@ -68,23 +68,60 @@ export function applyApprovalToState(
     const itemTokens = itemNameRaw
       .toLowerCase()
       .split(/\s+/)
-      .filter((t) => t.length > 2 && !["bags", "tons", "inward", "outward", "received", "from"].includes(t));
-
-    const matchesItemName = (invName: string) => {
-      const invNameLower = invName.toLowerCase();
-      return (
-        invNameLower.includes(itemNameRaw.toLowerCase()) ||
-        itemTokens.some((tok) => invNameLower.includes(tok))
+      .filter(
+        (t) =>
+          t.length > 2 &&
+          ![
+            "bags",
+            "tons",
+            "inward",
+            "outward",
+            "received",
+            "from",
+            "pcs",
+            "pieces",
+            "boxes",
+            "cartons",
+            "units",
+            "packets",
+            "liters",
+            "deduct",
+            "remove",
+            "stock",
+            "added",
+            "update",
+          ].includes(t)
       );
+
+    const scoreItemMatch = (invName: string) => {
+      const invNameLower = invName.toLowerCase();
+      const rawLower = itemNameRaw.toLowerCase();
+      let score = 0;
+      if (rawLower && (invNameLower === rawLower || invNameLower.includes(rawLower))) {
+        score += 100;
+      }
+      for (const tok of itemTokens) {
+        if (invNameLower.includes(tok)) {
+          score += 10;
+        }
+      }
+      return score;
     };
 
-    // Match same siteId first, only fall back to other location if none at target siteId
-    let matchIdx = prev.inventory.findIndex(
-      (inv) => inv.siteId === itemToApprove.siteId && matchesItemName(inv.name)
-    );
-    if (matchIdx < 0) {
-      matchIdx = prev.inventory.findIndex((inv) => matchesItemName(inv.name));
-    }
+    // Prefer best-scoring item at same siteId first, else best-scoring item overall
+    let matchIdx = -1;
+    let bestScore = 0;
+    prev.inventory.forEach((inv, idx) => {
+      const base = scoreItemMatch(inv.name);
+      if (base > 0) {
+        const siteBoost = inv.siteId === itemToApprove.siteId ? 5 : 0;
+        const total = base + siteBoost;
+        if (total > bestScore) {
+          bestScore = total;
+          matchIdx = idx;
+        }
+      }
+    });
 
     if (matchIdx >= 0) {
       updatedInventory = prev.inventory.map((inv, idx) => {
@@ -151,21 +188,45 @@ export function applyApprovalToState(
         : todayIsoDate;
 
     const staffNameHint = String(details.staffName || "").trim().toLowerCase();
-    const matchedStaff = prev.staff.find((st) => {
-      const stLower = st.name.toLowerCase();
-      const stClean = stLower.replace(/^er\.\s*/i, "").trim();
-      if (staffNameHint && (stLower.includes(staffNameHint) || staffNameHint.includes(stClean))) {
+    const isMarkAll =
+      staffNameHint === "all" ||
+      /\b(all\s+staff|all\s+workers|all\s+team|all\s+employees|sabhi|everyone)\b/i.test(
+        `${staffNameHint} ${rawAndSummary}`
+      );
+
+    const hintTokens = staffNameHint
+      .replace(/^(?:er\.|mr\.|ms\.|shri)\s+/i, "")
+      .split(/\s+/)
+      .filter((t) => t.length >= 3);
+
+    const matchesStaffMember = (stName: string) => {
+      const stLower = stName.toLowerCase();
+      const stClean = stLower.replace(/^(?:er\.|mr\.|ms\.|shri)\s+/i, "").trim();
+      const stTokens = stClean.split(/\s+/).filter((t) => t.length >= 3);
+
+      if (
+        staffNameHint &&
+        (stLower.includes(staffNameHint) ||
+          stClean.includes(staffNameHint) ||
+          (stClean.length >= 3 && staffNameHint.includes(stClean)) ||
+          hintTokens.some((ht) => stTokens.some((stTok) => stTok === ht || stTok.includes(ht))))
+      ) {
         return true;
       }
-      return rawAndSummary.includes(stLower) || (stClean.length > 3 && rawAndSummary.includes(stClean));
-    });
 
-    if (matchedStaff) {
+      if (rawAndSummary.includes(stLower) || (stClean.length >= 3 && rawAndSummary.includes(stClean))) {
+        return true;
+      }
+      return stTokens.some((stTok) => new RegExp(`\\b${stTok.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(rawAndSummary));
+    };
+
+    if (isMarkAll && prev.staff.length > 0) {
+      const hasSiteStaff = prev.staff.some((st) => st.siteId === itemToApprove.siteId);
       updatedStaff = prev.staff.map((st) =>
-        st.id === matchedStaff.id
+        !hasSiteStaff || st.siteId === itemToApprove.siteId
           ? {
               ...st,
-              attendanceToday: targetDateKey === todayIsoDate ? targetStatus : st.attendanceToday,
+              attendanceToday: targetDateKey === todayIsoDate ? targetStatus : st.attendanceToday || "unmarked",
               attendanceLog: {
                 ...(st.attendanceLog || {}),
                 [targetDateKey]: targetStatus,
@@ -174,24 +235,44 @@ export function applyApprovalToState(
           : st
       );
     } else {
-      const presentCount = Number(details.presentCount || 1);
-      updatedStaff = [
-        {
-          id: generateUniqueId(2),
-          siteId: itemToApprove.siteId,
-          siteName: itemToApprove.siteName,
-          name: staffNameHint
-            ? String(details.staffName)
-            : `${String(details.trade || "Site Labor Gang")} (${presentCount} Present)`,
-          roleType: "daily_labor" as const,
-          trade: String(details.trade || "Mason / Helper"),
-          phone: "",
-          dailyWage: 650,
-          attendanceToday: targetStatus,
-          attendanceLog: { [targetDateKey]: targetStatus },
-        },
-        ...prev.staff,
-      ];
+      // Prefer same siteId match first, fallback to any site
+      const matchedStaff =
+        prev.staff.find((st) => st.siteId === itemToApprove.siteId && matchesStaffMember(st.name)) ||
+        prev.staff.find((st) => matchesStaffMember(st.name));
+
+      if (matchedStaff) {
+        updatedStaff = prev.staff.map((st) =>
+          st.id === matchedStaff.id
+            ? {
+                ...st,
+                attendanceToday: targetDateKey === todayIsoDate ? targetStatus : st.attendanceToday || "unmarked",
+                attendanceLog: {
+                  ...(st.attendanceLog || {}),
+                  [targetDateKey]: targetStatus,
+                },
+              }
+            : st
+        );
+      } else {
+        const presentCount = Number(details.presentCount || 1);
+        updatedStaff = [
+          {
+            id: generateUniqueId(2),
+            siteId: itemToApprove.siteId,
+            siteName: itemToApprove.siteName,
+            name: staffNameHint
+              ? String(details.staffName)
+              : `${String(details.trade || "Site Labor Gang")} (${presentCount} Present)`,
+            roleType: "daily_labor" as const,
+            trade: String(details.trade || "Mason / Helper"),
+            phone: "",
+            dailyWage: 650,
+            attendanceToday: targetDateKey === todayIsoDate ? targetStatus : "unmarked",
+            attendanceLog: { [targetDateKey]: targetStatus },
+          },
+          ...prev.staff,
+        ];
+      }
     }
   } else if (itemToApprove.entityType === "sales") {
     const total = Number(details.totalAmount || 25000);

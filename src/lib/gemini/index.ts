@@ -1,18 +1,39 @@
 import { GoogleGenerativeAI } from "@google/generative-ai";
 
-function getGeminiClient() {
-  const apiKey = (process.env.GEMINI_API_KEY || "").trim();
-  if (!apiKey || apiKey.includes("Dummy") || apiKey.includes("your_gemini")) {
-    return null;
+function readGeminiApiKey(): string {
+  return (process.env.GEMINI_API_KEY || "")
+    .trim()
+    .replace(/^["']|["']$/g, "")
+    .trim();
+}
+
+export function getGeminiConfigStatus(): { configured: boolean; issue: string | null } {
+  const apiKey = readGeminiApiKey();
+  if (
+    !apiKey ||
+    apiKey.includes("Dummy") ||
+    apiKey.includes("your_gemini") ||
+    apiKey.length < 20
+  ) {
+    return {
+      configured: false,
+      issue: "GEMINI_API_KEY is not set. Using Smart Built-in Parser.",
+    };
   }
-  return new GoogleGenerativeAI(apiKey);
+  return { configured: true, issue: null };
+}
+
+function getGeminiClient() {
+  const status = getGeminiConfigStatus();
+  if (!status.configured) return null;
+  return new GoogleGenerativeAI(readGeminiApiKey());
 }
 
 // Helper to safely call Gemini with valid models, timeout guard, and schema-safe fallback
 export async function generateGeminiJson<T>(
   prompt: string,
   systemInstruction?: string,
-  modelName = "gemini-2.5-flash"
+  modelName = "gemini-3.5-flash-lite"
 ): Promise<T> {
   const client = getGeminiClient();
   if (!client) {
@@ -20,7 +41,13 @@ export async function generateGeminiJson<T>(
   }
 
   const candidateModels = Array.from(
-    new Set([modelName, "gemini-2.5-flash-lite", "gemini-2.0-flash"])
+    new Set([
+      modelName,
+      "gemini-3.5-flash-lite",
+      "gemini-flash-latest",
+      "gemini-flash-lite-latest",
+      "gemini-3-flash-preview",
+    ])
   );
 
   for (const candidate of candidateModels) {
@@ -36,7 +63,7 @@ export async function generateGeminiJson<T>(
       });
 
       const timeoutPromise = new Promise<never>((_, reject) =>
-        setTimeout(() => reject(new Error(`Gemini request timed out on ${candidate}`)), 8000)
+        setTimeout(() => reject(new Error(`Gemini request timed out on ${candidate}`)), 10000)
       );
       const response = await Promise.race([model.generateContent(prompt), timeoutPromise]);
       const rawText = response.response.text() || "{}";
@@ -47,14 +74,386 @@ export async function generateGeminiJson<T>(
         .trim();
       return JSON.parse(cleaned) as T;
     } catch (error) {
-      console.warn(`Gemini model ${candidate} failed, trying next fallback:`, error);
+      const errStr = error instanceof Error ? error.message : String(error);
+      console.warn(`Gemini model ${candidate} failed, trying next fallback:`, errStr);
+      // Do not waste retries if the API key itself is rejected by Google
+      if (/API_KEY_INVALID|API key not valid|PERMISSION_DENIED/i.test(errStr)) {
+        break;
+      }
     }
   }
 
   return mockFallbackParser<T>(prompt);
 }
 
+const STOP_TOKENS = new Set([
+  "the",
+  "and",
+  "for",
+  "from",
+  "with",
+  "today",
+  "aaj",
+  "ko",
+  "ki",
+  "ka",
+  "ke",
+  "se",
+  "mein",
+  "me",
+  "par",
+  "add",
+  "update",
+  "mark",
+  "log",
+  "record",
+  "take",
+  "set",
+  "make",
+  "stock",
+  "maal",
+  "inventory",
+  "received",
+  "receive",
+  "hua",
+  "hui",
+  "inward",
+  "outward",
+  "out",
+  "used",
+  "deduct",
+  "remove",
+  "minus",
+  "issued",
+  "present",
+  "absent",
+  "half",
+  "day",
+  "hajri",
+  "attendance",
+  "attendence",
+  "staff",
+  "aaya",
+  "aayi",
+  "bhai",
+  "ji",
+  "sir",
+  "rs",
+  "inr",
+]);
+
+function extractUnitAndQty(text: string): { qty: number; unit: string } {
+  const unitRegex =
+    /(\d+(?:\.\d+)?)\s*(bags?|pcs?|pieces?|boxes?|cartons?|tons?|tonnes?|kg|kgs|kilo|liters?|litres?|ltrs?|l|mtrs?|meters?|sqft|brass|units?|packets?|pkts?|bundles?|bottles?|drums?|rolls?|sheets?)\b/i;
+  const m = text.match(unitRegex);
+  if (m) {
+    const rawUnit = m[2];
+    const normUnit =
+      /^bag/i.test(rawUnit)
+        ? "Bags"
+        : /^(pc|piece)/i.test(rawUnit)
+          ? "Pcs"
+          : /^box/i.test(rawUnit)
+            ? "Boxes"
+            : /^carton/i.test(rawUnit)
+              ? "Cartons"
+              : /^ton/i.test(rawUnit)
+                ? "Tons"
+                : /^kg|kilo/i.test(rawUnit)
+                  ? "Kg"
+                  : /^(lit|ltr|l$)/i.test(rawUnit)
+                    ? "Liters"
+                    : /^(mtr|meter)/i.test(rawUnit)
+                      ? "Meters"
+                      : /^pack|pkt/i.test(rawUnit)
+                        ? "Packets"
+                        : rawUnit.charAt(0).toUpperCase() + rawUnit.slice(1);
+    return { qty: Number(m[1]) || 1, unit: normUnit };
+  }
+  const anyNum = text.match(/\b(\d+(?:\.\d+)?)\b/);
+  return { qty: anyNum ? Number(anyNum[1]) || 1 : 1, unit: "Units" };
+}
+
+function extractRupeeAmount(text: string): number {
+  const explicitRupee =
+    text.match(/(?:₹|rs\.?|inr|for|amount|worth|bill|of)\s*[:=-]?\s*(\d[\d,]*(?:\.\d+)?)/i) ||
+    text.match(/(\d[\d,]*)\s*(?:rs\.?|rupees?|rupay|inr|\/-)/i);
+  if (explicitRupee) {
+    return Math.round(Number(explicitRupee[1].replace(/,/g, "")) || 0);
+  }
+  const allNums = Array.from(text.matchAll(/\b(\d[\d,]*)\b/g)).map((m) =>
+    Number(m[1].replace(/,/g, ""))
+  );
+  if (allNums.length >= 2) {
+    return allNums[allNums.length - 1] || 0;
+  }
+  if (allNums.length === 1 && allNums[0] > 0) {
+    return allNums[0];
+  }
+  return 0;
+}
+
+function matchBestFromList(text: string, candidates: string[]): string | null {
+  const lower = text.toLowerCase();
+  // Exact full or stripped title match first
+  for (const cand of candidates) {
+    const clean = cand.replace(/\s*\([^)]*\)\s*/g, "").trim();
+    const stripped = clean.replace(/^(er\.|mr\.|ms\.|dr\.)\s*/i, "").trim();
+    if (clean.length >= 3 && lower.includes(clean.toLowerCase())) return clean;
+    if (stripped.length >= 3 && lower.includes(stripped.toLowerCase())) return clean;
+  }
+  // Token match (>= 3 chars)
+  const inputTokens = lower
+    .replace(/[^a-z0-9\s]/g, " ")
+    .split(/\s+/)
+    .filter((t) => t.length >= 3 && !STOP_TOKENS.has(t));
+
+  let best: { name: string; score: number } | null = null;
+  for (const cand of candidates) {
+    const clean = cand.replace(/\s*\([^)]*\)\s*/g, "").trim();
+    const candTokens = clean
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]/g, " ")
+      .split(/\s+/)
+      .filter((t) => t.length >= 3 && !/^(er|mr|ms|ltd|grade)$/i.test(t));
+    let score = 0;
+    for (const tok of inputTokens) {
+      if (candTokens.some((ct) => ct === tok || ct.includes(tok) || tok.includes(ct))) {
+        score += 1;
+      }
+    }
+    if (score > 0 && (!best || score > best.score)) {
+      best = { name: clean, score };
+    }
+  }
+  return best ? best.name : null;
+}
+
+function extractContextList(prompt: string, prefixRegex: RegExp): string[] {
+  const m = prompt.match(prefixRegex);
+  if (!m || !m[1]) return [];
+  const raw = m[1].trim().replace(/^["']|["']$/g, "").trim();
+  if (!raw || /^(none|empty)$/i.test(raw)) return [];
+  return raw
+    .split(/\s*\|\s*|,(?![^()]*\))/)
+    .map((s) => s.trim().replace(/^["']|["']$/g, "").trim())
+    .filter(Boolean);
+}
+
+function parseAttendanceCommand(
+  rawText: string,
+  knownStaff: string[]
+): {
+  staffName: string;
+  status: "present" | "half_day" | "absent";
+  dayOfMonth?: number;
+  count?: number;
+} {
+  const lower = rawText.toLowerCase();
+  const status: "present" | "half_day" | "absent" =
+    /\b(absent|chutti|nahi aaya|nahi aayi|na aaya|leave)\b/i.test(lower)
+      ? "absent"
+      : /\b(half[\s-]*day|aadha din|half)\b/i.test(lower)
+        ? "half_day"
+        : "present";
+
+  const dayMatch = lower.match(/\b(\d{1,2})\s*(?:tareek|tarikh|tareekh|date|th|st|nd|rd)\b/i);
+  const dayOfMonth = dayMatch ? Number(dayMatch[1]) : undefined;
+
+  if (/\b(all\s+staff|all\s+workers|all|sabhi|sab|everyone)\b/i.test(lower)) {
+    return { staffName: "ALL", status, dayOfMonth, count: knownStaff.length || 1 };
+  }
+
+  const matched = matchBestFromList(rawText, knownStaff);
+  if (matched) {
+    return { staffName: matched, status, dayOfMonth, count: 1 };
+  }
+
+  // Fallback extract name cleanly from phrases like "mark Ramesh present", "Anil Kumar half day"
+  const cleanedName = rawText
+    .replace(/\b(mark|set|take|log|update|attendance|attendence|hajri|hazri|haazri|ki|ka|of|for|today|aaj|hai|hain|ko|please|krdo|kardo|karo|kar\s+do|is|ko|present|absent|half[\s-]*day|half|chutti|leave|nahi|aaya|aayi|on|\d{1,2}(?:st|nd|rd|th)?)\b/gi, " ")
+    .replace(/[^\w\s.]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  const qtyMatch = rawText.match(/\b(\d+)\b/);
+  return {
+    staffName: cleanedName && cleanedName.length >= 2 && !/^\d+$/.test(cleanedName) ? cleanedName : "",
+    status,
+    dayOfMonth,
+    count: qtyMatch ? Number(qtyMatch[1]) : 1,
+  };
+}
+
+function parseInventoryCommand(
+  rawText: string,
+  knownInventory: string[]
+): {
+  item: string;
+  quantity: number;
+  unit: string;
+  type: "inward" | "outward";
+  unitCost?: number;
+} {
+  const lower = rawText.toLowerCase();
+  const isOutward =
+    /\b(outward|out|used|use|issued|issue|deduct|subtract|reduce|remove|minus|lag\s*gaya|khatam|nikal|nikala|kharch)\b/i.test(
+      lower
+    ) || /\b-\s*\d+/.test(lower);
+  const type: "inward" | "outward" = isOutward ? "outward" : "inward";
+
+  const { qty, unit } = extractUnitAndQty(rawText);
+  const matched = matchBestFromList(rawText, knownInventory);
+
+  let itemName = matched || "";
+  if (!itemName) {
+    // Check common quick keywords first
+    if (/\bcement\b/i.test(lower)) itemName = "UltraTech Cement";
+    else if (/\b(steel|sariya|tmt)\b/i.test(lower)) itemName = "TMT Steel Fe550D";
+    else if (/\bbrick/i.test(lower)) itemName = "Red Clay Bricks";
+    else if (/\b(sand|ret)\b/i.test(lower)) itemName = "River Sand";
+    else {
+      itemName = rawText
+        .replace(
+          /\b(\d+(?:\.\d+)?|bags?|pcs?|pieces?|boxes?|cartons?|tons?|tonnes?|kg|kgs|kilo|liters?|litres?|ltrs?|mtrs?|meters?|sqft|brass|units?|packets?|pkts?|bundles?|bottles?|drums?|rolls?|sheets?|add|update|mark|log|stock|inventory|maal|receive|received|inward|outward|out|used|use|issued|issue|deduct|remove|minus|to|in|into|from|se|ka|ki|ke|mein|me|godown|warehouse|shop|store|site|today|aaj|hua|hui|hai|hain|challan\s*\w*)\b/gi,
+          " "
+        )
+        .replace(/\b(?:by|at|for|rs\.?|₹)\s*.*$/i, "")
+        .replace(/\s+/g, " ")
+        .trim();
+    }
+  }
+
+  const rateMatch = rawText.match(/(?:@|rate|₹|rs\.?)\s*(\d+(?:\.\d+)?)/i);
+  return {
+    item: itemName || "Material Stock",
+    quantity: qty,
+    unit,
+    type,
+    ...(rateMatch ? { unitCost: Number(rateMatch[1]) } : {}),
+  };
+}
+
 // Context-aware structured fallback so every AI endpoint gets its expected JSON schema offline/without Gemini key
+function wantsHinglishReply(text: string): boolean {
+  return /\b(hinglish|hindi|batao|bataiye|btaiye|dikhao|dikhaiye|hisab|hisaab|kitna|kitne|kitni|aaj|kya|haal|samjhao|sabhi|sab|mein|me|ka|ki|ke|hain|hai|bache|bacha|bhejo|krdo|kardo|hua|hui)\b/i.test(
+    text
+  );
+}
+
+function isSummaryOrQuestionIntent(rawText: string): boolean {
+  const lower = rawText.toLowerCase().trim();
+  if (!lower) return false;
+
+  const hasStrongWriteVerb =
+    /\b(mark|set|log|add|insert|deduct|subtract|reduce|remove|minus|receive|received|inward|outward|issued|issue|sold|sale|bikri|becha|purchase|purchased|bought|kharida|kardo|krdo|kar\s+do|karo|daal\s+do|chadh[ao]+)\b/i.test(
+      lower
+    );
+
+  const isSummaryCue =
+    /\?$/.test(lower) ||
+    /\b(summary|summarize|summarise|report|status|hisab|hisaab|overview|batao|bataiye|btaiye|dikhao|dikhaiye|kitna|kitne|kitni|kya\s+hua|kya\s+haal|how\s+many|how\s+much|remaining|bacha|bachi|bache|samjhao)\b/i.test(
+      lower
+    );
+
+  if (isSummaryCue && !hasStrongWriteVerb) {
+    return true;
+  }
+
+  if (
+    /\b(hinglish|hindi)\b/i.test(lower) &&
+    /\b(business|updates?|all|sab|sabhi|overall|aaj|today|stock|attendance|attendence|sales|expense|expenses)\b/i.test(
+      lower
+    ) &&
+    !hasStrongWriteVerb &&
+    !/\b(update\s+(?:attendance|attendence|stock)|mark|present|absent|half[\s-]*day)\b/i.test(lower)
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
+function buildLiveBusinessSummary(prompt: string, rawQuery: string): string {
+  const useHinglish = wantsHinglishReply(rawQuery);
+  const qLower = rawQuery.toLowerCase();
+
+  const salesLine = prompt.match(/-\s*Total Billed Sales:\s*([^\n]+)/i)?.[1]?.trim();
+  const purchasesLine = prompt.match(/-\s*Total Purchases:\s*([^\n]+)/i)?.[1]?.trim();
+  const expensesLine = prompt.match(/-\s*Total Expenses:\s*([^\n]+)/i)?.[1]?.trim();
+  const attendanceLine = prompt.match(/-\s*Attendance Summary:\s*([^\n]+)/i)?.[1]?.trim();
+  const staffLine = prompt.match(/-\s*Staff[^:]*:\s*([^\n]+)/i)?.[1]?.trim();
+  const inventoryLine = prompt.match(/-\s*Inventory Items[^:]*:\s*([^\n]+)/i)?.[1]?.trim();
+  const lowLine = prompt.match(/-\s*Low Stock Alerts:\s*([^\n]+)/i)?.[1]?.trim();
+  const pendingCountMatch = prompt.match(/-\s*Pending Approvals\s*\((\d+)\):/i);
+  const pendingCount = pendingCountMatch ? Number(pendingCountMatch[1]) : 0;
+  const recentLine = prompt.match(/-\s*Recent Updates:\s*([^\n]+)/i)?.[1]?.trim();
+
+  const focusAttendance = /\b(attendance|attendence|hajri|hazri|staff|present|absent)\b/i.test(qLower);
+  const focusStock = /\b(stock|inventory|maal|low\s+stock|cement|steel|bags?|pcs?)\b/i.test(qLower);
+  const isBroad = /\b(all|sab|sabhi|business|updates?|overall|poora|pura|hisab|hisaab|summary|hinglish)\b/i.test(qLower);
+
+  const lines: string[] = [];
+  if (useHinglish) {
+    lines.push("📊 *Aaj ka Live Business Summary (Hinglish Update):*");
+    if (focusAttendance && !isBroad) {
+      if (attendanceLine) lines.push(`• *Staff Hajri (Attendance):* ${attendanceLine}`);
+      if (staffLine && staffLine !== "None") lines.push(`• *Team Status:* ${staffLine}`);
+    } else if (focusStock && !isBroad) {
+      if (inventoryLine && inventoryLine !== "None") lines.push(`• *Stock / Inventory:* ${inventoryLine}`);
+      if (lowLine) lines.push(`• *Kam Stock Alert:* ${lowLine === "None" ? "Koi item kam nahi hai (Sab stock OK)" : lowLine}`);
+    } else {
+      if (salesLine) lines.push(`• *Total Sales (Bikri):* ${salesLine}`);
+      if (purchasesLine || expensesLine) {
+        const parts = [
+          purchasesLine ? `Purchases (Kharidari): ${purchasesLine}` : "",
+          expensesLine ? `Expenses (Kharch): ${expensesLine}` : "",
+        ].filter(Boolean);
+        lines.push(`• *${parts.join(" | ")}*`);
+      }
+      if (attendanceLine) lines.push(`• *Staff Attendance (Hajri):* ${attendanceLine}`);
+      else if (staffLine && staffLine !== "None") lines.push(`• *Staff:* ${staffLine}`);
+      if (inventoryLine && inventoryLine !== "None") lines.push(`• *Stock Details:* ${inventoryLine}`);
+      if (lowLine) lines.push(`• *Low Stock Alert:* ${lowLine === "None" ? "Koi alert nahi" : lowLine}`);
+      if (recentLine && recentLine !== "None") lines.push(`• *Haal ke Updates:* ${recentLine}`);
+      lines.push(
+        pendingCount > 0
+          ? `• *Owner Approval Queue:* ${pendingCount} updates approval ke liye pending hain.`
+          : "• *Owner Approval Queue:* Sab updates clear hain (0 pending)."
+      );
+    }
+
+    if (lines.length <= 1) {
+      return "Abhi live summary taiyar hai — aap bol sakte hain: 'Mark Rahul present', 'Add 50 bags cement', ya 'Aaj ke business updates ka summary Hinglish mein batao'.";
+    }
+    return lines.join("\n");
+  }
+
+  lines.push("📊 *Live Business Operations Summary:*");
+  if (focusAttendance && !isBroad) {
+    if (attendanceLine) lines.push(`• *Attendance:* ${attendanceLine}`);
+    if (staffLine && staffLine !== "None") lines.push(`• *Staff Status:* ${staffLine}`);
+  } else if (focusStock && !isBroad) {
+    if (inventoryLine && inventoryLine !== "None") lines.push(`• *Inventory Stock:* ${inventoryLine}`);
+    if (lowLine) lines.push(`• *Low Stock Alerts:* ${lowLine}`);
+  } else {
+    if (salesLine) lines.push(`• *Total Billed Sales:* ${salesLine}`);
+    if (purchasesLine) lines.push(`• *Total Purchases:* ${purchasesLine}`);
+    if (expensesLine) lines.push(`• *Total Expenses:* ${expensesLine}`);
+    if (attendanceLine) lines.push(`• *Attendance:* ${attendanceLine}`);
+    else if (staffLine && staffLine !== "None") lines.push(`• *Staff:* ${staffLine}`);
+    if (inventoryLine && inventoryLine !== "None") lines.push(`• *Stock:* ${inventoryLine}`);
+    if (lowLine) lines.push(`• *Low Stock Alerts:* ${lowLine}`);
+    if (recentLine && recentLine !== "None") lines.push(`• *Recent Updates:* ${recentLine}`);
+    lines.push(`• *Pending Approvals:* ${pendingCount}`);
+  }
+
+  if (lines.length <= 1) {
+    return "Ask me to update attendance, manage stock inward/outward, or summarize business updates in English or Hinglish.";
+  }
+  return lines.join("\n");
+}
+
 function mockFallbackParser<T>(prompt: string): T {
   const lower = prompt.toLowerCase();
 
@@ -182,8 +581,9 @@ function mockFallbackParser<T>(prompt: string): T {
   if (lower.includes("whatsapp ai agent") || lower.includes('classify "action"')) {
     const msgMatch = prompt.match(/Owner Message:\s*"([^"]+)"/i);
     const ownerMsg = (msgMatch?.[1] || prompt).trim();
-    const numMatch = ownerMsg.match(/(\d[\d,]*)/);
-    const numVal = numMatch ? Number(numMatch[1].replace(/,/g, "")) : 0;
+    const ownerLower = ownerMsg.toLowerCase();
+    const knownInventory = extractContextList(prompt, /-\s*Inventory Items[^:]*:\s*([^\n]+)/i);
+    const knownStaff = extractContextList(prompt, /-\s*Staff[^:]*:\s*([^\n]+)/i);
 
     if (/approve\s+all/i.test(ownerMsg)) {
       return {
@@ -201,113 +601,251 @@ function mockFallbackParser<T>(prompt: string): T {
         replyMessage: `Approving request #${appId[1]}.`,
       } as unknown as T;
     }
-    if (/\b(sold|sale|bikri|bill)\b/i.test(ownerMsg) && numVal > 0) {
+
+    // 4.0 Check Summary / Q&A BEFORE mutation intents so "attendance summary batao" or "stock kitna hai" never mutates data!
+    if (isSummaryOrQuestionIntent(ownerMsg)) {
+      const summaryText = buildLiveBusinessSummary(prompt, ownerMsg);
+      return {
+        action: "none",
+        replyText: summaryText,
+        replyMessage: summaryText,
+      } as unknown as T;
+    }
+
+    // 4A. Staff Attendance Intent
+    if (
+      /\b(attendance|attendence|hajri|hazri|haazri|present|absent|half[\s-]*day|chutti|leave|nahi aaya|nahi aayi)\b/i.test(ownerLower)
+    ) {
+      const att = parseAttendanceCommand(ownerMsg, knownStaff);
+      const statusWord =
+        att.status === "half_day" ? "Half Day" : att.status === "absent" ? "Absent" : "Present";
+      const label = att.staffName === "ALL" ? "All Staff" : att.staffName || knownStaff[0] || "Staff";
+      const reply = wantsHinglishReply(ownerMsg)
+        ? `${label} ki attendance "${statusWord}" mark kar di gayi hai.`
+        : `Marked ${label} as ${statusWord} in your Staff Attendance register.`;
+      return {
+        action: "mark_attendance",
+        staffName: att.staffName || knownStaff[0] || "",
+        attendanceStatus: att.status,
+        replyText: reply,
+        replyMessage: reply,
+      } as unknown as T;
+    }
+
+    // 4B. Expense Intent
+    if (
+      /\b(expense|kharch|kharcha|rent|kiraya|tea|chai|diesel|petrol|fuel|electricity|bijli|repair|freight|bhada)\b/i.test(
+        ownerLower
+      )
+    ) {
+      const amt = extractRupeeAmount(ownerMsg);
+      return {
+        action: "add_expense",
+        amount: amt || 500,
+        itemsSummary: ownerMsg,
+        replyText: `Logged expense of ₹${(amt || 500).toLocaleString("en-IN")} (${ownerMsg}).`,
+        replyMessage: `Logged expense of ₹${(amt || 500).toLocaleString("en-IN")} (${ownerMsg}).`,
+      } as unknown as T;
+    }
+
+    // 4C. Sale / Bill Intent (distinct from pure stock reduction)
+    if (/\b(sold|sale|bikri|becha|invoice|bill)\b/i.test(ownerLower)) {
+      const amt = extractRupeeAmount(ownerMsg);
+      const partyMatch = ownerMsg.match(/\bto\s+([A-Za-z0-9\s.&'-]{2,40}?)(?:\s+for|\s+rs|\s+₹|$)/i);
+      const partyName = partyMatch?.[1]?.trim() || "WhatsApp Customer";
       return {
         action: "add_sale",
-        amount: numVal,
-        partyName: "WhatsApp Logged Party",
+        amount: amt || 5000,
+        partyName,
         itemsSummary: ownerMsg,
-        replyText: `Sale of ₹${numVal.toLocaleString("en-IN")} logged to CRM.`,
-        replyMessage: `Sale of ₹${numVal.toLocaleString("en-IN")} logged to CRM.`,
+        replyText: `Sale bill of ₹${(amt || 5000).toLocaleString("en-IN")} for ${partyName} logged to Sales.`,
+        replyMessage: `Sale bill of ₹${(amt || 5000).toLocaleString("en-IN")} for ${partyName} logged to Sales.`,
       } as unknown as T;
     }
-    if (/\b(add|received|stock|bags|pcs|boxes|tons)\b/i.test(ownerMsg) && numVal > 0) {
+
+    // 4D. Purchase Order Intent
+    if (/\b(purchase|purchased|bought|kharid|kharida|po\b)\b/i.test(ownerLower)) {
+      const amt = extractRupeeAmount(ownerMsg);
+      const vendorMatch = ownerMsg.match(/\bfrom\s+([A-Za-z0-9\s.&'-]{2,40}?)(?:\s+for|\s+rs|\s+₹|$)/i);
+      const vendorName = vendorMatch?.[1]?.trim() || "Supplier";
+      return {
+        action: "add_purchase",
+        amount: amt || 10000,
+        partyName: vendorName,
+        itemsSummary: ownerMsg,
+        replyText: `Purchase order of ₹${(amt || 10000).toLocaleString("en-IN")} from ${vendorName} logged.`,
+        replyMessage: `Purchase order of ₹${(amt || 10000).toLocaleString("en-IN")} from ${vendorName} logged.`,
+      } as unknown as T;
+    }
+
+    // 4E. Inventory / Stock Update Intent (supports both +inward and -outward!)
+    const matchedExistingItem = matchBestFromList(ownerMsg, knownInventory);
+    if (
+      matchedExistingItem ||
+      /\b(add|stock|maal|inward|outward|deduct|remove|minus|used|issued|received|receive|bags?|pcs?|pieces?|boxes?|cartons?|tons?|kg|liters?|ltrs?|packets?)\b/i.test(
+        ownerLower
+      )
+    ) {
+      const inv = parseInventoryCommand(ownerMsg, knownInventory);
+      const signedQty = inv.type === "outward" ? -Math.abs(inv.quantity) : Math.abs(inv.quantity);
+      const verb = inv.type === "outward" ? `Deducted -${inv.quantity}` : `Added +${inv.quantity}`;
       return {
         action: "add_inventory",
-        itemName: ownerMsg.replace(/\d+/g, "").replace(/\b(add|stock|bags|pcs|boxes|tons|to|in|inventory)\b/gi, "").trim() || "Material Stock",
-        quantity: numVal,
-        unit: "Units",
-        replyText: `Added +${numVal} stock quantity to inventory.`,
-        replyMessage: `Added +${numVal} stock quantity to inventory.`,
+        itemName: inv.item,
+        quantity: signedQty,
+        unit: inv.unit,
+        unitCost: inv.unitCost,
+        replyText: `${verb} ${inv.unit} of ${inv.item} in Inventory.`,
+        replyMessage: `${verb} ${inv.unit} of ${inv.item} in Inventory.`,
       } as unknown as T;
     }
+
+    // 4F. Conversational Q&A using Live Context lines from prompt
+    const summaryReply = buildLiveBusinessSummary(prompt, ownerMsg);
     return {
       action: "none",
-      replyText: "Received your message. Check your Sales, Stock & Approvals summary inside the dashboard.",
-      replyMessage: "Live CRM status checked. Let me know if you want to add stock, log a sale, or approve requests.",
+      replyText: summaryReply,
+      replyMessage: summaryReply,
     } as unknown as T;
   }
 
-  // 5. AI Site Chat / Employee Update fallback (ALWAYS provides responseToUser & extractedDetails!)
+  // 5. AI Site & Shop Chat / Employee Update fallback (ALWAYS provides responseToUser & extractedDetails!)
   const inputMatch = prompt.match(/Input:\s*"([^"]+)"/i);
-  const rawInput = inputMatch?.[1] || prompt;
-  const qtyMatch = rawInput.match(/\d+/);
-  const qty = qtyMatch ? Number(qtyMatch[0]) : 50;
+  const rawInput = (inputMatch?.[1] || prompt).trim();
+  const rawLower = rawInput.toLowerCase();
+  const knownInventory = extractContextList(prompt, /CatalogItems:\s*([^\n]+)/i);
+  const knownStaff = extractContextList(prompt, /StaffList:\s*([^\n]+)/i);
 
-  if (/\b(sold|sale|bikri|becha)\b/i.test(lower)) {
+  // 5.0 Check Hinglish / English Summary or Question BEFORE creating any approval request
+  if (isSummaryOrQuestionIntent(rawInput)) {
+    const summaryReply = buildLiveBusinessSummary(prompt, rawInput);
+    return {
+      entityType: "summary",
+      summary: "Business Summary",
+      extractedDetails: {},
+      confidence: 0.96,
+      responseToUser: summaryReply,
+    } as unknown as T;
+  }
+
+  // 5A. Site / Shop Expense (check BEFORE inventory/sales so "tea expense 1800" or "fuel bill 500" routes properly)
+  if (
+    /\b(expense|kharch|kharcha|petty|rent|kiraya|tea|chai|nashta|diesel|petrol|fuel|electricity|bijli|repair|freight|bhada)\b/i.test(
+      rawLower
+    )
+  ) {
+    const amt = extractRupeeAmount(rawInput) || 500;
+    return {
+      entityType: "site_expense",
+      summary: `EXPENSE: ₹${amt.toLocaleString("en-IN")} — ${rawInput}`,
+      extractedDetails: { item: rawInput, totalAmount: amt, amount: amt },
+      confidence: 0.93,
+      responseToUser: `Logged expense of ₹${amt.toLocaleString("en-IN")} (${rawInput}).`,
+    } as unknown as T;
+  }
+
+  // 5B. Attendance / Hajri (supports specific staff name tokens + "all staff" + absent/half_day/present + headcount)
+  if (
+    /\b(attendance|attendence|hajri|hazri|haazri|present|absent|half[\s-]*day|chutti|leave|nahi aaya|nahi aayi|mazdoor|labor|labour)\b/i.test(
+      rawLower
+    )
+  ) {
+    const att = parseAttendanceCommand(rawInput, knownStaff);
+    const statusLabel =
+      att.status === "absent" ? "Absent" : att.status === "half_day" ? "Half Day" : "Present";
+    const hinglish = wantsHinglishReply(rawInput);
+    const subjectLabel = att.staffName === "ALL" ? (hinglish ? "sabhi staff" : "all staff") : att.staffName;
+    return {
+      entityType: "attendance",
+      summary: `ATTENDANCE (${statusLabel}): ${att.staffName || rawInput}`,
+      extractedDetails: {
+        ...(att.staffName ? { staffName: att.staffName } : {}),
+        attendanceStatus: att.status,
+        ...(att.dayOfMonth ? { dayOfMonth: att.dayOfMonth } : {}),
+        presentCount: att.count || 1,
+      },
+      confidence: 0.95,
+      responseToUser: att.staffName
+        ? hinglish
+          ? `${subjectLabel} ki attendance (${statusLabel}) Owner approval ke liye bhej di gayi hai.`
+          : `Attendance update for ${att.staffName === "ALL" ? "all staff" : att.staffName} (${statusLabel}) parsed.`
+        : hinglish
+          ? `Attendance update (${statusLabel}) Owner approval ke liye taiyar hai.`
+          : `Attendance update parsed (${statusLabel}).`,
+    } as unknown as T;
+  }
+
+  // 5C. Sales / Sold / Bikri
+  if (/\b(sold|sale|bikri|becha)\b/i.test(rawLower)) {
+    const totalAmt = extractRupeeAmount(rawInput) || 5000;
+    const { qty, unit } = extractUnitAndQty(rawInput);
+    const toMatch = rawInput.match(/\bto\s+([A-Za-z0-9\s.&'-]{2,40}?)(?:\s+for|\s+rs|\s+₹|\s+@|$)/i);
+    const clientName = toMatch?.[1]?.trim() || "Counter / Site Customer";
+    const matchedItem = matchBestFromList(rawInput, knownInventory);
     return {
       entityType: "sales",
-      summary: `Sale entry logged: ${rawInput}`,
-      extractedDetails: { clientName: "Counter / Site Customer", quantity: qty, totalAmount: qty > 500 ? qty : 15000 },
-      confidence: 0.92,
-      responseToUser: `Got it! I've structured this sale entry and sent it to the Owner Approval Queue.`,
+      summary: `SALE ₹${totalAmt.toLocaleString("en-IN")}: ${rawInput}`,
+      extractedDetails: {
+        clientName,
+        totalAmount: totalAmt,
+        quantity: qty,
+        unit,
+        ...(matchedItem ? { item: matchedItem } : {}),
+      },
+      confidence: 0.93,
+      responseToUser: `Parsed sale of ₹${totalAmt.toLocaleString("en-IN")} to ${clientName}.`,
     } as unknown as T;
   }
 
-  if (/\b(purchase|bought|kharid|po)\b/i.test(lower)) {
+  // 5D. Purchase Order
+  if (/\b(purchase|purchased|bought|kharid|kharida|po\b)\b/i.test(rawLower)) {
+    const totalAmt = extractRupeeAmount(rawInput) || 15000;
+    const { qty, unit } = extractUnitAndQty(rawInput);
+    const fromMatch = rawInput.match(/\bfrom\s+([A-Za-z0-9\s.&'-]{2,40}?)(?:\s+for|\s+rs|\s+₹|\s+@|$)/i);
+    const vendorName = fromMatch?.[1]?.trim() || "Supplier";
     return {
       entityType: "purchase_order",
-      summary: `Purchase logged: ${rawInput}`,
-      extractedDetails: { vendorName: "Supplier", quantity: qty, totalAmount: qty > 500 ? qty : 25000 },
-      confidence: 0.92,
-      responseToUser: `Recorded your supplier purchase details and queued it for Owner confirmation.`,
+      summary: `PURCHASE ₹${totalAmt.toLocaleString("en-IN")} from ${vendorName}: ${rawInput}`,
+      extractedDetails: { vendorName, quantity: qty, unit, totalAmount: totalAmt },
+      confidence: 0.93,
+      responseToUser: `Parsed supplier purchase of ₹${totalAmt.toLocaleString("en-IN")} from ${vendorName}.`,
     } as unknown as T;
   }
 
+  // 5E. Inventory / Stock Inward or Outward (matches ANY known item OR ANY unit/stock keyword!)
+  const matchedInv = matchBestFromList(rawInput, knownInventory);
   if (
-    lower.includes("cement") ||
-    lower.includes("steel") ||
-    lower.includes("bricks") ||
-    lower.includes("sand") ||
-    lower.includes("bags") ||
-    lower.includes("stock") ||
-    lower.includes("sariya")
+    matchedInv ||
+    /\b(stock|maal|inward|outward|out|used|use|issued|issue|deduct|remove|minus|add|receive|received|delivered|delivery|cement|steel|sariya|bricks?|sand|ret|paint|wire|cable|pipe|tiles?|plywood|bulb|switch|bags?|pcs?|pieces?|boxes?|cartons?|tons?|tonnes?|kg|kgs|liters?|ltrs?|mtrs?|meters?|sqft|brass|packets?|bottles?|rolls?)\b/i.test(
+      rawLower
+    )
   ) {
-    let item = "UltraTech Cement";
-    let unit = "Bags";
-    if (lower.includes("steel") || lower.includes("sariya")) {
-      item = "TMT Steel 16mm Fe550D";
-      unit = "Tons";
-    } else if (lower.includes("brick")) {
-      item = "Red Clay Bricks";
-      unit = "Pieces";
-    } else if (lower.includes("sand") || lower.includes("ret")) {
-      item = "River Sand (Washed)";
-      unit = "Brass";
-    }
-    const type = lower.includes("out") || lower.includes("used") || lower.includes("lag gaya") ? "outward" : "inward";
-    const summary = `${type.toUpperCase()}: ${qty} ${unit} of ${item}`;
+    const inv = parseInventoryCommand(rawInput, knownInventory);
+    const summary = `${inv.type.toUpperCase()}: ${inv.quantity} ${inv.unit} of ${inv.item}`;
     return {
       entityType: "inventory_log",
       summary,
-      extractedDetails: { item, quantity: qty, unit, type },
+      extractedDetails: {
+        item: inv.item,
+        quantity: inv.quantity,
+        unit: inv.unit,
+        type: inv.type,
+        ...(inv.unitCost ? { unitCost: inv.unitCost } : {}),
+      },
       confidence: 0.95,
-      responseToUser: `${summary} has been staged for the Owner's approval.`,
+      responseToUser: wantsHinglishReply(rawInput)
+        ? `${summary} — Owner approval ke liye bhej diya gaya hai.`
+        : `${summary} prepared cleanly.`,
     } as unknown as T;
   }
 
-  if (
-    lower.includes("attendance") ||
-    lower.includes("hajri") ||
-    lower.includes("present") ||
-    lower.includes("absent") ||
-    lower.includes("mazdoor") ||
-    lower.includes("labor")
-  ) {
-    return {
-      entityType: "attendance",
-      summary: `Attendance update: ${rawInput}`,
-      extractedDetails: { presentCount: qty, attendanceStatus: lower.includes("absent") ? "absent" : "present" },
-      confidence: 0.94,
-      responseToUser: `Attendance entry queued for Owner confirmation.`,
-    } as unknown as T;
-  }
-
+  // 5F. Daily Progress / Site Note fallback
+  const laborMatch = rawInput.match(/\b(\d+)\b/);
   return {
     entityType: "daily_progress",
-    summary: rawInput.slice(0, 120) || "Daily site progress recorded.",
-    extractedDetails: { laborCount: 24, remarks: rawInput },
+    summary: rawInput.slice(0, 140) || "Daily site progress recorded.",
+    extractedDetails: { laborCount: laborMatch ? Number(laborMatch[1]) : 0, remarks: rawInput },
     confidence: 0.9,
-    responseToUser: `Daily progress note logged and sent for Owner confirmation.`,
+    responseToUser: `Logged daily progress note: "${rawInput.slice(0, 80)}".`,
   } as unknown as T;
 }

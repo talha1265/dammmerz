@@ -1085,6 +1085,12 @@ export const SiteAiChatView: React.FC<SiteAiChatViewProps> = ({
   handleApprovalAction,
   handleSendChatMessage,
 }) => {
+  const locationList =
+    data.businessProfile?.accountType === "product_based"
+      ? (data.shops || []).map((s) => ({ id: s.id, name: s.name }))
+      : data.sites.map((s) => ({ id: s.id, name: s.name }));
+  const activeSiteValue = chatSiteId || String(locationList[0]?.id || "");
+
   return (
     <div className="space-y-6 max-w-4xl mx-auto">
       <div>
@@ -1103,20 +1109,17 @@ export const SiteAiChatView: React.FC<SiteAiChatViewProps> = ({
             <div>
               <p className="text-sm font-bold text-slate-900">DAMMERZ AI Site &amp; Staff Agent</p>
               <p className="text-[11px] text-slate-500">
-                Live Gemini Parser • Logged in: {currentUser?.name} ({userRole.replace("_", " ").toUpperCase()})
+                Smart CRM Parser • Logged in: {currentUser?.name} ({userRole.replace("_", " ").toUpperCase()})
               </p>
             </div>
           </div>
           <div className="flex items-center gap-2">
             <ModernSelect
-              value={chatSiteId}
+              value={activeSiteValue}
               onChange={(e) => setChatSiteId(e.target.value)}
               className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-800"
             >
-              {(data.businessProfile?.accountType === "product_based"
-                ? (data.shops || []).map((s) => ({ id: s.id, name: s.name }))
-                : data.sites.map((s) => ({ id: s.id, name: s.name }))
-              ).map((loc) => (
+              {locationList.map((loc) => (
                 <option key={loc.id} value={String(loc.id)}>
                   {loc.name}
                 </option>
@@ -1141,28 +1144,53 @@ export const SiteAiChatView: React.FC<SiteAiChatViewProps> = ({
                   }`}
               >
                 <p className="whitespace-pre-line leading-relaxed">{msg.text}</p>
-                {msg.queuedItem && (
-                  <div className="mt-2.5 p-2.5 rounded-xl bg-white border border-slate-200 text-[11px] space-y-1.5">
-                    <div className="flex items-center justify-between">
-                      <span className="font-bold uppercase text-indigo-700">
-                        {msg.queuedItem.entityType.replace("_", " ")}
-                      </span>
-                      <span className="text-emerald-700 font-semibold">
-                        {(msg.queuedItem.aiConfidence * 100).toFixed(0)}% AI Confidence
-                      </span>
+                {msg.queuedItem && (() => {
+                  const liveItem = data.approvalQueue.find((q) => q.id === msg.queuedItem!.id);
+                  const liveStatus = liveItem?.status || msg.queuedItem.status;
+                  return (
+                    <div className="mt-2.5 p-2.5 rounded-xl bg-white border border-slate-200 text-[11px] space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold uppercase text-indigo-700">
+                          {msg.queuedItem.entityType.replace("_", " ")}
+                        </span>
+                        <span
+                          className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${
+                            liveStatus === "approved"
+                              ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                              : liveStatus === "rejected"
+                                ? "bg-red-50 text-red-700 border border-red-200"
+                                : "bg-amber-50 text-amber-700 border border-amber-200"
+                          }`}
+                        >
+                          {liveStatus === "approved"
+                            ? "✓ Approved"
+                            : liveStatus === "rejected"
+                              ? "✕ Declined"
+                              : "⏳ Pending Approval"}
+                        </span>
+                      </div>
+                      <p className="font-semibold text-slate-800">{liveItem?.summary || msg.queuedItem.summary}</p>
+                      {liveStatus === "pending" && userRole === "owner" && (
+                        <div className="flex flex-wrap items-center gap-2 pt-1">
+                          <button
+                            type="button"
+                            onClick={() => handleApprovalAction(msg.queuedItem!.id, "approve")}
+                            className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-semibold hover:bg-emerald-700 transition"
+                          >
+                            ✓ Approve &amp; Save to Database
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleApprovalAction(msg.queuedItem!.id, "reject")}
+                            className="px-2.5 py-1 rounded-lg bg-white border border-red-200 text-red-600 font-semibold hover:bg-red-50 transition"
+                          >
+                            ✕ Reject
+                          </button>
+                        </div>
+                      )}
                     </div>
-                    <p className="font-semibold text-slate-800">{msg.queuedItem.summary}</p>
-                    {userRole === "owner" && (
-                      <button
-                        type="button"
-                        onClick={() => handleApprovalAction(msg.queuedItem!.id, "approve")}
-                        className="mt-1 px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-semibold hover:bg-emerald-700 transition"
-                      >
-                        ✓ Approve &amp; Save to Database
-                      </button>
-                    )}
-                  </div>
-                )}
+                  );
+                })()}
               </div>
               <span className="text-[10px] text-slate-400 mt-1 px-1">{msg.time}</span>
             </div>
@@ -1178,6 +1206,13 @@ export const SiteAiChatView: React.FC<SiteAiChatViewProps> = ({
 
         <div className="px-4 py-2 border-t border-slate-100 bg-slate-50 flex items-center gap-1.5 overflow-x-auto text-[11px] shrink-0">
           <span className="text-slate-400 font-semibold shrink-0">Quick Log:</span>
+          <button
+            type="button"
+            onClick={() => setChatInput("Aaj ke saare business updates, attendance aur stock ka summary Hinglish mein batao")}
+            className="px-2.5 py-1 rounded-full bg-indigo-50 border border-indigo-200 text-indigo-800 font-semibold hover:bg-indigo-100 whitespace-nowrap"
+          >
+            📊 Hinglish Summary
+          </button>
           {data.businessProfile?.accountType === "product_based" ? (
             <>
               <button
@@ -1287,7 +1322,7 @@ export const SiteAiChatView: React.FC<SiteAiChatViewProps> = ({
             type="text"
             value={chatInput}
             onChange={(e) => setChatInput(e.target.value)}
-            placeholder="Type or dictate site update (e.g., 'Aaj 200 bags UltraTech cement receive hua Shree Ji se challan 4410')..."
+            placeholder="Update attendance ('Rahul ko present kardo'), stock ('Add 50 bags cement'), or ask 'Summary Hinglish me batao'..."
             className="flex-1 min-w-0 px-3 sm:px-4 py-2.5 rounded-xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-slate-900 bg-white"
           />
           <button

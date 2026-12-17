@@ -5,7 +5,7 @@ import { getSessionFromRequest } from "@/lib/auth";
 import { sql } from "@/lib/db";
 
 export interface AgentMutation {
-  action: "add_inventory" | "add_sale" | "add_purchase" | "mark_attendance" | "none";
+  action: "add_inventory" | "add_sale" | "add_purchase" | "add_expense" | "mark_attendance" | "none";
   itemName?: string;
   quantity?: number;
   unit?: string;
@@ -25,6 +25,9 @@ interface AgentRequestBody {
     companyName?: string;
     totalSalesInr?: number;
     totalPurchasesInr?: number;
+    totalExpensesInr?: number;
+    attendanceSummary?: string;
+    recentUpdates?: string[];
     pendingApprovals?: Array<{ id: number; summary: string; entityType: string }>;
     lowStockNames?: string[];
     inventoryCount?: number;
@@ -62,20 +65,24 @@ export async function POST(req: NextRequest) {
 Live Business Context:
 - Total Billed Sales: ₹${(crmContext?.totalSalesInr || 0).toLocaleString("en-IN")}
 - Total Purchases: ₹${(crmContext?.totalPurchasesInr || 0).toLocaleString("en-IN")}
+- Total Expenses: ₹${(crmContext?.totalExpensesInr || 0).toLocaleString("en-IN")}
+- Attendance Summary: ${crmContext?.attendanceSummary || "Not provided"}
 - Inventory Items (${crmContext?.inventoryCount || 0}): ${(crmContext?.inventoryNames || []).slice(0, 10).join(", ") || "None"}
 - Low Stock Alerts: ${(crmContext?.lowStockNames || []).join(", ") || "None"}
 - Staff (${crmContext?.staffCount || 0}): ${(crmContext?.staffNames || []).slice(0, 10).join(", ") || "None"}
 - Pending Approvals (${(crmContext?.pendingApprovals || []).length}):
 ${pendingList || "None"}
+- Recent Updates: ${(crmContext?.recentUpdates || []).slice(0, 5).join(" | ") || "None"}
 
 Owner Message: "${message}"
 
 If the Owner asks to perform a CRM operation, classify "action":
-- "add_inventory" (fill itemName, quantity, unit, unitCost)
+- "add_inventory" (fill itemName, quantity [positive for inward, negative for outward/used/deduct], unit, unitCost)
 - "add_sale" (fill partyName, amount, itemsSummary)
 - "add_purchase" (fill partyName, amount, itemsSummary)
-- "mark_attendance" (fill staffName, attendanceStatus: "present"|"half_day"|"absent")
-- "none" (for questions, summaries, reports, greetings)
+- "add_expense" (fill category, amount, description)
+- "mark_attendance" (fill staffName [or "ALL" for all staff], attendanceStatus: "present"|"half_day"|"absent")
+- "none" (for questions, business summaries, attendance/stock reports, or greetings; if the Owner writes in Hinglish or asks for Hinglish, reply clearly in natural Hinglish with live figures)
 
 Return JSON: { "action": "...", "itemName": "...", "quantity": 0, "unit": "...", "unitCost": 0, "partyName": "...", "amount": 0, "itemsSummary": "...", "staffName": "...", "attendanceStatus": "present", "replyMessage": "..." }`;
 
