@@ -54,7 +54,29 @@ export const DashboardPrintModals: React.FC<DashboardPrintModalsProps> = ({
               <div className="flex flex-wrap items-center gap-2">
                 <a
                   href={`https://wa.me/?text=${encodeURIComponent(
-                    `*${data.businessProfile?.companyName || "DAMMERZ CRM"} — GST Tax Invoice*\nInvoice No: ${selectedInvoiceForBill.invoiceNumber}\nClient: ${selectedInvoiceForBill.clientName}\nProject/Shop: ${selectedInvoiceForBill.siteName}\nTaxable: ₹${selectedInvoiceForBill.amount.toLocaleString("en-IN")}\nGST (18%): ₹${selectedInvoiceForBill.taxGst.toLocaleString("en-IN")}\n*Total Amount: ₹${selectedInvoiceForBill.totalAmount.toLocaleString("en-IN")}*\nStatus: ${selectedInvoiceForBill.paymentStatus.toUpperCase()} (Due: ${selectedInvoiceForBill.dueDate})`
+                    `*${data.businessProfile?.companyName || "DAMMERZ CRM"} — ${
+                      selectedInvoiceForBill.taxGst > 0 ? "GST Tax Invoice" : "Bill / Invoice"
+                    }*\nInvoice No: ${selectedInvoiceForBill.invoiceNumber}${
+                      selectedInvoiceForBill.clientBusinessName
+                        ? `\nBuyer Firm: ${selectedInvoiceForBill.clientBusinessName}`
+                        : ""
+                    }\nCustomer: ${selectedInvoiceForBill.clientName}${
+                      selectedInvoiceForBill.clientGstin
+                        ? `\nBuyer GSTIN: ${selectedInvoiceForBill.clientGstin}`
+                        : ""
+                    }${
+                      selectedInvoiceForBill.clientAddress
+                        ? `\nAddress: ${selectedInvoiceForBill.clientAddress}`
+                        : ""
+                    }\n${
+                      selectedInvoiceForBill.itemsSummary || selectedInvoiceForBill.workDescription
+                        ? `Items: ${selectedInvoiceForBill.itemsSummary || selectedInvoiceForBill.workDescription}\n`
+                        : ""
+                    }Base: ₹${selectedInvoiceForBill.amount.toLocaleString("en-IN")}${
+                      selectedInvoiceForBill.taxGst > 0
+                        ? `\nGST: ₹${selectedInvoiceForBill.taxGst.toLocaleString("en-IN")}`
+                        : ""
+                    }\n*Total Amount: ₹${selectedInvoiceForBill.totalAmount.toLocaleString("en-IN")}*\nStatus: ${selectedInvoiceForBill.paymentStatus.toUpperCase()} (Due: ${selectedInvoiceForBill.dueDate})`
                   )}`}
                   target="_blank"
                   rel="noopener noreferrer"
@@ -93,19 +115,24 @@ export const DashboardPrintModals: React.FC<DashboardPrintModalsProps> = ({
                   <p className="text-xs text-slate-600 mt-2 font-medium">
                     {data.businessProfile?.industryCategory || "Business Billing & Operations"}
                   </p>
+                  {data.businessProfile?.address && (
+                    <p className="text-xs text-slate-600 mt-0.5 max-w-sm">
+                      {data.businessProfile.address}
+                    </p>
+                  )}
                   <p className="text-xs text-slate-500">
                     {[data.businessProfile?.city, data.businessProfile?.state].filter(Boolean).join(", ") || "India"}
                     {data.businessProfile?.phone ? ` • ${data.businessProfile.phone}` : ""}
                   </p>
                   {data.businessProfile?.gstin && (
                     <p className="text-xs font-mono text-slate-700 mt-1">
-                      <b>GSTIN:</b> {data.businessProfile.gstin}
+                      <b>Seller GSTIN:</b> {data.businessProfile.gstin}
                     </p>
                   )}
                 </div>
                 <div className="sm:text-right">
                   <h2 className="text-2xl font-black text-slate-900 tracking-tight">
-                    {selectedInvoiceForBill.taxGst > 0 ? "TAX INVOICE" : "SALES INVOICE"}
+                    {selectedInvoiceForBill.taxGst > 0 ? "TAX INVOICE" : "SALES BILL"}
                   </h2>
                   <p className="text-xs text-slate-500 mt-1">(Original for Recipient)</p>
                   <div className="mt-3 text-xs space-y-1">
@@ -129,115 +156,187 @@ export const DashboardPrintModals: React.FC<DashboardPrintModalsProps> = ({
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-6 py-6 border-b border-slate-200 text-xs">
-                <div className="p-4 rounded-xl bg-slate-50 border border-slate-200/80">
+                <div className="p-4 rounded-xl bg-slate-50 border border-slate-200/80 space-y-1">
                   <p className="font-bold text-slate-500 uppercase tracking-wider text-[10px] mb-1">
-                    Billed To (Customer / Client):
+                    Billed To (Buyer / Party Details):
                   </p>
-                  <p className="font-bold text-slate-950 text-sm">{selectedInvoiceForBill.clientName}</p>
-                  <p className="text-slate-600 mt-1">
-                    {data.businessProfile?.accountType === "product_based" ? "Branch:" : "Project:"}{" "}
-                    {selectedInvoiceForBill.siteName}
-                  </p>
+                  {selectedInvoiceForBill.clientBusinessName ? (
+                    <>
+                      <p className="font-extrabold text-slate-950 text-sm uppercase">
+                        {selectedInvoiceForBill.clientBusinessName}
+                      </p>
+                      <p className="text-slate-700 font-medium">
+                        Attn: {selectedInvoiceForBill.clientName}
+                      </p>
+                    </>
+                  ) : (
+                    <p className="font-bold text-slate-950 text-sm">{selectedInvoiceForBill.clientName}</p>
+                  )}
+                  {selectedInvoiceForBill.clientAddress && (
+                    <p className="text-slate-600 leading-relaxed">
+                      <b>Address:</b> {selectedInvoiceForBill.clientAddress}
+                    </p>
+                  )}
+                  {selectedInvoiceForBill.clientPhone && (
+                    <p className="text-slate-600">
+                      <b>Phone:</b> {selectedInvoiceForBill.clientPhone}
+                    </p>
+                  )}
+                  {selectedInvoiceForBill.clientGstin && (
+                    <p className="font-mono text-slate-800 pt-0.5">
+                      <b>Buyer GSTIN:</b> {selectedInvoiceForBill.clientGstin}
+                    </p>
+                  )}
                 </div>
-                <div className="p-4 rounded-xl bg-slate-50 border border-slate-200/80">
+                <div className="p-4 rounded-xl bg-slate-50 border border-slate-200/80 space-y-1">
                   <p className="font-bold text-slate-500 uppercase tracking-wider text-[10px] mb-1">
                     {data.businessProfile?.accountType === "product_based"
-                      ? "Dispatch / Counter:"
-                      : "Project Site Location:"}
+                      ? "Dispatched From / Branch:"
+                      : "Project Site / Branch:"}
                   </p>
                   <p className="font-bold text-slate-950 text-sm">{selectedInvoiceForBill.siteName}</p>
-                  <p className="text-slate-600 mt-1">
+                  <p className="text-slate-600">
                     {data.businessProfile?.accountType === "product_based"
-                      ? "Material Supply & Order Billing"
+                      ? "Material Supply & Goods Billing"
                       : "Civil Construction & Structural Works"}
                   </p>
+                  {data.businessProfile?.address && (
+                    <p className="text-slate-500 text-[11px]">{data.businessProfile.address}</p>
+                  )}
                 </div>
               </div>
 
-              <div className="py-6 border-b border-slate-200 overflow-x-auto">
-                <table className="w-full text-left text-xs min-w-[500px]">
-                  <thead className="border-b border-slate-300 text-slate-600 uppercase font-semibold">
-                    <tr>
-                      <th className="py-2.5">#</th>
-                      <th className="py-2.5">Description of Goods / Works</th>
-                      <th className="py-2.5 text-right">Base Value (INR)</th>
-                      <th className="py-2.5 text-right">CGST (9%)</th>
-                      <th className="py-2.5 text-right">SGST (9%)</th>
-                      <th className="py-2.5 text-right">Total (INR)</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 text-slate-800">
-                    <tr>
-                      <td className="py-3 font-medium">1</td>
-                      <td className="py-3 font-semibold text-slate-950">
-                        {data.businessProfile?.accountType === "product_based"
-                          ? `Billed Material / Order Supply (${selectedInvoiceForBill.invoiceNumber})`
-                          : "Running Account (RA) Billing for Project Works & Material Supply"}
-                        <span className="block text-[11px] text-slate-500 font-normal mt-0.5">
-                          {selectedInvoiceForBill.siteName}
-                        </span>
-                      </td>
-                      <td className="py-3 text-right font-medium">
-                        ₹{selectedInvoiceForBill.amount.toLocaleString("en-IN")}
-                      </td>
-                      <td className="py-3 text-right text-slate-600">
-                        ₹{Math.round(selectedInvoiceForBill.taxGst / 2).toLocaleString("en-IN")}
-                      </td>
-                      <td className="py-3 text-right text-slate-600">
-                        ₹{Math.round(selectedInvoiceForBill.taxGst / 2).toLocaleString("en-IN")}
-                      </td>
-                      <td className="py-3 text-right font-bold text-slate-950">
-                        ₹{selectedInvoiceForBill.totalAmount.toLocaleString("en-IN")}
-                      </td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
+              {(() => {
+                const effGstRate =
+                  selectedInvoiceForBill.gstRatePct !== undefined
+                    ? selectedInvoiceForBill.gstRatePct
+                    : selectedInvoiceForBill.taxGst > 0 && selectedInvoiceForBill.amount > 0
+                      ? Math.round((selectedInvoiceForBill.taxGst / selectedInvoiceForBill.amount) * 100)
+                      : 0;
+                const halfGst = effGstRate / 2;
+                const cgstVal = Math.round(selectedInvoiceForBill.taxGst / 2);
+                const sgstVal = selectedInvoiceForBill.taxGst - cgstVal;
+                const descTitle =
+                  selectedInvoiceForBill.itemsSummary ||
+                  selectedInvoiceForBill.workDescription ||
+                  (data.businessProfile?.accountType === "product_based"
+                    ? `Billed Material / Order Supply (${selectedInvoiceForBill.invoiceNumber})`
+                    : "Running Account (RA) Billing for Project Works & Material Supply");
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 py-6 border-b border-slate-200 text-xs">
-                <div>
-                  <p className="font-bold text-slate-800 mb-1">Business Contact &amp; Remittance:</p>
-                  <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 text-[11px] text-slate-700 space-y-1">
-                    <p>
-                      Beneficiary: <b>{data.businessProfile?.companyName || "Dammerz CRM"}</b>
-                    </p>
-                    {data.businessProfile?.ownerName && (
-                      <p>
-                        Owner / Contact: <b>{data.businessProfile.ownerName}</b>
-                      </p>
-                    )}
-                    {data.businessProfile?.phone && (
-                      <p>
-                        Phone / UPI: <b>{data.businessProfile.phone}</b>
-                      </p>
-                    )}
-                    {data.businessProfile?.email && (
-                      <p>
-                        Email: <b>{data.businessProfile.email}</b>
-                      </p>
-                    )}
-                  </div>
-                </div>
+                return (
+                  <>
+                    <div className="py-6 border-b border-slate-200 overflow-x-auto">
+                      <table className="w-full text-left text-xs min-w-[500px]">
+                        <thead className="border-b border-slate-300 text-slate-600 uppercase font-semibold">
+                          <tr>
+                            <th className="py-2.5">#</th>
+                            <th className="py-2.5">Description of Goods / Works</th>
+                            <th className="py-2.5 text-right">Base Value (INR)</th>
+                            <th className="py-2.5 text-right">CGST ({halfGst}%)</th>
+                            <th className="py-2.5 text-right">SGST ({halfGst}%)</th>
+                            <th className="py-2.5 text-right">Total (INR)</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 text-slate-800">
+                          {selectedInvoiceForBill.lineItems && selectedInvoiceForBill.lineItems.length > 0 ? (
+                            selectedInvoiceForBill.lineItems.map((li, idx) => {
+                              const lineBase = Math.round(li.quantity * li.unitPrice);
+                              const lineTax = effGstRate > 0 ? Math.round((lineBase * effGstRate) / 100) : 0;
+                              const lineCgst = Math.round(lineTax / 2);
+                              const lineSgst = lineTax - lineCgst;
+                              return (
+                                <tr key={`${li.inventoryItemId}-${idx}`}>
+                                  <td className="py-3 font-medium">{idx + 1}</td>
+                                  <td className="py-3 font-semibold text-slate-950">
+                                    {li.name}
+                                    <span className="block text-[11px] text-slate-500 font-normal mt-0.5">
+                                      {li.quantity} {li.unit} × ₹{li.unitPrice.toLocaleString("en-IN")}/{li.unit}
+                                    </span>
+                                  </td>
+                                  <td className="py-3 text-right font-medium">₹{lineBase.toLocaleString("en-IN")}</td>
+                                  <td className="py-3 text-right text-slate-600">₹{lineCgst.toLocaleString("en-IN")}</td>
+                                  <td className="py-3 text-right text-slate-600">₹{lineSgst.toLocaleString("en-IN")}</td>
+                                  <td className="py-3 text-right font-bold text-slate-950">
+                                    ₹{(lineBase + lineTax).toLocaleString("en-IN")}
+                                  </td>
+                                </tr>
+                              );
+                            })
+                          ) : (
+                            <tr>
+                              <td className="py-3 font-medium">1</td>
+                              <td className="py-3 font-semibold text-slate-950">
+                                {descTitle}
+                                <span className="block text-[11px] text-slate-500 font-normal mt-0.5">
+                                  {selectedInvoiceForBill.siteName}
+                                </span>
+                              </td>
+                              <td className="py-3 text-right font-medium">
+                                ₹{selectedInvoiceForBill.amount.toLocaleString("en-IN")}
+                              </td>
+                              <td className="py-3 text-right text-slate-600">
+                                ₹{cgstVal.toLocaleString("en-IN")}
+                              </td>
+                              <td className="py-3 text-right text-slate-600">
+                                ₹{sgstVal.toLocaleString("en-IN")}
+                              </td>
+                              <td className="py-3 text-right font-bold text-slate-950">
+                                ₹{selectedInvoiceForBill.totalAmount.toLocaleString("en-IN")}
+                              </td>
+                            </tr>
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
 
-                <div className="space-y-2">
-                  <div className="flex justify-between text-slate-600">
-                    <span>Taxable Subtotal:</span>
-                    <span>₹{selectedInvoiceForBill.amount.toLocaleString("en-IN")}</span>
-                  </div>
-                  <div className="flex justify-between text-slate-600">
-                    <span>CGST (9.00%):</span>
-                    <span>₹{Math.round(selectedInvoiceForBill.taxGst / 2).toLocaleString("en-IN")}</span>
-                  </div>
-                  <div className="flex justify-between text-slate-600">
-                    <span>SGST (9.00%):</span>
-                    <span>₹{Math.round(selectedInvoiceForBill.taxGst / 2).toLocaleString("en-IN")}</span>
-                  </div>
-                  <div className="flex justify-between items-baseline pt-2 border-t border-slate-300 font-bold text-base text-slate-950">
-                    <span>Total Invoice Value:</span>
-                    <span className="text-xl text-blue-700">
-                      ₹{selectedInvoiceForBill.totalAmount.toLocaleString("en-IN")}
-                    </span>
-                  </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 py-6 border-b border-slate-200 text-xs">
+                      <div>
+                        <p className="font-bold text-slate-800 mb-1">Business Contact &amp; Remittance:</p>
+                        <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 text-[11px] text-slate-700 space-y-1">
+                          <p>
+                            Beneficiary: <b>{data.businessProfile?.companyName || "Dammerz CRM"}</b>
+                          </p>
+                          {data.businessProfile?.ownerName && (
+                            <p>
+                              Owner / Contact: <b>{data.businessProfile.ownerName}</b>
+                            </p>
+                          )}
+                          {data.businessProfile?.phone && (
+                            <p>
+                              Phone / UPI: <b>{data.businessProfile.phone}</b>
+                            </p>
+                          )}
+                          {data.businessProfile?.email && (
+                            <p>
+                              Email: <b>{data.businessProfile.email}</b>
+                            </p>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="space-y-2">
+                        <div className="flex justify-between text-slate-600">
+                          <span>Taxable Subtotal:</span>
+                          <span>₹{selectedInvoiceForBill.amount.toLocaleString("en-IN")}</span>
+                        </div>
+                        {selectedInvoiceForBill.taxGst > 0 && (
+                          <>
+                            <div className="flex justify-between text-slate-600">
+                              <span>CGST ({halfGst}%):</span>
+                              <span>₹{cgstVal.toLocaleString("en-IN")}</span>
+                            </div>
+                            <div className="flex justify-between text-slate-600">
+                              <span>SGST ({halfGst}%):</span>
+                              <span>₹{sgstVal.toLocaleString("en-IN")}</span>
+                            </div>
+                          </>
+                        )}
+                        <div className="flex justify-between items-baseline pt-2 border-t border-slate-300 font-bold text-base text-slate-950">
+                          <span>Total Invoice Value:</span>
+                          <span className="text-xl text-blue-700">
+                            ₹{selectedInvoiceForBill.totalAmount.toLocaleString("en-IN")}
+                          </span>
+                        </div>
                   {((selectedInvoiceForBill.retentionHeld || 0) > 0 || (selectedInvoiceForBill.tdsDeducted || 0) > 0) && (
                     <div className="pt-2 border-t border-dashed border-slate-200 space-y-1 text-xs">
                       {(selectedInvoiceForBill.retentionHeld || 0) > 0 && (
@@ -275,6 +374,9 @@ export const DashboardPrintModals: React.FC<DashboardPrintModalsProps> = ({
                   )}
                 </div>
               </div>
+                  </>
+                );
+              })()}
 
               <div className="pt-6 flex justify-between items-end text-xs text-slate-500">
                 <div>

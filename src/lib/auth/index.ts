@@ -156,3 +156,40 @@ export function verifyOAuthState(token: string | undefined): OAuthStatePayload |
     return null;
   }
 }
+
+export const CHECKOUT_RESUME_COOKIE_NAME = "dammerz_checkout_resume";
+
+export interface CheckoutResumePayload {
+  workspaceId: string;
+  email: string;
+  lastTxnId?: string;
+  exp: number;
+}
+
+export function signCheckoutResumeToken(
+  payload: Omit<CheckoutResumePayload, "exp">
+): string {
+  const full: CheckoutResumePayload = {
+    ...payload,
+    exp: Date.now() + 1000 * 60 * 60 * 2, // 2 hours
+  };
+  const dataB64 = Buffer.from(JSON.stringify(full)).toString("base64url");
+  const sig = signWithDomain("checkout_resume", dataB64);
+  return `${dataB64}.${sig}`;
+}
+
+export function verifyCheckoutResumeToken(
+  token: string | undefined
+): CheckoutResumePayload | null {
+  const dataB64 = verifyDomainSig("checkout_resume", token);
+  if (!dataB64) return null;
+  try {
+    const parsed = JSON.parse(
+      Buffer.from(dataB64, "base64url").toString("utf8")
+    ) as CheckoutResumePayload;
+    if (!parsed.exp || Date.now() > parsed.exp || !parsed.workspaceId) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}

@@ -16,6 +16,7 @@ import { MockState, getBranchMeta } from "@/lib/data/mock-db";
 import { DashboardModalKey, DashboardViewKey } from "@/components/dashboard/DashboardModals";
 import { DashboardAnalyticsCharts } from "@/components/dashboard/DashboardAnalyticsCharts";
 import { MidServiceReportsViewProps } from "@/components/dashboard/MidServiceReportsView";
+import { ModernSelect } from "@/components/ui/select";
 
 export interface SimpleAndProductReportsViewProps extends MidServiceReportsViewProps {
   rawData: MockState;
@@ -469,7 +470,7 @@ export const SimpleAndProductReportsView: React.FC<SimpleAndProductReportsViewPr
 
             {showTdsAddForm && (
               <form onSubmit={handleCreateTdsRecord} className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 grid sm:grid-cols-2 gap-2.5 text-xs">
-                <select
+                <ModernSelect
                   value={tdsForm.section}
                   onChange={(e) => {
                     const sec = e.target.value as "194C" | "194J" | "194I";
@@ -479,12 +480,12 @@ export const SimpleAndProductReportsView: React.FC<SimpleAndProductReportsViewPr
                       tdsRatePct: sec === "194C" ? "2" : "10",
                     }));
                   }}
-                  className="px-3 py-2 rounded-lg border border-slate-200 bg-white font-semibold"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white font-semibold"
                 >
                   <option value="194C">Sec 194C — Subcontractor (2%)</option>
                   <option value="194J">Sec 194J — Professional Fees (10%)</option>
                   <option value="194I">Sec 194I — Equipment / Rent (10%)</option>
-                </select>
+                </ModernSelect>
                 <input
                   type="text"
                   required
@@ -623,7 +624,7 @@ export const SimpleAndProductReportsView: React.FC<SimpleAndProductReportsViewPr
 
             {showVoucherAddForm && (
               <form onSubmit={handleCreateVoucher} className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 grid sm:grid-cols-2 gap-2.5 text-xs">
-                <select
+                <ModernSelect
                   value={voucherForm.type}
                   onChange={(e) =>
                     setVoucherForm((p) => ({
@@ -631,14 +632,14 @@ export const SimpleAndProductReportsView: React.FC<SimpleAndProductReportsViewPr
                       type: e.target.value as "sales" | "purchase" | "payment" | "receipt" | "journal",
                     }))
                   }
-                  className="px-3 py-2 rounded-lg border border-slate-200 bg-white font-semibold capitalize"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white font-semibold capitalize"
                 >
                   <option value="journal">Journal Voucher</option>
                   <option value="payment">Payment Voucher</option>
                   <option value="receipt">Receipt Voucher</option>
                   <option value="purchase">Purchase Entry</option>
                   <option value="sales">Sales Entry</option>
-                </select>
+                </ModernSelect>
                 <input
                   type="number"
                   required

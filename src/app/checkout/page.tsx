@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, Suspense } from "react";
+import React, { useState, useEffect, Suspense, useCallback } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import {
@@ -14,9 +14,21 @@ import {
   Zap,
   Sparkles,
   AlertTriangle,
+  RefreshCw,
 } from "lucide-react";
-import { SUBSCRIPTION_PLANS, SubscriptionTier } from "@/lib/payu/plans";
+import {
+  calculatePlanBilling,
+  SUBSCRIPTION_PLANS,
+  SubscriptionTier,
+} from "@/lib/payu/plans";
 import { ModernSelect } from "@/components/ui/select";
+
+function normalizeMobileInput(raw: string): string {
+  let digits = (raw || "").replace(/\D/g, "");
+  if (digits.length === 12 && digits.startsWith("91")) digits = digits.slice(2);
+  else if (digits.length === 11 && digits.startsWith("0")) digits = digits.slice(1);
+  return digits.slice(-10);
+}
 
 function CheckoutContent() {
   const searchParams = useSearchParams();
@@ -30,14 +42,22 @@ function CheckoutContent() {
   const googleEmailParam = searchParams.get("email") || "";
   const googleNameParam = searchParams.get("name") || "";
   const workspaceParam = searchParams.get("workspace") || "";
+  const txnidParam = searchParams.get("txnid") || "";
 
+  const [plans, setPlans] = useState<SubscriptionTier[]>(SUBSCRIPTION_PLANS);
   const [selectedPlan, setSelectedPlan] = useState<SubscriptionTier>(
     SUBSCRIPTION_PLANS.find((p) => p.tierKey === tierKey) || SUBSCRIPTION_PLANS[1]
   );
+  const [gatewayInfo, setGatewayInfo] = useState<{
+    gatewayEnv: "test" | "prod";
+    isConfigured: boolean;
+    configIssue: string | null;
+  }>({ gatewayEnv: "prod", isConfigured: true, configIssue: null });
 
   const [existingWorkspaceId, setExistingWorkspaceId] = useState<string>("");
   const [isExistingAuth, setIsExistingAuth] = useState(false);
   const [googleSignupToken, setGoogleSignupToken] = useState("");
+  const [pendingTxnId, setPendingTxnId] = useState<string>(txnidParam);
 
   const [formData, setFormData] = useState({
     name: "",
@@ -55,18 +75,47 @@ function CheckoutContent() {
 
   const [paymentMode, setPaymentMode] = useState<"upi" | "card" | "netbanking">("upi");
   const [isProcessing, setIsProcessing] = useState(false);
+  const [isVerifyingTxn, setIsVerifyingTxn] = useState(false);
   const [statusStep, setStatusStep] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
+  const [verifyNotice, setVerifyNotice] = useState("");
   const [sandboxModal, setSandboxModal] = useState<{
     txnid: string;
     workspaceId: string;
     configIssue: string;
   } | null>(null);
 
+  // Sync live server plan prices & gateway mode
   useEffect(() => {
-    const found = SUBSCRIPTION_PLANS.find((p) => p.tierKey === tierKey);
-    if (found) setSelectedPlan(found);
+    let cancelled = false;
+    fetch("/api/payu/plans", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json) => {
+        if (!cancelled && json?.success && Array.isArray(json.plans) && json.plans.length > 0) {
+          setPlans(json.plans);
+          setGatewayInfo({
+            gatewayEnv: json.gatewayEnv === "test" ? "test" : "prod",
+            isConfigured: Boolean(json.isConfigured),
+            configIssue: json.configIssue || null,
+          });
+          const matched = json.plans.find((p: SubscriptionTier) => p.tierKey === tierKey);
+          if (matched) setSelectedPlan(matched);
+        }
+      })
+      .catch(() => { });
+    return () => {
+      cancelled = true;
+    };
   }, [tierKey]);
+
+  useEffect(() => {
+    const found = plans.find((p) => p.tierKey === tierKey);
+    if (found) setSelectedPlan(found);
+  }, [tierKey, plans]);
+
+  useEffect(() => {
+    if (txnidParam) setPendingTxnId(txnidParam);
+  }, [txnidParam]);
 
   useEffect(() => {
     if (googleTokenParam && googleEmailParam) {
@@ -91,19 +140,49 @@ function CheckoutContent() {
         google_oauth_not_configured: "Google Sign-In is not configured on this server. Please use email and password.",
         token_exchange_failed: "Google sign-in session expired or failed. Please try again.",
         no_email_from_google: "Google did not share a verified email address.",
-        server_error: "Authentication service error. Please try again.",
+        server_error: "Payment or authentication service error. Please try again.",
       };
-      setErrorMsg(errorLabels[urlError] || `Authentication notice: ${urlError}`);
+      setErrorMsg(errorLabels[urlError] || `Notice: ${urlError}`);
     }
   }, [paymentFailed, failReason, urlError]);
 
+  // Restore pending workspace profile from sessionStorage AND server HTTP-only resume cookie on retry
   useEffect(() => {
+    let cancelled = false;
     if (workspaceParam && workspaceParam !== "default") {
       setExistingWorkspaceId(workspaceParam);
-      try {
-        const pendingRaw = sessionStorage.getItem("dammerz_pending_checkout_profile");
-        if (pendingRaw) {
-          const p = JSON.parse(pendingRaw);
+    }
+    try {
+      const pendingTxn = sessionStorage.getItem("dammerz_pending_checkout_txnid");
+      if (pendingTxn && !txnidParam) setPendingTxnId(pendingTxn);
+
+      const pendingRaw = sessionStorage.getItem("dammerz_pending_checkout_profile");
+      if (pendingRaw) {
+        const p = JSON.parse(pendingRaw);
+        setFormData((prev) => ({
+          ...prev,
+          name: prev.name || p.ownerName || "",
+          companyName: prev.companyName || p.companyName || "",
+          email: prev.email || p.email || "",
+          phone: prev.phone || (p.phone || "").replace(/^\+91\s*/, ""),
+          gstin: prev.gstin || p.gstin || "",
+          city: p.city || prev.city,
+          state: p.state || prev.state,
+          accountType: p.accountType || prev.accountType,
+          businessSize: p.businessSize || prev.businessSize,
+          industryCategory: p.industryCategory || prev.industryCategory,
+        }));
+      }
+    } catch { }
+
+    const queryWs = workspaceParam && workspaceParam !== "default" ? `?workspace=${encodeURIComponent(workspaceParam)}` : "";
+    if (paymentFailed || (workspaceParam && workspaceParam !== "default")) {
+      fetch(`/api/payu/pending${queryWs}`, { cache: "no-store", credentials: "include" })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((json) => {
+          if (cancelled || !json?.success || !json.profile) return;
+          if (json.workspaceId) setExistingWorkspaceId(json.workspaceId);
+          const p = json.profile;
           setFormData((prev) => ({
             ...prev,
             name: prev.name || p.ownerName || "",
@@ -111,16 +190,22 @@ function CheckoutContent() {
             email: prev.email || p.email || "",
             phone: prev.phone || (p.phone || "").replace(/^\+91\s*/, ""),
             gstin: prev.gstin || p.gstin || "",
-            city: p.city || prev.city,
-            state: p.state || prev.state,
+            city: prev.city === "Gurugram" && p.city ? p.city : prev.city,
+            state: prev.state === "Haryana" && p.state ? p.state : prev.state,
             accountType: p.accountType || prev.accountType,
             businessSize: p.businessSize || prev.businessSize,
             industryCategory: p.industryCategory || prev.industryCategory,
           }));
-        }
-      } catch { }
+          if (json.latestTxn?.txnid && !txnidParam) {
+            setPendingTxnId(json.latestTxn.txnid);
+          }
+        })
+        .catch(() => { });
     }
-  }, [workspaceParam]);
+    return () => {
+      cancelled = true;
+    };
+  }, [workspaceParam, paymentFailed, txnidParam]);
 
   useEffect(() => {
     // Pre-fill existing logged-in owner & business profile ONLY for non-default registered workspaces
@@ -160,9 +245,61 @@ function CheckoutContent() {
     };
   }, []);
 
-  const basePrice = selectedPlan.priceInr;
-  const gstAmount = Math.round(basePrice * 0.18);
-  const totalAmount = basePrice + gstAmount;
+  const billing = calculatePlanBilling(selectedPlan.priceInr);
+  const basePrice = billing.baseAmount;
+  const gstAmount = billing.gstAmount;
+  const totalAmount = billing.totalAmount;
+
+  const handleVerifyPendingTxn = useCallback(async (txnToVerify?: string) => {
+    const targetTxn = (txnToVerify || pendingTxnId || "").trim();
+    if (!targetTxn || isVerifyingTxn) return;
+    setIsVerifyingTxn(true);
+    setVerifyNotice("");
+    setErrorMsg("");
+    try {
+      const res = await fetch("/api/payu/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({
+          txnid: targetTxn,
+          workspaceId: existingWorkspaceId || undefined,
+        }),
+      });
+      const json = await res.json();
+      if (json.success && json.verified) {
+        try {
+          const pendingRaw = sessionStorage.getItem("dammerz_pending_checkout_profile");
+          if (pendingRaw) {
+            const p = JSON.parse(pendingRaw);
+            localStorage.setItem(
+              "dammerz_business_profile",
+              JSON.stringify({
+                ...p,
+                subscriptionTier: json.tier || p.subscriptionTier,
+                paymentStatus: "active",
+                onboardingCompleted: true,
+              })
+            );
+            sessionStorage.removeItem("dammerz_pending_checkout_profile");
+          }
+          sessionStorage.removeItem("dammerz_pending_checkout_txnid");
+          if (json.workspaceId) localStorage.setItem("dammerz_workspace_id", json.workspaceId);
+        } catch { }
+        setVerifyNotice("Payment verified with PayU! Redirecting to your active Dashboard...");
+        window.location.assign(json.redirectUrl || "/dashboard?payment=success");
+        return;
+      }
+      setErrorMsg(
+        json.error ||
+          `PayU status for ${targetTxn}: ${json.gatewayStatus || "not confirmed"}. If your bank debited money, wait 30 seconds and click Verify again.`
+      );
+    } catch {
+      setErrorMsg("Unable to contact payment verification server. Please try again.");
+    } finally {
+      setIsVerifyingTxn(false);
+    }
+  }, [pendingTxnId, isVerifyingTxn, existingWorkspaceId]);
 
   const submitPayUForm = (paymentUrl: string, params: Record<string, string>) => {
     const form = document.createElement("form");
@@ -181,10 +318,26 @@ function CheckoutContent() {
 
   const handlePayUCheckout = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isProcessing) return;
     setIsProcessing(true);
     setErrorMsg("");
+    setVerifyNotice("");
 
     try {
+      const cleanEmail = formData.email.trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleanEmail)) {
+        throw new Error("Please enter a valid Business Login Email address.");
+      }
+      const cleanPhone = normalizeMobileInput(formData.phone);
+      const isStrictProd = gatewayInfo.gatewayEnv === "prod";
+      if (isStrictProd ? !/^[6-9]\d{9}$/.test(cleanPhone) : !/^\d{10}$/.test(cleanPhone)) {
+        throw new Error(
+          isStrictProd
+            ? "Please enter a valid 10-digit Indian mobile number (starting 6–9) for PayU UPI/OTP."
+            : "Please enter a valid 10-digit phone number."
+        );
+      }
+
       let targetWorkspaceId = existingWorkspaceId || "default";
 
       // 1. Ensure Business Profile & Owner Account exist in PostgreSQL before payment
@@ -200,10 +353,10 @@ function CheckoutContent() {
           body: JSON.stringify({
             companyName: formData.companyName,
             ownerName: formData.name,
-            email: formData.email,
+            email: cleanEmail,
             password: formData.password,
             googleSignupToken: googleSignupToken || undefined,
-            phone: formData.phone ? `+91 ${formData.phone.replace(/^\+91\s*/, "")}` : "",
+            phone: `+91 ${cleanPhone}`,
             gstin: formData.gstin,
             city: formData.city,
             state: formData.state,
@@ -222,78 +375,39 @@ function CheckoutContent() {
         targetWorkspaceId = regData.workspaceId;
         setExistingWorkspaceId(targetWorkspaceId);
 
-        // Store pending profile only in sessionStorage — do NOT overwrite active localStorage workspace before PayU confirms payment
+        // Store pending profile only in sessionStorage — do NOT activate workspace before PayU confirms payment
         try {
           sessionStorage.setItem("dammerz_pending_checkout_profile", JSON.stringify(regData.state.businessProfile));
         } catch { }
-      } else {
-        const cleanedPhone = formData.phone ? `+91 ${formData.phone.replace(/^\+91\s*/, "")}` : undefined;
-        try {
-          const existingRaw = localStorage.getItem("dammerz_business_profile");
-          const existingProf = existingRaw ? JSON.parse(existingRaw) : {};
-          const updatedProfile = {
-            ...existingProf,
-            companyName: formData.companyName || existingProf.companyName,
-            ownerName: formData.name || existingProf.ownerName,
-            gstin: formData.gstin,
-            phone: cleanedPhone || existingProf.phone,
-            email: formData.email,
-            city: formData.city,
-            state: formData.state,
-            accountType: formData.accountType,
-            businessSize: formData.businessSize,
-            subscriptionTier: selectedPlan.tierKey,
-            onboardingCompleted: true,
-          };
-          localStorage.setItem("dammerz_business_profile", JSON.stringify(updatedProfile));
-          if (isExistingAuth && targetWorkspaceId) {
-            const stateRes = await fetch(`/api/crm/state?workspaceId=${encodeURIComponent(targetWorkspaceId)}`, {
-              cache: "no-store",
-              credentials: "include",
-            });
-            if (stateRes.ok) {
-              const stateJson = await stateRes.json();
-              if (stateJson.success && stateJson.state) {
-                await fetch("/api/crm/state", {
-                  method: "POST",
-                  headers: { "Content-Type": "application/json" },
-                  credentials: "include",
-                  body: JSON.stringify({
-                    workspaceId: targetWorkspaceId,
-                    state: {
-                      ...stateJson.state,
-                      businessProfile: { ...stateJson.state.businessProfile, ...updatedProfile },
-                    },
-                  }),
-                });
-              }
-            }
-          }
-        } catch { }
       }
 
-      // 2. Generate signed PayU SHA-512 hash on server
+      // 2. Generate signed PayU SHA-512 hash & record initiated ledger transaction on server
       setStatusStep("Generating secure PayU SHA-512 signature...");
       const res = await fetch("/api/payu/create-hash", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        credentials: "include",
         body: JSON.stringify({
           planTierKey: selectedPlan.tierKey,
           name: formData.name,
-          email: formData.email,
-          phone: formData.phone,
+          email: cleanEmail,
+          phone: cleanPhone,
           workspaceId: targetWorkspaceId,
           paymentMode,
-          includeGst: true,
         }),
       });
 
       const data = await res.json();
-      if (!data.success) {
+      if (!res.ok || !data.success) {
         throw new Error(data.error || "Failed to initialize PayU payment gateway");
       }
 
-      // 3. Submit to real PayU gateway when merchant keys are valid, otherwise prompt explicit Sandbox/Config sheet
+      try {
+        setPendingTxnId(data.params.txnid);
+        sessionStorage.setItem("dammerz_pending_checkout_txnid", data.params.txnid);
+      } catch { }
+
+      // 3. Submit to real PayU gateway when merchant keys are valid, otherwise prompt Sandbox/Config sheet
       if (!data.isDemoMode) {
         setStatusStep("Redirecting to PayU India Checkout...");
         submitPayUForm(data.paymentUrl, data.params);
@@ -328,9 +442,24 @@ function CheckoutContent() {
             <Building2 className="w-5 h-5 text-slate-900" />
             <span className="font-bold text-slate-900">DAMMERZ PAYU CHECKOUT</span>
           </div>
-          <div className="flex items-center gap-1.5 text-xs text-slate-500">
-            <Lock className="w-3.5 h-3.5 text-emerald-600" />
-            <span className="hidden sm:inline">256-Bit SSL Encrypted</span>
+          <div className="flex items-center gap-2 text-xs text-slate-500">
+            <span
+              className={`px-2 py-0.5 rounded-full font-bold text-[10px] border ${
+                !gatewayInfo.isConfigured
+                  ? "bg-amber-50 text-amber-700 border-amber-200"
+                  : gatewayInfo.gatewayEnv === "prod"
+                    ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                    : "bg-blue-50 text-blue-700 border-blue-200"
+              }`}
+            >
+              {!gatewayInfo.isConfigured
+                ? "Keys Setup"
+                : gatewayInfo.gatewayEnv === "prod"
+                  ? "PayU Live"
+                  : "PayU Test"}
+            </span>
+            <Lock className="w-3.5 h-3.5 text-emerald-600 hidden sm:inline" />
+            <span className="hidden sm:inline">256-Bit SSL</span>
           </div>
         </div>
       </header>
@@ -345,10 +474,32 @@ function CheckoutContent() {
                 <p className="text-xs text-slate-500 mt-1">
                   {isExistingAuth
                     ? `Upgrading signed-in workspace (${formData.email})`
-                    : "Create your Business Profile & Owner login while activating your plan."}
+                    : existingWorkspaceId
+                      ? `Resuming setup for ${formData.companyName || formData.email || "your workspace"}`
+                      : "Create your Business Profile & Owner login while activating your plan."}
                 </p>
               </div>
-              {!isExistingAuth && !googleSignupToken && (
+
+              {!isExistingAuth && existingWorkspaceId && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setExistingWorkspaceId("");
+                    setPendingTxnId("");
+                    setErrorMsg("");
+                    try {
+                      sessionStorage.removeItem("dammerz_pending_checkout_profile");
+                      sessionStorage.removeItem("dammerz_pending_checkout_txnid");
+                    } catch { }
+                    router.replace(`/checkout?tier=${encodeURIComponent(selectedPlan.tierKey)}`);
+                  }}
+                  className="text-[11px] font-semibold text-slate-500 hover:text-slate-900 underline"
+                >
+                  Start Fresh Signup
+                </button>
+              )}
+
+              {!isExistingAuth && !googleSignupToken && !existingWorkspaceId && (
                 <button
                   type="button"
                   onClick={() =>
@@ -389,7 +540,7 @@ function CheckoutContent() {
               </div>
             )}
 
-            {!isExistingAuth && !googleSignupToken && (
+            {!isExistingAuth && !googleSignupToken && !existingWorkspaceId && (
               <div className="mt-4">
                 <a
                   href={`/api/auth/google?next=${encodeURIComponent(`/checkout?tier=${selectedPlan.tierKey}`)}`}
@@ -406,10 +557,36 @@ function CheckoutContent() {
               </div>
             )}
 
+            {verifyNotice && (
+              <div className="mt-4 p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 font-semibold flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
+                <span>{verifyNotice}</span>
+              </div>
+            )}
+
             {errorMsg && (
-              <div className="mt-4 p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 font-semibold flex items-center gap-2">
-                <AlertTriangle className="w-4 h-4 shrink-0" />
-                <span>{errorMsg}</span>
+              <div className="mt-4 p-3.5 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 space-y-2">
+                <div className="font-semibold flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{errorMsg}</span>
+                </div>
+                {pendingTxnId && gatewayInfo.isConfigured && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-red-200/70">
+                    <span className="text-[11px] text-red-800">
+                      Money already deducted on UPI/Bank? Check live PayU status for{" "}
+                      <code className="font-mono font-bold">{pendingTxnId}</code>:
+                    </span>
+                    <button
+                      type="button"
+                      disabled={isVerifyingTxn}
+                      onClick={() => handleVerifyPendingTxn()}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 text-white text-[11px] font-bold hover:bg-slate-800 disabled:opacity-60"
+                    >
+                      <RefreshCw className={`w-3 h-3 ${isVerifyingTxn ? "animate-spin" : ""}`} />
+                      <span>{isVerifyingTxn ? "Checking PayU..." : "Verify Payment Status"}</span>
+                    </button>
+                  </div>
+                )}
               </div>
             )}
 
@@ -447,6 +624,7 @@ function CheckoutContent() {
                     <input
                       type="tel"
                       required
+                      maxLength={14}
                       placeholder="9811234567"
                       value={formData.phone}
                       onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
@@ -462,7 +640,7 @@ function CheckoutContent() {
                   <input
                     type="email"
                     required
-                    disabled={isExistingAuth}
+                    disabled={isExistingAuth || Boolean(existingWorkspaceId)}
                     placeholder="owner@yourbusiness.in"
                     value={formData.email}
                     onChange={(e) => setFormData({ ...formData, email: e.target.value })}
@@ -516,7 +694,7 @@ function CheckoutContent() {
                     className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-slate-900"
                   />
                 </div>
-                {!isExistingAuth && (
+                {!isExistingAuth && !existingWorkspaceId && (
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1">GSTIN (Optional)</label>
                     <input
@@ -587,7 +765,7 @@ function CheckoutContent() {
                 </div>
               </div>
 
-              {/* Business Size Selection (Simple Local vs Full Enterprise) */}
+              {/* Business Size Selection */}
               <div className="pt-2">
                 <label className="block text-xs font-semibold text-slate-700 mb-2">
                   Select Business Size &amp; App Simplicity *
@@ -677,7 +855,7 @@ function CheckoutContent() {
 
               <button
                 type="submit"
-                disabled={isProcessing}
+                disabled={isProcessing || isVerifyingTxn}
                 className="w-full mt-6 py-3.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-semibold text-sm transition shadow-md flex items-center justify-center gap-2 disabled:opacity-75"
               >
                 {isProcessing ? (
@@ -701,12 +879,12 @@ function CheckoutContent() {
                   <ModernSelect
                     value={selectedPlan.tierKey}
                     onChange={(e) => {
-                      const found = SUBSCRIPTION_PLANS.find((p) => p.tierKey === e.target.value);
+                      const found = plans.find((p) => p.tierKey === e.target.value);
                       if (found) setSelectedPlan(found);
                     }}
                     className="text-xs font-semibold px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50"
                   >
-                    {SUBSCRIPTION_PLANS.map((p) => (
+                    {plans.map((p) => (
                       <option key={p.tierKey} value={p.tierKey}>
                         {p.name} (₹{p.priceInr.toLocaleString("en-IN")})
                       </option>
@@ -754,9 +932,9 @@ function CheckoutContent() {
             <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 flex items-start gap-3">
               <ShieldCheck className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
               <div>
-                <p className="font-bold">Instant Activation &amp; Multi-Device Sync</p>
+                <p className="font-bold">Instant Activation &amp; S2S Verification</p>
                 <p className="mt-0.5 text-emerald-700">
-                  PayU India verifies every payment via SHA-512 webhook signature and immediately activates your Neon PostgreSQL workspace.
+                  PayU India verifies every payment via SHA-512 webhook signature and Server-to-Server Postservice API before activating your Neon PostgreSQL workspace.
                 </p>
               </div>
             </div>
@@ -764,7 +942,7 @@ function CheckoutContent() {
         </div>
       </main>
 
-      {/* Interactive PayU Sandbox / Config Notice Modal (Never auto-logs in without user confirmation) */}
+      {/* Interactive PayU Sandbox / Config Notice Modal */}
       {sandboxModal && (
         <div className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl border border-slate-200 max-w-md w-full p-6 shadow-2xl space-y-4">
@@ -794,16 +972,23 @@ function CheckoutContent() {
             </div>
 
             <p className="text-[11px] text-slate-500 leading-relaxed">
-              Once you add your unmasked <code className="font-mono bg-slate-100 px-1 rounded">PAYU_MERCHANT_KEY</code> &amp;{" "}
-              <code className="font-mono bg-slate-100 px-1 rounded">PAYU_MERCHANT_SALT</code> and restart/redeploy, clicking Pay will automatically open the live PayU India UPI / Card / NetBanking page.
+              Once your unmasked <code className="font-mono bg-slate-100 px-1 rounded">PAYU_MERCHANT_KEY</code> &amp;{" "}
+              <code className="font-mono bg-slate-100 px-1 rounded">PAYU_MERCHANT_SALT</code> are set, clicking Pay automatically opens PayU India UPI / Card / NetBanking checkout.
             </p>
 
             <div className="flex flex-col sm:flex-row gap-2 pt-2">
               <button
                 type="button"
                 onClick={() => {
+                  const target = sandboxModal;
                   setSandboxModal(null);
-                  router.push(`/checkout?payment=failed&tier=${encodeURIComponent(selectedPlan.tierKey)}&reason=Payment+cancelled+by+user`);
+                  router.push(
+                    `/checkout?payment=failed&tier=${encodeURIComponent(
+                      selectedPlan.tierKey
+                    )}&workspace=${encodeURIComponent(
+                      target.workspaceId
+                    )}&txnid=${encodeURIComponent(target.txnid)}&reason=Payment+cancelled+by+user`
+                  );
                 }}
                 className="flex-1 py-2.5 px-3 rounded-xl border border-slate-200 text-slate-700 text-xs font-semibold hover:bg-slate-50"
               >
@@ -820,12 +1005,17 @@ function CheckoutContent() {
                       localStorage.setItem("dammerz_business_profile", pendingProfile);
                       sessionStorage.removeItem("dammerz_pending_checkout_profile");
                     }
+                    sessionStorage.removeItem("dammerz_pending_checkout_txnid");
                     if (target.workspaceId) {
                       localStorage.setItem("dammerz_workspace_id", target.workspaceId);
                     }
                   } catch { }
                   window.location.assign(
-                    `/api/payu/webhook?status=success&tier=${encodeURIComponent(selectedPlan.tierKey)}&workspace=${encodeURIComponent(target.workspaceId)}&txnid=${encodeURIComponent(target.txnid)}`
+                    `/api/payu/webhook?status=success&tier=${encodeURIComponent(
+                      selectedPlan.tierKey
+                    )}&workspace=${encodeURIComponent(
+                      target.workspaceId
+                    )}&txnid=${encodeURIComponent(target.txnid)}`
                   );
                 }}
                 className="flex-1 py-2.5 px-3 rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 shadow-sm"

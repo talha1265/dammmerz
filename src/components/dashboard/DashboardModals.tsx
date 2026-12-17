@@ -36,6 +36,7 @@ import {
   getSaleCollectibleDue,
 } from "@/lib/data/mock-db";
 import { CustomSelect, ModernSelect } from "@/components/ui/select";
+import { BillCartLine, InlineBillProductPicker } from "@/components/dashboard/InlineBillProductPicker";
 
 export type DashboardModalKey =
   | "none"
@@ -161,6 +162,12 @@ export interface DashboardModalsProps {
     siteId: string;
     invoiceNumber: string;
     clientName: string;
+    clientBusinessName: string;
+    clientPhone: string;
+    clientAddress: string;
+    clientGstin: string;
+    itemsSummary: string;
+    gstRatePct: string;
     amount: string;
     paymentStatus: "paid" | "partial" | "unpaid";
     dueDate: string;
@@ -173,6 +180,7 @@ export interface DashboardModalsProps {
       workDescription?: string;
       retentionPct?: number;
       tdsPct?: number;
+      lineItems?: BillCartLine[];
     }
   ) => void;
   purchaseForm: {
@@ -252,7 +260,11 @@ export interface DashboardModalsProps {
   posForm: {
     shopId: string;
     customerName: string;
+    customerBusinessName: string;
     customerPhone: string;
+    customerAddress: string;
+    customerGstin: string;
+    gstRatePct: string;
     inventoryItemId: string;
     quantity: string;
     itemsSummary: string;
@@ -267,7 +279,9 @@ export interface DashboardModalsProps {
   orderForm: {
     shopId: string;
     customerName: string;
+    customerBusinessName: string;
     customerPhone: string;
+    customerGstin: string;
     deliveryAddress: string;
     inventoryItemId: string;
     quantity: string;
@@ -456,6 +470,58 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
   const [prodRawQty, setProdRawQty] = React.useState("");
   const [prodBranchId, setProdBranchId] = React.useState("");
 
+  const findKnownBuyer = React.useCallback(
+    (nameInput: string) => {
+      const needle = nameInput.trim().toLowerCase();
+      if (!needle) return null;
+      for (const s of data.sales || []) {
+        if (
+          s.clientName.trim().toLowerCase() === needle ||
+          (s.clientBusinessName || "").trim().toLowerCase() === needle
+        ) {
+          if (s.clientBusinessName || s.clientPhone || s.clientAddress || s.clientGstin) {
+            return {
+              businessName: s.clientBusinessName || "",
+              phone: s.clientPhone || "",
+              address: s.clientAddress || "",
+              gstin: s.clientGstin || "",
+            };
+          }
+        }
+      }
+      for (const ps of data.shopSales || []) {
+        if (
+          ps.customerName.trim().toLowerCase() === needle ||
+          (ps.customerBusinessName || "").trim().toLowerCase() === needle
+        ) {
+          if (ps.customerBusinessName || ps.customerPhone || ps.customerAddress || ps.customerGstin) {
+            return {
+              businessName: ps.customerBusinessName || "",
+              phone: ps.customerPhone && ps.customerPhone !== "+91 98000 00000" ? ps.customerPhone : "",
+              address: ps.customerAddress || "",
+              gstin: ps.customerGstin || "",
+            };
+          }
+        }
+      }
+      for (const ord of data.customerOrders || []) {
+        if (
+          ord.customerName.trim().toLowerCase() === needle ||
+          (ord.customerBusinessName || "").trim().toLowerCase() === needle
+        ) {
+          return {
+            businessName: ord.customerBusinessName || "",
+            phone: ord.customerPhone && ord.customerPhone !== "+91 98000 00000" ? ord.customerPhone : "",
+            address: ord.deliveryAddress && ord.deliveryAddress !== "Counter Pickup" ? ord.deliveryAddress : "",
+            gstin: ord.customerGstin || "",
+          };
+        }
+      }
+      return null;
+    },
+    [data.sales, data.shopSales, data.customerOrders]
+  );
+
   // Expense (Kharch) local modal state
   const [expTitle, setExpTitle] = React.useState("");
   const [expCategory, setExpCategory] = React.useState<string>(EXPENSE_CATEGORIES[2]);
@@ -488,21 +554,19 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
   const [supPoId, setSupPoId] = React.useState("");
   const [supPayAmt, setSupPayAmt] = React.useState("");
 
-  // Multi-item POS & Order Cart + Purchase Restock + Customer Udhar Collection
-  type ModalCartLine = { inventoryItemId: number; name: string; quantity: number; unit: string; unitPrice: number };
+  // Multi-item POS, Sale & Order Cart + Purchase Restock + Customer Udhar Collection
+  type ModalCartLine = BillCartLine;
   const [posCart, setPosCart] = React.useState<ModalCartLine[]>([]);
   const [orderCart, setOrderCart] = React.useState<ModalCartLine[]>([]);
+  const [saleCart, setSaleCart] = React.useState<ModalCartLine[]>([]);
+  const [salePickId, setSalePickId] = React.useState("");
+  const [salePickQty, setSalePickQty] = React.useState("");
   const [poRestockItemId, setPoRestockItemId] = React.useState("");
   const [poRestockQty, setPoRestockQty] = React.useState("");
   const [poAutoRestock, setPoAutoRestock] = React.useState(true);
   const [custPayName, setCustPayName] = React.useState("");
   const [custPayAmt, setCustPayAmt] = React.useState("");
   const [custPayMode, setCustPayMode] = React.useState<"UPI" | "CASH" | "BANK">("UPI");
-  const [quickListOpen, setQuickListOpen] = React.useState(false);
-  const [quickProdName, setQuickProdName] = React.useState("");
-  const [quickProdUnit, setQuickProdUnit] = React.useState("Pcs");
-  const [quickProdPrice, setQuickProdPrice] = React.useState("");
-  const [quickProdStock, setQuickProdStock] = React.useState("20");
   const [raBillType, setRaBillType] = React.useState<"tax_invoice" | "ra_bill" | "milestone" | "amc">("tax_invoice");
   const [raWorkDesc, setRaWorkDesc] = React.useState("");
   const [raRetentionPct, setRaRetentionPct] = React.useState("0");
@@ -600,15 +664,9 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
     }
     if (modalOpen === "pos_bill") {
       setPosCart([]);
-      setQuickListOpen(false);
-      setQuickProdName("");
-      setQuickProdPrice("");
     }
     if (modalOpen === "customer_order") {
       setOrderCart([]);
-      setQuickListOpen(false);
-      setQuickProdName("");
-      setQuickProdPrice("");
     }
     if (modalOpen === "purchase") {
       setPoRestockItemId("");
@@ -616,6 +674,9 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
       setPoAutoRestock(true);
     }
     if (modalOpen === "sale") {
+      setSaleCart([]);
+      setSalePickId("");
+      setSalePickQty("");
       setRaBillType("tax_invoice");
       setRaWorkDesc("");
       setRaRetentionPct("0");
@@ -1457,17 +1518,17 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
             </div>
             <form
               onSubmit={(e) =>
-                handleCreateSale(
-                  e,
-                  !isSimpleMode && data.businessProfile?.accountType !== "product_based"
+                handleCreateSale(e, {
+                  ...(!isSimpleMode && data.businessProfile?.accountType !== "product_based"
                     ? {
                         billType: raBillType,
                         workDescription: raWorkDesc.trim() || undefined,
                         retentionPct: Number(raRetentionPct) || 0,
                         tdsPct: Number(raTdsPct) || 0,
                       }
-                    : undefined
-                )
+                    : {}),
+                  ...(saleCart.length > 0 ? { lineItems: saleCart } : {}),
+                })
               }
               className="mt-4 space-y-3.5 text-xs"
             >
@@ -1502,50 +1563,182 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                 />
               </div>
 
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1.5">
+                    {isSimpleMode
+                      ? "Customer Name (Kharedar ka Naam)"
+                      : data.businessProfile?.accountType === "product_based"
+                      ? "Customer / Contact Name *"
+                      : "Client Contact Name *"}
+                  </label>
+                  <input
+                    type="text"
+                    list="dammerz-customer-list"
+                    required={!isSimpleMode}
+                    placeholder={
+                      isSimpleMode
+                        ? "Walk-In / e.g. Ramesh Verma"
+                        : data.businessProfile?.accountType === "product_based"
+                        ? "e.g. Ramesh Verma"
+                        : "e.g. Rajesh Gupta"
+                    }
+                    value={saleForm.clientName}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      const known = findKnownBuyer(val);
+                      setSaleForm((prev) => ({
+                        ...prev,
+                        clientName: val,
+                        clientBusinessName: prev.clientBusinessName || known?.businessName || "",
+                        clientPhone: prev.clientPhone || known?.phone || "",
+                        clientAddress: prev.clientAddress || known?.address || "",
+                        clientGstin: prev.clientGstin || known?.gstin || "",
+                      }));
+                    }}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1.5">
+                    {isSimpleMode ? "Buyer Phone (Mobile No)" : "Buyer Phone / WhatsApp"}
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="+91 98100 00000"
+                    value={saleForm.clientPhone}
+                    onChange={(e) => setSaleForm({ ...saleForm, clientPhone: e.target.value })}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
+                  />
+                </div>
+              </div>
+
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-bold text-slate-700">
+                    {isSimpleMode
+                      ? "Buyer Business & Address (Kharedar ki Dukaan aur Pata)"
+                      : "Billed To — Buyer Business, Address & GSTIN"}
+                  </span>
+                  <span className="text-[10px] text-slate-500">Shown on PDF Bill</span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block font-semibold text-slate-600 mb-1">
+                      {isSimpleMode ? "Buyer Business / Shop Name (Dukaan)" : "Buyer Business / Firm Name"}
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="e.g. Sharma Hardware & Traders"
+                      value={saleForm.clientBusinessName}
+                      onChange={(e) => setSaleForm({ ...saleForm, clientBusinessName: e.target.value })}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-slate-900"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-600 mb-1">
+                      {isSimpleMode ? "Buyer GSTIN (Agar party ka GST ho)" : "Buyer GSTIN (Optional for B2C)"}
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={15}
+                      placeholder="e.g. 07AABCU9603R1ZM"
+                      value={saleForm.clientGstin}
+                      onChange={(e) => setSaleForm({ ...saleForm, clientGstin: e.target.value.toUpperCase() })}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white uppercase font-mono focus:outline-none focus:ring-2 focus:ring-slate-900"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-600 mb-1">
+                    {isSimpleMode ? "Buyer Full Address (Kharedar ka Pata)" : "Buyer Billing / Delivery Address"}
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Plot 45, Main Market, Gurugram, Haryana - 122001"
+                    value={saleForm.clientAddress}
+                    onChange={(e) => setSaleForm({ ...saleForm, clientAddress: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-slate-900"
+                  />
+                </div>
+              </div>
+
+              {(data.inventory.length > 0 || Boolean(handleQuickAddProduct)) && (
+                <InlineBillProductPicker
+                  inventory={data.inventory}
+                  cart={saleCart}
+                  setCart={setSaleCart}
+                  selectedItemId={salePickId}
+                  qtyInput={salePickQty}
+                  onQuickAddProduct={handleQuickAddProduct}
+                  isSimpleMode={isSimpleMode}
+                  accent="blue"
+                  showToast={showToast}
+                  onSelectionPreview={(itemId, qStr, previewSummary, previewTotal) => {
+                    setSalePickId(itemId);
+                    setSalePickQty(qStr);
+                    if (previewSummary || previewTotal) {
+                      setSaleForm((prev) => ({
+                        ...prev,
+                        itemsSummary: previewSummary || prev.itemsSummary,
+                        amount: previewTotal || prev.amount,
+                      }));
+                    }
+                  }}
+                  onCartSynced={(summary, totalStr) => {
+                    setSalePickId("");
+                    setSalePickQty("");
+                    setSaleForm((prev) => ({
+                      ...prev,
+                      itemsSummary: summary,
+                      amount: totalStr,
+                    }));
+                  }}
+                />
+              )}
+
               <div>
                 <label className="block font-semibold text-slate-700 mb-1.5">
-                  {isSimpleMode
-                    ? "Customer Name (Leave blank for Walk-In)"
-                    : data.businessProfile?.accountType === "product_based"
-                    ? "Customer / Buyer Name *"
-                    : "Client Name *"}
+                  {isSimpleMode ? "Items / Work Details (Samaan ya Kaam)" : "Items / Service Description"}
                 </label>
                 <input
                   type="text"
-                  list="dammerz-customer-list"
-                  required={!isSimpleMode}
-                  placeholder={
-                    isSimpleMode
-                      ? "Walk-In Customer (or enter name)"
-                      : data.businessProfile?.accountType === "product_based"
-                      ? "e.g. Sharma Hardware & Traders"
-                      : "e.g. Apex Infratech Group"
-                  }
-                  value={saleForm.clientName}
-                  onChange={(e) => setSaleForm({ ...saleForm, clientName: e.target.value })}
+                  placeholder="e.g. 40 Bags UltraTech Cement + 200 Kg TMT Bars"
+                  value={saleForm.itemsSummary}
+                  onChange={(e) => setSaleForm({ ...saleForm, itemsSummary: e.target.value })}
                   className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1.5">
-                    {isSimpleMode ? "Sale Amount (₹) *" : "Base Amount (INR) *"}
+                    {isSimpleMode ? "Bill Amount (₹) *" : "Base Amount (INR) *"}
                   </label>
                   <input
                     type="number"
                     required
-                    placeholder={isSimpleMode ? "e.g. 2500" : "e.g. 1000000"}
+                    placeholder={isSimpleMode ? "e.g. 2500" : "e.g. 100000"}
                     value={saleForm.amount}
                     onChange={(e) => setSaleForm({ ...saleForm, amount: e.target.value })}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
                   />
-                  {saleForm.amount && !isSimpleMode && (
-                    <span className="text-[10px] text-slate-500 mt-1 block">
-                      + 18% GST (₹{Math.round(Number(saleForm.amount) * 0.18).toLocaleString("en-IN")}) ={" "}
-                      <b>₹{Math.round(Number(saleForm.amount) * 1.18).toLocaleString("en-IN")}</b>
-                    </span>
-                  )}
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1.5">
+                    {isSimpleMode ? "GST Tax % (Agar lagana ho)" : "GST Slab (%)"}
+                  </label>
+                  <ModernSelect
+                    value={saleForm.gstRatePct || (isSimpleMode ? "0" : "18")}
+                    onChange={(e) => setSaleForm({ ...saleForm, gstRatePct: e.target.value })}
+                    className="w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-slate-900 font-semibold"
+                  >
+                    <option value="0">{isSimpleMode ? "0% (Bina GST / Memo)" : "0% (Exempt / Non-GST)"}</option>
+                    <option value="5">5% GST (2.5% + 2.5%)</option>
+                    <option value="12">12% GST (6% + 6%)</option>
+                    <option value="18">18% GST (9% + 9%)</option>
+                    <option value="28">28% GST (14% + 14%)</option>
+                  </ModernSelect>
                 </div>
                 <CustomSelect
                   label="Payment Status"
@@ -1558,6 +1751,22 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                   ]}
                 />
               </div>
+
+              {saleForm.amount && (() => {
+                const rate = Number(saleForm.gstRatePct !== "" ? saleForm.gstRatePct : isSimpleMode ? "0" : "18") || 0;
+                const base = Number(saleForm.amount) || 0;
+                const gst = rate > 0 ? Math.round((base * rate) / 100) : 0;
+                return (
+                  <div className="px-3 py-2 rounded-xl bg-blue-50/70 border border-blue-200 text-[11px] flex items-center justify-between text-blue-950">
+                    <span>
+                      Base ₹{base.toLocaleString("en-IN")} + {rate}% GST (₹{gst.toLocaleString("en-IN")})
+                    </span>
+                    <span className="font-extrabold">
+                      Bill Total: ₹{(base + gst).toLocaleString("en-IN")}
+                    </span>
+                  </div>
+                );
+              })()}
 
               <div>
                 <label className="block font-semibold text-slate-700 mb-1.5">Due Date</label>
@@ -2776,10 +2985,10 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="block font-semibold text-slate-700 mb-1.5">Weather / Shift</label>
-                    <select
+                    <ModernSelect
                       value={dprForm.weather}
                       onChange={(e) => setDprForm({ ...dprForm, weather: e.target.value })}
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-slate-900"
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white"
                     >
                       <option value="Clear / 28°C">Clear / 28°C</option>
                       <option value="Sunny / Hot (36°C)">Sunny / Hot (36°C)</option>
@@ -2787,7 +2996,7 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                       <option value="Light Rain / Wet">Light Rain / Wet</option>
                       <option value="Heavy Rain / Halted">Heavy Rain / Halted</option>
                       <option value="Night Shift">Night Shift</option>
-                    </select>
+                    </ModernSelect>
                   </div>
                   <div>
                     <label className="block font-semibold text-slate-700 mb-1.5">Logged By (Engineer)</label>
@@ -3106,9 +3315,20 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                     required
                     type="text"
                     list="dammerz-customer-list"
-                    placeholder="e.g. Gupta Traders / Walk-in"
+                    placeholder="e.g. Suresh Gupta"
                     value={orderForm.customerName}
-                    onChange={(e) => setOrderForm({ ...orderForm, customerName: e.target.value })}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      const known = findKnownBuyer(val);
+                      setOrderForm((prev) => ({
+                        ...prev,
+                        customerName: val,
+                        customerBusinessName: prev.customerBusinessName || known?.businessName || "",
+                        customerPhone: prev.customerPhone || known?.phone || "",
+                        deliveryAddress: prev.deliveryAddress || known?.address || "",
+                        customerGstin: prev.customerGstin || known?.gstin || "",
+                      }));
+                    }}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
                   />
                 </div>
@@ -3124,6 +3344,32 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                 </div>
               </div>
 
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    {isSimpleMode ? "Buyer Business / Shop Name (Dukaan)" : "Buyer Business / Firm Name"}
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="Optional for personal orders"
+                    value={orderForm.customerBusinessName}
+                    onChange={(e) => setOrderForm({ ...orderForm, customerBusinessName: e.target.value })}
+                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Buyer GSTIN (Optional)</label>
+                  <input
+                    type="text"
+                    maxLength={15}
+                    placeholder="07AABCU9603R1ZM"
+                    value={orderForm.customerGstin}
+                    onChange={(e) => setOrderForm({ ...orderForm, customerGstin: e.target.value.toUpperCase() })}
+                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 uppercase font-mono focus:outline-none focus:ring-2 focus:ring-slate-900"
+                  />
+                </div>
+              </div>
+
               <div>
                 <label className="block font-semibold text-slate-700 mb-1">Delivery Address / Site Drop</label>
                 <input
@@ -3135,241 +3381,49 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                 />
               </div>
 
-              {(data.inventory.length > 0 || (Boolean(handleQuickAddProduct) && data.businessProfile?.accountType === "product_based")) && (
-                <div className="p-3 rounded-xl bg-indigo-50/60 border border-indigo-200 space-y-2">
-                  <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-800">
-                      {data.inventory.length > 0
-                        ? "Add Products from Listing (Multi-Item Cart)"
-                        : "Product Listing (Optional — Add New Product)"}
-                    </span>
-                    <div className="flex items-center gap-2.5">
-                      {handleQuickAddProduct && (
-                        <button
-                          type="button"
-                          onClick={() => setQuickListOpen((v) => !v)}
-                          className="text-[11px] font-bold text-indigo-700 hover:underline"
-                        >
-                          {quickListOpen ? "Close Quick Add" : "+ Quick List Product"}
-                        </button>
-                      )}
-                      {data.inventory.length > 0 && (
-                        <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-indigo-900 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={orderForm.deductStock}
-                            onChange={(e) => setOrderForm({ ...orderForm, deductStock: e.target.checked })}
-                            className="rounded border-indigo-300"
-                          />
-                          <span>Deduct stock</span>
-                        </label>
-                      )}
-                    </div>
-                  </div>
-                  {quickListOpen && handleQuickAddProduct && (
-                    <div className="p-2.5 rounded-lg bg-white border border-indigo-200 grid grid-cols-12 gap-1.5 items-center">
-                      <input
-                        type="text"
-                        placeholder="New Product Name *"
-                        value={quickProdName}
-                        onChange={(e) => setQuickProdName(e.target.value)}
-                        className="col-span-5 px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-medium"
-                      />
-                      <input
-                        type="text"
-                        placeholder="Unit"
-                        value={quickProdUnit}
-                        onChange={(e) => setQuickProdUnit(e.target.value)}
-                        className="col-span-2 px-2 py-1.5 rounded-lg border border-slate-200 text-xs"
-                      />
-                      <input
-                        type="number"
-                        placeholder="Rate ₹"
-                        value={quickProdPrice}
-                        onChange={(e) => setQuickProdPrice(e.target.value)}
-                        className="col-span-2 px-2 py-1.5 rounded-lg border border-slate-200 text-xs font-bold"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (!quickProdName.trim()) {
-                            showToast("Enter new product name first.");
-                            return;
-                          }
-                          const created = handleQuickAddProduct({
-                            name: quickProdName.trim(),
-                            category: "General Store",
-                            unit: quickProdUnit.trim() || "Pcs",
-                            unitCost: Number(quickProdPrice) || 0,
-                            currentStock: Number(quickProdStock) || 20,
-                          });
-                          if (created) {
-                            setOrderCart((prev) => {
-                              const nextCart = [
-                                ...prev,
-                                {
-                                  inventoryItemId: created.id,
-                                  name: created.name,
-                                  quantity: 1,
-                                  unit: created.unit,
-                                  unitPrice: created.unitCost,
-                                },
-                              ];
-                              setOrderForm((f) => ({
-                                ...f,
-                                inventoryItemId: "",
-                                quantity: "",
-                                itemsSummary: nextCart.map((c) => `${c.quantity} ${c.unit} ${c.name}`).join(" + "),
-                                totalAmount: String(Math.round(nextCart.reduce((s, c) => s + c.quantity * c.unitPrice, 0))),
-                              }));
-                              return nextCart;
-                            });
-                            setQuickProdName("");
-                            setQuickProdPrice("");
-                            setQuickListOpen(false);
-                          }
-                        }}
-                        className="col-span-3 px-2 py-1.5 rounded-lg bg-indigo-600 text-white font-bold text-[11px] hover:bg-indigo-700"
-                      >
-                        + Save &amp; Add
-                      </button>
-                    </div>
-                  )}
-                  {data.inventory.length > 0 && (
-                    <div className="grid grid-cols-12 gap-2">
-                      <div className="col-span-7">
-                        <ModernSelect
-                          value={orderForm.inventoryItemId}
-                          onChange={(e) => {
-                            const itemId = e.target.value;
-                            const picked = data.inventory.find((i) => String(i.id) === itemId);
-                            const q = Number(orderForm.quantity) || 1;
-                            setOrderForm((prev) => ({
-                              ...prev,
-                              inventoryItemId: itemId,
-                              quantity: picked ? String(q) : "",
-                              itemsSummary:
-                                orderCart.length === 0 && picked
-                                  ? `${q} ${picked.unit} ${picked.name}`
-                                  : prev.itemsSummary,
-                              totalAmount:
-                                orderCart.length === 0 && picked
-                                  ? String(Math.round(q * picked.unitCost))
-                                  : prev.totalAmount,
-                            }));
-                          }}
-                          className="w-full px-3 py-2 rounded-xl border border-indigo-200 bg-white text-xs font-semibold focus:outline-none"
-                        >
-                          <option value="">-- Pick Product from Catalog --</option>
-                          {data.inventory.map((item) => (
-                            <option key={item.id} value={String(item.id)}>
-                              {item.name} ({item.currentStock} {item.unit} • ₹{item.unitCost})
-                            </option>
-                          ))}
-                        </ModernSelect>
-                      </div>
-                      <input
-                        type="number"
-                        min="1"
-                        placeholder="Qty"
-                        value={orderForm.quantity}
-                        onChange={(e) => {
-                          const qStr = e.target.value;
-                          const q = Number(qStr) || 0;
-                          const picked = data.inventory.find((i) => String(i.id) === orderForm.inventoryItemId);
-                          setOrderForm((prev) => ({
-                            ...prev,
-                            quantity: qStr,
-                            itemsSummary:
-                              orderCart.length === 0 && picked && q > 0
-                                ? `${q} ${picked.unit} ${picked.name}`
-                                : prev.itemsSummary,
-                            totalAmount:
-                              orderCart.length === 0 && picked && q > 0
-                                ? String(Math.round(q * picked.unitCost))
-                                : prev.totalAmount,
-                          }));
-                        }}
-                        className="col-span-2 px-2.5 py-2 rounded-xl border border-indigo-200 bg-white text-xs font-bold focus:outline-none"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const picked = data.inventory.find((i) => String(i.id) === orderForm.inventoryItemId);
-                          const q = Math.max(1, Number(orderForm.quantity) || 1);
-                          if (!picked) {
-                            showToast("Select a product first.");
-                            return;
-                          }
-                          setOrderCart((prev) => {
-                            const existing = prev.find((c) => c.inventoryItemId === picked.id);
-                            const nextCart = existing
-                              ? prev.map((c) =>
-                                  c.inventoryItemId === picked.id ? { ...c, quantity: c.quantity + q } : c
-                                )
-                              : [
-                                  ...prev,
-                                  {
-                                    inventoryItemId: picked.id,
-                                    name: picked.name,
-                                    quantity: q,
-                                    unit: picked.unit,
-                                    unitPrice: picked.unitCost,
-                                  },
-                                ];
-                            setOrderForm((f) => ({
-                              ...f,
-                              inventoryItemId: "",
-                              quantity: "",
-                              itemsSummary: nextCart.map((c) => `${c.quantity} ${c.unit} ${c.name}`).join(" + "),
-                              totalAmount: String(Math.round(nextCart.reduce((s, c) => s + c.quantity * c.unitPrice, 0))),
-                            }));
-                            return nextCart;
-                          });
-                        }}
-                        className="col-span-3 px-2.5 py-2 rounded-xl bg-indigo-600 text-white font-bold hover:bg-indigo-700 flex items-center justify-center gap-1"
-                      >
-                        <Plus className="w-3.5 h-3.5" /> Add
-                      </button>
-                    </div>
-                  )}
-                  {orderCart.length > 0 && (
-                    <div className="space-y-1.5 pt-1">
-                      {orderCart.map((c) => (
-                        <div
-                          key={c.inventoryItemId}
-                          className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-white border border-indigo-100 text-[11px]"
-                        >
-                          <span className="font-semibold text-slate-800 truncate pr-2">
-                            {c.quantity} {c.unit} × {c.name}
-                          </span>
-                          <div className="flex items-center gap-2 shrink-0">
-                            <span className="font-bold text-indigo-700">
-                              ₹{Math.round(c.quantity * c.unitPrice).toLocaleString("en-IN")}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const next = orderCart.filter((x) => x.inventoryItemId !== c.inventoryItemId);
-                                setOrderCart(next);
-                                setOrderForm((f) => ({
-                                  ...f,
-                                  itemsSummary: next.map((x) => `${x.quantity} ${x.unit} ${x.name}`).join(" + "),
-                                  totalAmount: next.length
-                                    ? String(Math.round(next.reduce((s, x) => s + x.quantity * x.unitPrice, 0)))
-                                    : "",
-                                }));
-                              }}
-                              className="text-slate-400 hover:text-red-600"
-                            >
-                              <X className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
+              {(data.inventory.length > 0 || Boolean(handleQuickAddProduct)) && (
+                <InlineBillProductPicker
+                  inventory={data.inventory}
+                  cart={orderCart}
+                  setCart={setOrderCart}
+                  selectedItemId={orderForm.inventoryItemId}
+                  qtyInput={orderForm.quantity}
+                  onQuickAddProduct={handleQuickAddProduct}
+                  isSimpleMode={isSimpleMode}
+                  accent="indigo"
+                  showToast={showToast}
+                  rightHeaderSlot={
+                    data.inventory.length > 0 ? (
+                      <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-indigo-900 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={orderForm.deductStock}
+                          onChange={(e) => setOrderForm({ ...orderForm, deductStock: e.target.checked })}
+                          className="rounded border-indigo-300"
+                        />
+                        <span>Deduct stock</span>
+                      </label>
+                    ) : null
+                  }
+                  onSelectionPreview={(itemId, qStr, previewSummary, previewTotal) => {
+                    setOrderForm((prev) => ({
+                      ...prev,
+                      inventoryItemId: itemId,
+                      quantity: qStr,
+                      itemsSummary: previewSummary || prev.itemsSummary,
+                      totalAmount: previewTotal || prev.totalAmount,
+                    }));
+                  }}
+                  onCartSynced={(summary, totalStr) => {
+                    setOrderForm((prev) => ({
+                      ...prev,
+                      inventoryItemId: "",
+                      quantity: "",
+                      itemsSummary: summary,
+                      totalAmount: totalStr,
+                    }));
+                  }}
+                />
               )}
 
               <div>
@@ -3489,18 +3543,33 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Customer Name</label>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    {isSimpleMode ? "Customer Name (Kharedar)" : "Customer / Contact Name"}
+                  </label>
                   <input
                     type="text"
                     list="dammerz-customer-list"
                     placeholder="e.g. Walk-In / Rajesh Kumar"
                     value={posForm.customerName}
-                    onChange={(e) => setPosForm({ ...posForm, customerName: e.target.value })}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      const known = findKnownBuyer(val);
+                      setPosForm((prev) => ({
+                        ...prev,
+                        customerName: val,
+                        customerBusinessName: prev.customerBusinessName || known?.businessName || "",
+                        customerPhone: prev.customerPhone || known?.phone || "",
+                        customerAddress: prev.customerAddress || known?.address || "",
+                        customerGstin: prev.customerGstin || known?.gstin || "",
+                      }));
+                    }}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Customer Phone</label>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    {isSimpleMode ? "Buyer Phone (Mobile)" : "Customer Phone"}
+                  </label>
                   <input
                     type="text"
                     placeholder="+91 98100 00000"
@@ -3510,229 +3579,80 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                   />
                 </div>
               </div>
-              {/* Multi-Item Stock-Linked POS Cart + Inline Quick Product Listing */}
-              {(data.inventory.length > 0 || (Boolean(handleQuickAddProduct) && data.businessProfile?.accountType === "product_based")) && (
-                <div className="p-3 rounded-xl bg-emerald-50/60 border border-emerald-200 space-y-2">
-                  <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-800">
-                      {data.inventory.length > 0
-                        ? "Pick Products from Listing (Auto-calculates & deducts)"
-                        : "Product Listing (Optional — Quick Add Product)"}
-                    </span>
-                    {handleQuickAddProduct && (
-                      <button
-                        type="button"
-                        onClick={() => setQuickListOpen((v) => !v)}
-                        className="text-[11px] font-bold text-emerald-700 hover:underline"
-                      >
-                        {quickListOpen ? "Close Quick Add" : "+ Quick List Product"}
-                      </button>
-                    )}
-                  </div>
-                  {quickListOpen && handleQuickAddProduct && (
-                    <div className="p-2.5 rounded-lg bg-white border border-emerald-200 grid grid-cols-12 gap-1.5 items-center">
-                      <input
-                        type="text"
-                        placeholder="New Product Name *"
-                        value={quickProdName}
-                        onChange={(e) => setQuickProdName(e.target.value)}
-                        className="col-span-5 px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-medium"
-                      />
-                      <input
-                        type="text"
-                        placeholder="Unit"
-                        value={quickProdUnit}
-                        onChange={(e) => setQuickProdUnit(e.target.value)}
-                        className="col-span-2 px-2 py-1.5 rounded-lg border border-slate-200 text-xs"
-                      />
-                      <input
-                        type="number"
-                        placeholder="Rate ₹"
-                        value={quickProdPrice}
-                        onChange={(e) => setQuickProdPrice(e.target.value)}
-                        className="col-span-2 px-2 py-1.5 rounded-lg border border-slate-200 text-xs font-bold"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (!quickProdName.trim()) {
-                            showToast("Enter new product name first.");
-                            return;
-                          }
-                          const created = handleQuickAddProduct({
-                            name: quickProdName.trim(),
-                            category: "General Store",
-                            unit: quickProdUnit.trim() || "Pcs",
-                            unitCost: Number(quickProdPrice) || 0,
-                            currentStock: Number(quickProdStock) || 20,
-                          });
-                          if (created) {
-                            setPosCart((prev) => {
-                              const nextCart = [
-                                ...prev,
-                                {
-                                  inventoryItemId: created.id,
-                                  name: created.name,
-                                  quantity: 1,
-                                  unit: created.unit,
-                                  unitPrice: created.unitCost,
-                                },
-                              ];
-                              setPosForm((f) => ({
-                                ...f,
-                                inventoryItemId: "",
-                                quantity: "",
-                                itemsSummary: nextCart.map((c) => `${c.quantity} ${c.unit} ${c.name}`).join(" + "),
-                                totalAmount: String(Math.round(nextCart.reduce((s, c) => s + c.quantity * c.unitPrice, 0))),
-                              }));
-                              return nextCart;
-                            });
-                            setQuickProdName("");
-                            setQuickProdPrice("");
-                            setQuickListOpen(false);
-                          }
-                        }}
-                        className="col-span-3 px-2 py-1.5 rounded-lg bg-emerald-600 text-white font-bold text-[11px] hover:bg-emerald-700"
-                      >
-                        + Save &amp; Add
-                      </button>
-                    </div>
-                  )}
-                  {data.inventory.length > 0 && (
-                    <div className="grid grid-cols-12 gap-2">
-                      <div className="col-span-7">
-                        <ModernSelect
-                          value={posForm.inventoryItemId}
-                          onChange={(e) => {
-                            const itemId = e.target.value;
-                            const picked = data.inventory.find((i) => String(i.id) === itemId);
-                            const q = Number(posForm.quantity) || 1;
-                            setPosForm((prev) => ({
-                              ...prev,
-                              inventoryItemId: itemId,
-                              quantity: picked ? String(q) : "",
-                              itemsSummary:
-                                posCart.length === 0 && picked
-                                  ? `${q} ${picked.unit} ${picked.name}`
-                                  : prev.itemsSummary,
-                              totalAmount:
-                                posCart.length === 0 && picked
-                                  ? String(Math.round(q * picked.unitCost))
-                                  : prev.totalAmount,
-                            }));
-                          }}
-                          className="w-full px-3 py-2 rounded-xl border border-emerald-200 bg-white text-xs font-semibold focus:outline-none"
-                        >
-                          <option value="">-- Pick Product from Catalog --</option>
-                          {data.inventory.map((item) => (
-                            <option key={item.id} value={String(item.id)}>
-                              {item.name} ({item.currentStock} {item.unit} • ₹{item.unitCost})
-                            </option>
-                          ))}
-                        </ModernSelect>
-                      </div>
-                      <input
-                        type="number"
-                        min="1"
-                        placeholder="Qty"
-                        value={posForm.quantity}
-                        onChange={(e) => {
-                          const qStr = e.target.value;
-                          const q = Number(qStr) || 0;
-                          const picked = data.inventory.find((i) => String(i.id) === posForm.inventoryItemId);
-                          setPosForm((prev) => ({
-                            ...prev,
-                            quantity: qStr,
-                            itemsSummary:
-                              posCart.length === 0 && picked && q > 0
-                                ? `${q} ${picked.unit} ${picked.name}`
-                                : prev.itemsSummary,
-                            totalAmount:
-                              posCart.length === 0 && picked && q > 0
-                                ? String(Math.round(q * picked.unitCost))
-                                : prev.totalAmount,
-                          }));
-                        }}
-                        className="col-span-2 px-2.5 py-2 rounded-xl border border-emerald-200 bg-white text-xs font-bold focus:outline-none"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const picked = data.inventory.find((i) => String(i.id) === posForm.inventoryItemId);
-                          const q = Math.max(1, Number(posForm.quantity) || 1);
-                          if (!picked) {
-                            showToast("Select a product first.");
-                            return;
-                          }
-                          setPosCart((prev) => {
-                            const existing = prev.find((c) => c.inventoryItemId === picked.id);
-                            const nextCart = existing
-                              ? prev.map((c) =>
-                                  c.inventoryItemId === picked.id ? { ...c, quantity: c.quantity + q } : c
-                                )
-                              : [
-                                  ...prev,
-                                  {
-                                    inventoryItemId: picked.id,
-                                    name: picked.name,
-                                    quantity: q,
-                                    unit: picked.unit,
-                                    unitPrice: picked.unitCost,
-                                  },
-                                ];
-                            setPosForm((f) => ({
-                              ...f,
-                              inventoryItemId: "",
-                              quantity: "",
-                              itemsSummary: nextCart.map((c) => `${c.quantity} ${c.unit} ${c.name}`).join(" + "),
-                              totalAmount: String(Math.round(nextCart.reduce((s, c) => s + c.quantity * c.unitPrice, 0))),
-                            }));
-                            return nextCart;
-                          });
-                        }}
-                        className="col-span-3 px-2.5 py-2 rounded-xl bg-emerald-600 text-white font-bold hover:bg-emerald-700 flex items-center justify-center gap-1"
-                      >
-                        <Plus className="w-3.5 h-3.5" /> Add
-                      </button>
-                    </div>
-                  )}
-                  {posCart.length > 0 && (
-                    <div className="space-y-1.5 pt-1">
-                      {posCart.map((c) => (
-                        <div
-                          key={c.inventoryItemId}
-                          className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-white border border-emerald-100 text-[11px]"
-                        >
-                          <span className="font-semibold text-slate-800 truncate pr-2">
-                            {c.quantity} {c.unit} × {c.name}
-                          </span>
-                          <div className="flex items-center gap-2 shrink-0">
-                            <span className="font-bold text-emerald-700">
-                              ₹{Math.round(c.quantity * c.unitPrice).toLocaleString("en-IN")}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const next = posCart.filter((x) => x.inventoryItemId !== c.inventoryItemId);
-                                setPosCart(next);
-                                setPosForm((f) => ({
-                                  ...f,
-                                  itemsSummary: next.map((x) => `${x.quantity} ${x.unit} ${x.name}`).join(" + "),
-                                  totalAmount: next.length
-                                    ? String(Math.round(next.reduce((s, x) => s + x.quantity * x.unitPrice, 0)))
-                                    : "",
-                                }));
-                              }}
-                              className="text-slate-400 hover:text-red-600"
-                            >
-                              <X className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
+
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-bold text-slate-700">
+                    {isSimpleMode
+                      ? "Buyer Business, Address & GSTIN (Kharedar Details)"
+                      : "Buyer / B2B Party Details (Shown on Printed Bill)"}
+                  </span>
+                  <span className="text-[10px] text-slate-500">Optional for Walk-In</span>
                 </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <input
+                    type="text"
+                    placeholder={
+                      isSimpleMode
+                        ? "Buyer Business / Shop Name (Dukaan)"
+                        : "Buyer Business / Firm Name"
+                    }
+                    value={posForm.customerBusinessName}
+                    onChange={(e) => setPosForm({ ...posForm, customerBusinessName: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-slate-900"
+                  />
+                  <input
+                    type="text"
+                    maxLength={15}
+                    placeholder={isSimpleMode ? "Buyer GSTIN (Agar party ka ho)" : "Buyer GSTIN (15-digit)"}
+                    value={posForm.customerGstin}
+                    onChange={(e) => setPosForm({ ...posForm, customerGstin: e.target.value.toUpperCase() })}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white uppercase font-mono focus:outline-none focus:ring-2 focus:ring-slate-900"
+                  />
+                </div>
+                <input
+                  type="text"
+                  placeholder={
+                    isSimpleMode
+                      ? "Buyer Full Address (Kharedar ka Pata & Pincode)"
+                      : "Buyer Billing / Delivery Address"
+                  }
+                  value={posForm.customerAddress}
+                  onChange={(e) => setPosForm({ ...posForm, customerAddress: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-slate-900"
+                />
+              </div>
+              {/* Multi-Item Stock-Linked POS Cart + Inline Quick Product Listing */}
+              {(data.inventory.length > 0 || Boolean(handleQuickAddProduct)) && (
+                <InlineBillProductPicker
+                  inventory={data.inventory}
+                  cart={posCart}
+                  setCart={setPosCart}
+                  selectedItemId={posForm.inventoryItemId}
+                  qtyInput={posForm.quantity}
+                  onQuickAddProduct={handleQuickAddProduct}
+                  isSimpleMode={isSimpleMode}
+                  accent="emerald"
+                  showToast={showToast}
+                  onSelectionPreview={(itemId, qStr, previewSummary, previewTotal) => {
+                    setPosForm((prev) => ({
+                      ...prev,
+                      inventoryItemId: itemId,
+                      quantity: qStr,
+                      itemsSummary: previewSummary || prev.itemsSummary,
+                      totalAmount: previewTotal || prev.totalAmount,
+                    }));
+                  }}
+                  onCartSynced={(summary, totalStr) => {
+                    setPosForm((prev) => ({
+                      ...prev,
+                      inventoryItemId: "",
+                      quantity: "",
+                      itemsSummary: summary,
+                      totalAmount: totalStr,
+                    }));
+                  }}
+                />
               )}
               <div>
                 <label className="block font-semibold text-slate-700 mb-1">Items Summary *</label>
@@ -3745,23 +3665,39 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                   className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
                 />
               </div>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">Payment Mode</label>
                   <ModernSelect
                     value={posForm.paymentMode}
                     onChange={(e) => setPosForm({ ...posForm, paymentMode: e.target.value as "UPI" | "CASH" | "CARD" | "CREDIT" })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-slate-900"
+                    className="w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-slate-900"
                   >
-                    <option value="UPI">UPI (GPay / PhonePe / Paytm)</option>
+                    <option value="UPI">UPI (GPay / PhonePe)</option>
                     <option value="CASH">Cash Counter</option>
-                    <option value="CARD">Card / POS Machine</option>
-                    <option value="CREDIT">{isSimpleMode ? "Credit Ledger (Khata)" : "Credit Account"}</option>
+                    <option value="CARD">Card / POS</option>
+                    <option value="CREDIT">{isSimpleMode ? "Credit (Udhar)" : "Credit Account"}</option>
                   </ModernSelect>
                 </div>
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">
-                    {isSimpleMode ? "Total Bill Amount (₹) *" : "Total Bill Amount (Incl. 18% GST) *"}
+                    {isSimpleMode ? "GST Slab (Agar ho)" : "GST Included (%)"}
+                  </label>
+                  <ModernSelect
+                    value={posForm.gstRatePct || (isSimpleMode ? "0" : "18")}
+                    onChange={(e) => setPosForm({ ...posForm, gstRatePct: e.target.value })}
+                    className="w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-slate-900 font-semibold"
+                  >
+                    <option value="0">{isSimpleMode ? "0% (No GST)" : "0% Non-GST"}</option>
+                    <option value="5">5% GST</option>
+                    <option value="12">12% GST</option>
+                    <option value="18">18% GST</option>
+                    <option value="28">28% GST</option>
+                  </ModernSelect>
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    {isSimpleMode ? "Total Bill (₹) *" : "Total Amount (₹) *"}
                   </label>
                   <input
                     required
@@ -4159,21 +4095,54 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
             </div>
             <div className="mt-4 p-4 border border-dashed border-slate-300 rounded-xl bg-slate-50/50 font-mono text-xs text-slate-800 space-y-3">
               <div className="text-center border-b border-dashed border-slate-300 pb-3">
-                <div className="font-extrabold text-sm text-slate-950 uppercase">{selectedShopBillForPrint.shopName}</div>
-                <div className="text-[11px] text-slate-500">
+                <div className="font-extrabold text-sm text-slate-950 uppercase">
+                  {data.businessProfile?.companyName || selectedShopBillForPrint.shopName}
+                </div>
+                {selectedShopBillForPrint.shopName !== data.businessProfile?.companyName && (
+                  <div className="text-[10px] text-slate-600 font-semibold">
+                    Branch: {selectedShopBillForPrint.shopName}
+                  </div>
+                )}
+                {(data.businessProfile?.address || data.businessProfile?.city) && (
+                  <div className="text-[10px] text-slate-500 mt-0.5">
+                    {[data.businessProfile?.address, data.businessProfile?.city, data.businessProfile?.state]
+                      .filter(Boolean)
+                      .join(", ")}
+                  </div>
+                )}
+                <div className="text-[11px] text-slate-600 font-bold mt-1">
                   {selectedShopBillForPrint.taxGst > 0 ? "TAX INVOICE / COUNTER POS BILL" : "COUNTER POS BILL / CASH MEMO"}
                 </div>
                 {data.businessProfile?.gstin && (
-                  <div className="text-[10px] text-slate-500 mt-0.5">GSTIN: {data.businessProfile.gstin}</div>
+                  <div className="text-[10px] text-slate-700 font-bold mt-0.5">
+                    Seller GSTIN: {data.businessProfile.gstin}
+                  </div>
                 )}
               </div>
               <div className="flex justify-between text-[11px]">
                 <span>Bill No: <strong>{selectedShopBillForPrint.billNumber}</strong></span>
                 <span>Date: {selectedShopBillForPrint.date}</span>
               </div>
-              <div className="text-[11px]">
-                <div>Customer: <strong>{selectedShopBillForPrint.customerName}</strong></div>
+              <div className="p-2.5 rounded-lg bg-white border border-slate-200 text-[11px] space-y-0.5">
+                <div className="text-[10px] font-bold uppercase text-slate-400">Billed To (Kharedar):</div>
+                {selectedShopBillForPrint.customerBusinessName && (
+                  <div className="font-extrabold text-slate-950 uppercase">
+                    {selectedShopBillForPrint.customerBusinessName}
+                  </div>
+                )}
+                <div>
+                  {selectedShopBillForPrint.customerBusinessName ? "Contact: " : "Customer: "}
+                  <strong>{selectedShopBillForPrint.customerName}</strong>
+                </div>
+                {selectedShopBillForPrint.customerAddress && (
+                  <div className="text-slate-600">Addr: {selectedShopBillForPrint.customerAddress}</div>
+                )}
                 <div>Phone: {selectedShopBillForPrint.customerPhone}</div>
+                {selectedShopBillForPrint.customerGstin && (
+                  <div className="font-bold text-slate-900">
+                    Buyer GSTIN: {selectedShopBillForPrint.customerGstin}
+                  </div>
+                )}
               </div>
               <div className="border-t border-b border-dashed border-slate-300 py-2.5">
                 <div className="font-bold text-slate-900 mb-1">Items Description:</div>
@@ -4195,18 +4164,25 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                 )}
               </div>
               <div className="space-y-1 text-[11px]">
-                {selectedShopBillForPrint.taxGst > 0 && (
-                  <>
-                    <div className="flex justify-between">
-                      <span>Taxable Value:</span>
-                      <span>₹{(selectedShopBillForPrint.totalAmount - selectedShopBillForPrint.taxGst).toLocaleString("en-IN")}</span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span>CGST (9%) + SGST (9%):</span>
-                      <span>₹{selectedShopBillForPrint.taxGst.toLocaleString("en-IN")}</span>
-                    </div>
-                  </>
-                )}
+                {selectedShopBillForPrint.taxGst > 0 && (() => {
+                  const taxable = selectedShopBillForPrint.totalAmount - selectedShopBillForPrint.taxGst;
+                  const ratePct =
+                    selectedShopBillForPrint.gstRatePct ||
+                    (taxable > 0 ? Math.round((selectedShopBillForPrint.taxGst / taxable) * 100) : 18);
+                  const half = ratePct / 2;
+                  return (
+                    <>
+                      <div className="flex justify-between">
+                        <span>Taxable Value:</span>
+                        <span>₹{taxable.toLocaleString("en-IN")}</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span>CGST ({half}%) + SGST ({half}%):</span>
+                        <span>₹{selectedShopBillForPrint.taxGst.toLocaleString("en-IN")}</span>
+                      </div>
+                    </>
+                  );
+                })()}
                 <div className="flex justify-between text-sm font-extrabold text-slate-950 border-t border-slate-300 pt-1.5 mt-1">
                   <span>NET PAYABLE:</span>
                   <span>₹{selectedShopBillForPrint.totalAmount.toLocaleString("en-IN")}</span>
@@ -4241,12 +4217,20 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                 const statusWord = selectedShopBillForPrint.paymentMode === "CREDIT" ? "Credit / Udhar" : `Paid (${selectedShopBillForPrint.paymentMode})`;
                 const gstLine =
                   selectedShopBillForPrint.taxGst > 0
-                    ? `\nGST (18%): ₹${selectedShopBillForPrint.taxGst.toLocaleString("en-IN")}`
+                    ? `\nGST: ₹${selectedShopBillForPrint.taxGst.toLocaleString("en-IN")}`
                     : "";
+                const buyerLines = [
+                  selectedShopBillForPrint.customerBusinessName ? `Buyer Firm: ${selectedShopBillForPrint.customerBusinessName}` : "",
+                  `Customer: ${selectedShopBillForPrint.customerName}`,
+                  selectedShopBillForPrint.customerAddress ? `Address: ${selectedShopBillForPrint.customerAddress}` : "",
+                  selectedShopBillForPrint.customerGstin ? `Buyer GSTIN: ${selectedShopBillForPrint.customerGstin}` : "",
+                ]
+                  .filter(Boolean)
+                  .join("\n");
                 return (
                   <a
                     href={`https://wa.me/${waPhone}?text=${encodeURIComponent(
-                      `*${selectedShopBillForPrint.shopName}*\nBill No: ${selectedShopBillForPrint.billNumber}\nDate: ${selectedShopBillForPrint.date}\nItems: ${selectedShopBillForPrint.itemsSummary}${gstLine}\n*Total (${statusWord}): ₹${selectedShopBillForPrint.totalAmount.toLocaleString("en-IN")}*\nThank you for your business!`
+                      `*${data.businessProfile?.companyName || selectedShopBillForPrint.shopName}*\nBill No: ${selectedShopBillForPrint.billNumber}\nDate: ${selectedShopBillForPrint.date}\n${buyerLines}\nItems: ${selectedShopBillForPrint.itemsSummary}${gstLine}\n*Total (${statusWord}): ₹${selectedShopBillForPrint.totalAmount.toLocaleString("en-IN")}*\nThank you for your business!`
                     )}`}
                     target="_blank"
                     rel="noopener noreferrer"
@@ -4285,7 +4269,7 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                   <label className="block font-semibold text-slate-700 mb-1">
                     Prefill from Onboarded Employee (Optional)
                   </label>
-                  <select
+                  <ModernSelect
                     value={userStaffPickId}
                     onChange={(e) => {
                       const id = e.target.value;
@@ -4319,7 +4303,7 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                         {st.name} ({st.trade} · {st.siteName})
                       </option>
                     ))}
-                  </select>
+                  </ModernSelect>
                 </div>
               )}
               <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-medium">
@@ -4673,6 +4657,18 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                     className="w-full px-3 py-2 rounded-xl border border-slate-200"
                   />
                 </div>
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Shop / Office Full Address (Printed on Bills)
+                </label>
+                <input
+                  type="text"
+                  placeholder="e.g. Plot 12, Industrial Area Phase 2, Near Main Chowk"
+                  value={profileDraft.address || ""}
+                  onChange={(e) => setProfileDraft({ ...profileDraft, address: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                />
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
@@ -5183,7 +5179,7 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                 </div>
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">Paid Via</label>
-                  <select
+                  <ModernSelect
                     value={expPayMode}
                     onChange={(e) => setExpPayMode(e.target.value as "CASH" | "UPI" | "BANK")}
                     className="w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-white font-semibold"
@@ -5191,7 +5187,7 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                     <option value="CASH">Cash</option>
                     <option value="UPI">UPI</option>
                     <option value="BANK">Bank Transfer</option>
-                  </select>
+                  </ModernSelect>
                 </div>
               </div>
               <div className="grid grid-cols-2 gap-3">
@@ -5209,7 +5205,7 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                     {data.businessProfile?.accountType === "product_based" ? "Branch / Shop" : "Assign to Site / Project"}
                   </label>
                   {data.businessProfile?.accountType !== "product_based" && data.sites.length > 0 ? (
-                    <select
+                    <ModernSelect
                       value={expBranchName}
                       onChange={(e) => setExpBranchName(e.target.value)}
                       className="w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-white font-semibold"
@@ -5220,9 +5216,9 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                           {s.name} ({s.code})
                         </option>
                       ))}
-                    </select>
+                    </ModernSelect>
                   ) : data.businessProfile?.accountType === "product_based" && (data.shops || []).length > 0 ? (
-                    <select
+                    <ModernSelect
                       value={expBranchName}
                       onChange={(e) => setExpBranchName(e.target.value)}
                       className="w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-white font-semibold"
@@ -5233,7 +5229,7 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                           {sh.name} ({sh.code})
                         </option>
                       ))}
-                    </select>
+                    </ModernSelect>
                   ) : (
                     <input
                       type="text"
@@ -5314,7 +5310,7 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                 <div className="grid grid-cols-3 gap-3">
                   <div className="col-span-2">
                     <label className="block font-semibold text-slate-700 mb-1">Pick Item (Optional)</label>
-                    <select
+                    <ModernSelect
                       value={quoteItemId}
                       onChange={(e) => {
                         const val = e.target.value;
@@ -5334,7 +5330,7 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                           {i.name} (₹{i.unitCost}/{i.unit})
                         </option>
                       ))}
-                    </select>
+                    </ModernSelect>
                   </div>
                   <div>
                     <label className="block font-semibold text-slate-700 mb-1">Qty</label>
@@ -5472,7 +5468,7 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
               <div className="grid grid-cols-3 gap-3">
                 <div className="col-span-2">
                   <label className="block font-semibold text-slate-700 mb-1">Stock Item *</label>
-                  <select
+                  <ModernSelect
                     required
                     value={retItemId || String(data.inventory[0]?.id || "")}
                     onChange={(e) => {
@@ -5493,7 +5489,7 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                         </option>
                       ))
                     )}
-                  </select>
+                  </ModernSelect>
                 </div>
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">Qty *</label>
@@ -5577,7 +5573,7 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
             <form onSubmit={handleSaveSupplierPayment} className="mt-4 space-y-3.5 text-xs">
               <div>
                 <label className="block font-semibold text-slate-700 mb-1">Pending Supplier Bill *</label>
-                <select
+                <ModernSelect
                   required
                   value={supPoId}
                   onChange={(e) => {
@@ -5604,7 +5600,7 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                         );
                       })
                   )}
-                </select>
+                </ModernSelect>
               </div>
 
               {(() => {
@@ -5713,7 +5709,7 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
             >
               <div>
                 <label className="block font-semibold text-slate-700 mb-1">Customer with Pending Due *</label>
-                <select
+                <ModernSelect
                   required
                   value={custPayName}
                   onChange={(e) => {
@@ -5738,7 +5734,7 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                         ))}
                     </>
                   )}
-                </select>
+                </ModernSelect>
               </div>
 
               {(() => {
@@ -5779,7 +5775,7 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                 </div>
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">Received Via</label>
-                  <select
+                  <ModernSelect
                     value={custPayMode}
                     onChange={(e) => setCustPayMode(e.target.value as "UPI" | "CASH" | "BANK")}
                     className="w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-white font-semibold"
@@ -5787,7 +5783,7 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                     <option value="UPI">UPI (GPay / PhonePe)</option>
                     <option value="CASH">Cash Counter</option>
                     <option value="BANK">Bank Transfer / Cheque</option>
-                  </select>
+                  </ModernSelect>
                 </div>
               </div>
 

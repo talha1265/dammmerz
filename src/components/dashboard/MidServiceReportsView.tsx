@@ -25,6 +25,7 @@ import {
 import { MockState } from "@/lib/data/mock-db";
 import { DashboardModalKey, DashboardViewKey } from "@/components/dashboard/DashboardModals";
 import { DashboardAnalyticsCharts } from "@/components/dashboard/DashboardAnalyticsCharts";
+import { ModernSelect } from "@/components/ui/select";
 
 export interface MidServiceReportsViewProps {
   data: MockState;
@@ -626,7 +627,7 @@ export const MidServiceReportsView: React.FC<MidServiceReportsViewProps> = ({
                 onSubmit={handleCreateTdsRecord}
                 className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 grid sm:grid-cols-2 gap-2.5 text-xs"
               >
-                <select
+                <ModernSelect
                   value={tdsForm.section}
                   onChange={(e) => {
                     const sec = e.target.value as "194C" | "194J" | "194I";
@@ -636,12 +637,12 @@ export const MidServiceReportsView: React.FC<MidServiceReportsViewProps> = ({
                       tdsRatePct: sec === "194C" ? "2" : "10",
                     }));
                   }}
-                  className="px-3 py-2 rounded-lg border border-slate-200 bg-white font-semibold"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white font-semibold"
                 >
                   <option value="194C">Sec 194C — Subcontractor (2%)</option>
                   <option value="194J">Sec 194J — Professional Fees (10%)</option>
                   <option value="194I">Sec 194I — Equipment / Rent (10%)</option>
-                </select>
+                </ModernSelect>
                 <input
                   type="text"
                   required
@@ -790,9 +791,10 @@ export const MidServiceReportsView: React.FC<MidServiceReportsViewProps> = ({
                     className="pl-8 pr-3 py-1.5 rounded-xl border border-slate-200 text-xs"
                   />
                 </div>
-                <select
+                <ModernSelect
                   value={expCategory}
                   onChange={(e) => setExpCategory(e.target.value)}
+                  containerClassName="w-auto"
                   className="px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold"
                 >
                   <option value="all">All Categories</option>
@@ -801,7 +803,7 @@ export const MidServiceReportsView: React.FC<MidServiceReportsViewProps> = ({
                       {c}
                     </option>
                   ))}
-                </select>
+                </ModernSelect>
                 <button
                   type="button"
                   onClick={() => setModalOpen("expense")}
@@ -897,7 +899,7 @@ export const MidServiceReportsView: React.FC<MidServiceReportsViewProps> = ({
                 onSubmit={handleCreateVoucher}
                 className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 grid sm:grid-cols-2 gap-2.5 text-xs"
               >
-                <select
+                <ModernSelect
                   value={voucherForm.type}
                   onChange={(e) =>
                     setVoucherForm((p) => ({
@@ -905,14 +907,14 @@ export const MidServiceReportsView: React.FC<MidServiceReportsViewProps> = ({
                       type: e.target.value as MidServiceReportsViewProps["voucherForm"]["type"],
                     }))
                   }
-                  className="px-3 py-2 rounded-lg border border-slate-200 bg-white font-semibold capitalize"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white font-semibold capitalize"
                 >
                   <option value="journal">Journal Voucher</option>
                   <option value="payment">Payment Voucher</option>
                   <option value="receipt">Receipt Voucher</option>
                   <option value="purchase">Purchase Entry</option>
                   <option value="sales">Sales Entry</option>
-                </select>
+                </ModernSelect>
                 <input
                   type="number"
                   required

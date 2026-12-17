@@ -79,6 +79,7 @@ import { MetaAdGenerationResult } from "@/lib/agents/meta-ads";
 import type { AgenticCopilotPlan, AgenticActionItem } from "@/app/api/ai/agentic-copilot/route";
 import { CustomSelect, ModernSelect } from "@/components/ui/select";
 import { SUBSCRIPTION_PLANS } from "@/lib/payu/plans";
+import { PayuBillingModal } from "@/components/dashboard/PayuBillingModal";
 import { applyApprovalToState, computeStockStatus } from "@/lib/crm/approvals";
 import {
   exportDayBookCsv,
@@ -147,6 +148,8 @@ function DashboardContent() {
   const [loginError, setLoginError] = useState("");
   const [showLoginPassword, setShowLoginPassword] = useState(false);
   const [googleSignupToken, setGoogleSignupToken] = useState("");
+  const [bannerDismissed, setBannerDismissed] = useState(false);
+  const [payuBillingOpen, setPayuBillingOpen] = useState(false);
   const [regForm, setRegForm] = useState({
     companyName: "",
     ownerName: "",
@@ -271,6 +274,7 @@ function DashboardContent() {
             localStorage.setItem("dammerz_crm_state", JSON.stringify(merged));
             localStorage.setItem("dammerz_business_profile", JSON.stringify(merged.businessProfile));
             sessionStorage.removeItem("dammerz_pending_checkout_profile");
+            sessionStorage.removeItem("dammerz_pending_checkout_txnid");
           } catch { }
         } else if (!cancelled && paymentSuccess) {
           try {
@@ -285,6 +289,7 @@ function DashboardContent() {
               localStorage.setItem("dammerz_crm_state", JSON.stringify(nextState));
               if (resolvedWs) localStorage.setItem("dammerz_workspace_id", resolvedWs);
               sessionStorage.removeItem("dammerz_pending_checkout_profile");
+              sessionStorage.removeItem("dammerz_pending_checkout_txnid");
             }
           } catch { }
         }
@@ -579,7 +584,11 @@ function DashboardContent() {
   const [posForm, setPosForm] = useState({
     shopId: "",
     customerName: "",
+    customerBusinessName: "",
     customerPhone: "",
+    customerAddress: "",
+    customerGstin: "",
+    gstRatePct: "",
     inventoryItemId: "",
     quantity: "",
     itemsSummary: "",
@@ -590,7 +599,9 @@ function DashboardContent() {
   const [orderForm, setOrderForm] = useState({
     shopId: "",
     customerName: "",
+    customerBusinessName: "",
     customerPhone: "",
+    customerGstin: "",
     deliveryAddress: "",
     inventoryItemId: "",
     quantity: "",
@@ -1177,6 +1188,12 @@ function DashboardContent() {
     siteId: "",
     invoiceNumber: "",
     clientName: "",
+    clientBusinessName: "",
+    clientPhone: "",
+    clientAddress: "",
+    clientGstin: "",
+    itemsSummary: "",
+    gstRatePct: "",
     amount: "",
     paymentStatus: "unpaid" as "paid" | "partial" | "unpaid",
     dueDate: "",
@@ -2538,13 +2555,16 @@ function DashboardContent() {
       workDescription?: string;
       retentionPct?: number;
       tdsPct?: number;
+      lineItems?: Array<{ inventoryItemId: number; name: string; quantity: number; unit: string; unitPrice: number }>;
     }
   ) => {
     e.preventDefault();
     if (!saleForm.amount) return;
     const isProduct = data.businessProfile?.accountType === "product_based";
     const amt = Number(saleForm.amount) || 0;
-    const tax = isSimpleMode ? 0 : Math.round(amt * 0.18);
+    const effectiveGstRate =
+      saleForm.gstRatePct !== "" ? Number(saleForm.gstRatePct) || 0 : isSimpleMode ? 0 : 18;
+    const tax = effectiveGstRate > 0 ? Math.round((amt * effectiveGstRate) / 100) : 0;
     const sId = Number(saleForm.siteId) || (isProduct ? data.shops?.[0]?.id : data.sites[0]?.id) || 1;
     const targetLoc = isProduct
       ? (data.shops || []).find((s) => s.id === sId)
@@ -2554,12 +2574,33 @@ function DashboardContent() {
     const retentionHeld = raOpts?.retentionPct && raOpts.retentionPct > 0 ? Math.round((amt * raOpts.retentionPct) / 100) : undefined;
     const tdsDeducted = raOpts?.tdsPct && raOpts.tdsPct > 0 ? Math.round((amt * raOpts.tdsPct) / 100) : undefined;
 
+    const cleanBiz = saleForm.clientBusinessName.trim();
+    const cleanPhone = saleForm.clientPhone.trim();
+    const cleanAddr = saleForm.clientAddress.trim();
+    const cleanGstin = saleForm.clientGstin.trim().toUpperCase();
+    const cleanDesc = saleForm.itemsSummary.trim();
+    const lineItems = raOpts?.lineItems && raOpts.lineItems.length > 0 ? raOpts.lineItems : undefined;
+
+    const deductMap = new Map<number, number>();
+    if (lineItems) {
+      for (const li of lineItems) {
+        deductMap.set(li.inventoryItemId, (deductMap.get(li.inventoryItemId) || 0) + li.quantity);
+      }
+    }
+
     const newSale: MockState["sales"][number] = {
       id: Date.now(),
       siteId: sId,
       siteName: targetLoc?.name || (isProduct ? "Main Shop" : "Main Site"),
       invoiceNumber: invNo,
-      clientName: saleForm.clientName.trim() || "Walk-In Customer",
+      clientName: saleForm.clientName.trim() || cleanBiz || "Walk-In Customer",
+      ...(cleanBiz ? { clientBusinessName: cleanBiz } : {}),
+      ...(cleanPhone ? { clientPhone: cleanPhone } : {}),
+      ...(cleanAddr ? { clientAddress: cleanAddr } : {}),
+      ...(cleanGstin ? { clientGstin: cleanGstin } : {}),
+      ...(cleanDesc ? { itemsSummary: cleanDesc } : {}),
+      ...(lineItems ? { lineItems } : {}),
+      gstRatePct: effectiveGstRate,
       ...(raOpts?.billType ? { billType: raOpts.billType } : {}),
       ...(raOpts?.workDescription ? { workDescription: raOpts.workDescription } : {}),
       amount: amt,
@@ -2573,10 +2614,36 @@ function DashboardContent() {
     updateStateAndPersist((prev) => ({
       ...prev,
       sales: [newSale, ...prev.sales],
+      inventory:
+        deductMap.size > 0
+          ? prev.inventory.map((item) => {
+              const qtyOut = deductMap.get(item.id);
+              if (!qtyOut) return item;
+              const nextQty = Math.max(0, item.currentStock - qtyOut);
+              return {
+                ...item,
+                currentStock: nextQty,
+                status: computeStockStatus(nextQty, item.minThreshold),
+              };
+            })
+          : prev.inventory,
     }));
-    setSaleForm({ siteId: "", invoiceNumber: "", clientName: "", amount: "", paymentStatus: "unpaid", dueDate: "" });
+    setSaleForm({
+      siteId: "",
+      invoiceNumber: "",
+      clientName: "",
+      clientBusinessName: "",
+      clientPhone: "",
+      clientAddress: "",
+      clientGstin: "",
+      itemsSummary: "",
+      gstRatePct: "",
+      amount: "",
+      paymentStatus: "unpaid",
+      dueDate: "",
+    });
     setModalOpen("none");
-    triggerMotionConfirm("saved", "SALE RECORDED", `${invNo} (₹${newSale.totalAmount.toLocaleString("en-IN")}) saved`);
+    triggerMotionConfirm("saved", "BILL SAVED", `${invNo} (₹${newSale.totalAmount.toLocaleString("en-IN")}) created`);
   };
 
   const handleCreatePurchase = (
@@ -3691,9 +3758,14 @@ function DashboardContent() {
       (data.shops || []).find((s) => s.id === sId) ||
       (data.warehouses || []).find((w) => w.id === sId);
     const total = Number(posForm.totalAmount) || 0;
-    const tax = isSimpleMode ? 0 : Math.round(total * (18 / 118));
+    const effectiveGstRate =
+      posForm.gstRatePct !== "" ? Number(posForm.gstRatePct) || 0 : isSimpleMode ? 0 : 18;
+    const tax = effectiveGstRate > 0 ? Math.round(total * (effectiveGstRate / (100 + effectiveGstRate))) : 0;
     const billNo = `POS-${new Date().toISOString().slice(0, 7).replace("-", "")}-${Math.floor(1000 + Math.random() * 9000)}`;
-    const custName = posForm.customerName.trim() || "Walk-In Customer (Nakad)";
+    const cleanBiz = posForm.customerBusinessName.trim();
+    const custName = posForm.customerName.trim() || cleanBiz || "Walk-In Customer (Nakad)";
+    const cleanAddr = posForm.customerAddress.trim();
+    const cleanGstin = posForm.customerGstin.trim().toUpperCase();
     const soldItemId = Number(posForm.inventoryItemId || 0);
     const soldQty = Number(posForm.quantity || 0);
 
@@ -3738,7 +3810,11 @@ function DashboardContent() {
       shopName: targetShop?.name || data.businessProfile?.companyName || "Main Shop",
       billNumber: billNo,
       customerName: custName,
-      customerPhone: posForm.customerPhone || "+91 98000 00000",
+      ...(cleanBiz ? { customerBusinessName: cleanBiz } : {}),
+      customerPhone: posForm.customerPhone.trim() || "+91 98000 00000",
+      ...(cleanAddr ? { customerAddress: cleanAddr } : {}),
+      ...(cleanGstin ? { customerGstin: cleanGstin } : {}),
+      gstRatePct: effectiveGstRate,
       itemsSummary: posForm.itemsSummary || "Counter retail sale",
       lineItems: effectiveLines.length > 0 ? effectiveLines : undefined,
       paymentMode: posForm.paymentMode,
@@ -3772,7 +3848,11 @@ function DashboardContent() {
     setPosForm({
       shopId: "",
       customerName: "",
+      customerBusinessName: "",
       customerPhone: "",
+      customerAddress: "",
+      customerGstin: "",
+      gstRatePct: "",
       inventoryItemId: "",
       quantity: "",
       itemsSummary: "",
@@ -3840,13 +3920,17 @@ function DashboardContent() {
       }
     }
 
+    const cleanOrderBiz = orderForm.customerBusinessName.trim();
+    const cleanOrderGstin = orderForm.customerGstin.trim().toUpperCase();
     const newOrder = {
       id: Date.now(),
       orderNumber: orderNo,
       shopId: locId,
       shopName: targetLoc?.name || data.businessProfile?.companyName || "Main Store",
       customerName: orderForm.customerName.trim(),
+      ...(cleanOrderBiz ? { customerBusinessName: cleanOrderBiz } : {}),
       customerPhone: orderForm.customerPhone.trim() || "+91 98000 00000",
+      ...(cleanOrderGstin ? { customerGstin: cleanOrderGstin } : {}),
       deliveryAddress: orderForm.deliveryAddress.trim() || "Counter Pickup",
       itemsSummary: orderForm.itemsSummary.trim(),
       inventoryItemId: effectiveLines.length === 1 ? effectiveLines[0].inventoryItemId : itemId > 0 ? itemId : undefined,
@@ -3885,7 +3969,9 @@ function DashboardContent() {
     setOrderForm({
       shopId: "",
       customerName: "",
+      customerBusinessName: "",
       customerPhone: "",
+      customerGstin: "",
       deliveryAddress: "",
       inventoryItemId: "",
       quantity: "",
@@ -3941,7 +4027,8 @@ function DashboardContent() {
   const handleConvertOrderToSale = (orderId: number) => {
     const order = (data.customerOrders || []).find((o) => o.id === orderId);
     if (!order || order.convertedToInvoice) return;
-    const tax = isSimpleMode ? 0 : Math.round(order.totalAmount * (18 / 118));
+    const gstRate = isSimpleMode && !order.customerGstin ? 0 : 18;
+    const tax = gstRate > 0 ? Math.round(order.totalAmount * (gstRate / (100 + gstRate))) : 0;
     const invNo = `INV-${order.orderNumber.replace("ORD-", "")}`;
     const newSale = {
       id: Date.now(),
@@ -3949,6 +4036,12 @@ function DashboardContent() {
       siteName: order.shopName,
       invoiceNumber: invNo,
       clientName: order.customerName,
+      ...(order.customerBusinessName ? { clientBusinessName: order.customerBusinessName } : {}),
+      ...(order.customerPhone ? { clientPhone: order.customerPhone } : {}),
+      ...(order.deliveryAddress && order.deliveryAddress !== "Counter Pickup" ? { clientAddress: order.deliveryAddress } : {}),
+      ...(order.customerGstin ? { clientGstin: order.customerGstin } : {}),
+      ...(order.itemsSummary ? { itemsSummary: order.itemsSummary } : {}),
+      gstRatePct: gstRate,
       amount: order.totalAmount - tax,
       taxGst: tax,
       totalAmount: order.totalAmount,
@@ -4563,15 +4656,53 @@ function DashboardContent() {
   return (
     <div className="min-h-screen md:h-screen md:overflow-hidden bg-[#FBFBFC] text-slate-900 flex flex-col antialiased">
       {/* Payment Success Banner if routed from PayU */}
-      {paymentSuccess && (
+      {paymentSuccess && !bannerDismissed && (
         <div className="shrink-0 bg-emerald-600 text-white px-4 py-2.5 text-xs font-semibold flex items-center justify-between shadow-sm">
           <div className="flex items-center justify-between gap-2 max-w-7xl mx-auto w-full">
             <div className="flex items-center gap-2">
               <CheckCircle2 className="w-4 h-4 text-emerald-200 shrink-0" />
               <span>
-                <b>PayU Payment Confirmed!</b> Your subscription ({tierParam || "Selected Plan"}) is now ACTIVE
+                <b>PayU Payment Confirmed!</b> Your subscription (
+                {SUBSCRIPTION_PLANS.find((p) => p.tierKey === tierParam)?.name || tierParam || "Selected Plan"}) is now ACTIVE
                 {txnIdParam ? ` (Txn: ${txnIdParam})` : ""}.
               </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setBannerDismissed(true)}
+              className="p-1 rounded hover:bg-emerald-700/70 text-emerald-100 shrink-0"
+              aria-label="Dismiss payment confirmation"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Pending Payment Guard Banner when owner signed in before completing PayU */}
+      {workspaceId !== "default" && data.businessProfile?.paymentStatus === "pending" && (
+        <div className="shrink-0 bg-amber-50 border-b border-amber-200 text-amber-950 px-4 py-2 text-xs font-medium">
+          <div className="max-w-7xl mx-auto w-full flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+              <span>
+                <b>Subscription Payment Pending:</b> Complete your PayU payment to activate your workspace billing &amp; receipts.
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setPayuBillingOpen(true)}
+                className="px-2.5 py-1 rounded-lg border border-amber-300 bg-white hover:bg-amber-100/70 text-amber-900 font-semibold text-[11px]"
+              >
+                Already Paid? Verify Status
+              </button>
+              <Link
+                href={`/checkout?tier=${encodeURIComponent(data.businessProfile?.subscriptionTier || "tier2_6999")}&workspace=${encodeURIComponent(workspaceId)}`}
+                className="px-3 py-1 rounded-lg bg-slate-900 text-white hover:bg-slate-800 font-bold text-[11px]"
+              >
+                Complete PayU Payment →
+              </Link>
             </div>
           </div>
         </div>
@@ -5334,9 +5465,23 @@ function DashboardContent() {
                     ₹{activeTier.priceInr.toLocaleString("en-IN")}/mo •{" "}
                     {data.businessProfile?.paymentStatus === "pending" ? "Awaiting PayU payment" : "CRM Unlocked"}
                   </p>
-                  <Link href={`/checkout?tier=${activeTier.tierKey}`} className="text-[11px] text-blue-600 hover:underline font-medium block mt-1">
-                    Manage PayU Billing →
-                  </Link>
+                  <div className="flex items-center justify-between gap-2 mt-1.5">
+                    <Link
+                      href={`/checkout?tier=${activeTier.tierKey}${workspaceId && workspaceId !== "default" ? `&workspace=${encodeURIComponent(workspaceId)}` : ""}`}
+                      className="text-[11px] text-blue-600 hover:underline font-medium"
+                    >
+                      Manage PayU Billing →
+                    </Link>
+                    {workspaceId !== "default" && (
+                      <button
+                        type="button"
+                        onClick={() => setPayuBillingOpen(true)}
+                        className="text-[11px] font-semibold text-slate-600 hover:text-slate-900 underline"
+                      >
+                        Receipts
+                      </button>
+                    )}
+                  </div>
                 </div>
               );
             })()}
@@ -6460,7 +6605,7 @@ function DashboardContent() {
                                 {site.code}
                               </span>
                               <div className="flex items-center gap-1.5">
-                                <select
+                                <ModernSelect
                                   value={site.status}
                                   onChange={(e) =>
                                     handleUpdateSiteProgress(
@@ -6469,13 +6614,15 @@ function DashboardContent() {
                                       e.target.value as MockState["sites"][number]["status"]
                                     )
                                   }
-                                  className="text-[11px] px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 font-bold border border-emerald-200 capitalize focus:outline-none"
+                                  searchable={false}
+                                  containerClassName="w-auto"
+                                  className="text-[11px] px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-800 font-bold border border-emerald-200 capitalize"
                                 >
                                   <option value="planning">Planning</option>
                                   <option value="in_progress">In Progress</option>
                                   <option value="on_hold">On Hold</option>
                                   <option value="completed">Completed</option>
-                                </select>
+                                </ModernSelect>
                                 {userRole === "owner" && (
                                   <button
                                     type="button"
@@ -6617,10 +6764,11 @@ function DashboardContent() {
                     onSubmit={handleCreateSiteVariation}
                     className="grid grid-cols-2 sm:grid-cols-12 gap-2.5 p-3 rounded-xl bg-slate-50 border border-slate-200/80 text-xs"
                   >
-                    <select
+                    <ModernSelect
                       value={varSiteId || String(activeServiceSite?.id || data.sites[0]?.id || "")}
                       onChange={(e) => setVarSiteId(e.target.value)}
-                      className="col-span-1 sm:col-span-3 px-2.5 py-2 rounded-xl border border-slate-200 bg-white font-semibold"
+                      containerClassName="col-span-1 sm:col-span-3"
+                      className="w-full px-2.5 py-2 rounded-xl border border-slate-200 bg-white font-semibold"
                     >
                       {data.sites.length === 0 ? (
                         <option value="1">Main Site</option>
@@ -6631,15 +6779,17 @@ function DashboardContent() {
                           </option>
                         ))
                       )}
-                    </select>
-                    <select
+                    </ModernSelect>
+                    <ModernSelect
                       value={varKind}
                       onChange={(e) => setVarKind(e.target.value as "extra_work" | "snag_task")}
-                      className="col-span-1 sm:col-span-2 px-2.5 py-2 rounded-xl border border-slate-200 bg-white font-semibold"
+                      searchable={false}
+                      containerClassName="col-span-1 sm:col-span-2"
+                      className="w-full px-2.5 py-2 rounded-xl border border-slate-200 bg-white font-semibold"
                     >
                       <option value="extra_work">{isSimpleMode ? "Extra Work (Badlav)" : "Billable Extra Work"}</option>
                       <option value="snag_task">{isSimpleMode ? "Snag / Visit (Baki)" : "Snag / Punch Item"}</option>
-                    </select>
+                    </ModernSelect>
                     <input
                       type="text"
                       required
@@ -6984,7 +7134,17 @@ function DashboardContent() {
                           <tr key={s.id} className="hover:bg-slate-50/70 transition">
                             <td className="px-5 py-4 font-mono font-bold text-slate-900">{s.billNumber}</td>
                             <td className="px-5 py-4 font-semibold text-slate-900">{s.shopName}</td>
-                            <td className="px-5 py-4">{s.customerName} ({s.customerPhone})</td>
+                            <td className="px-5 py-4">
+                              <div className="font-semibold text-slate-900">{s.customerBusinessName || s.customerName}</div>
+                              <div className="text-[11px] text-slate-500">
+                                {s.customerBusinessName ? `${s.customerName} • ` : ""}{s.customerPhone}
+                              </div>
+                              {s.customerGstin && (
+                                <span className="inline-block mt-0.5 text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700">
+                                  GSTIN: {s.customerGstin}
+                                </span>
+                              )}
+                            </td>
                             <td className="px-5 py-4 text-slate-600">{s.itemsSummary}</td>
                             <td className="px-5 py-4">
                               <span className="px-2 py-0.5 rounded font-mono font-bold text-[11px] bg-slate-100 text-slate-800">
@@ -8884,7 +9044,7 @@ function DashboardContent() {
                               <p className="text-xs text-slate-500 mt-1 font-medium">🏛️ {tender.authority}</p>
                             </div>
                             <div className="flex items-center gap-1.5 shrink-0">
-                              <select
+                              <ModernSelect
                                 value={tender.status}
                                 onChange={(e) =>
                                   handleUpdateTenderStatus(
@@ -8892,14 +9052,16 @@ function DashboardContent() {
                                     e.target.value as MockState["tenders"][number]["status"]
                                   )
                                 }
-                                className="text-xs px-2.5 py-1 rounded-full bg-blue-50 text-blue-700 font-bold border border-blue-200 capitalize focus:outline-none"
+                                searchable={false}
+                                containerClassName="w-auto"
+                                className="text-xs px-2.5 py-1 rounded-full bg-blue-50 text-blue-700 font-bold border border-blue-200 capitalize"
                               >
                                 <option value="draft">Draft</option>
                                 <option value="submitted">Submitted</option>
                                 <option value="technical_eval">Tech Eval</option>
                                 <option value="awarded">Awarded</option>
                                 <option value="rejected">Rejected</option>
-                              </select>
+                              </ModernSelect>
                               {userRole === "owner" && (
                                 <button
                                   type="button"
@@ -9472,6 +9634,33 @@ function DashboardContent() {
         selectedCustomerForPay={selectedCustomerForPay}
         handleReceiveCustomerPayment={handleReceiveCustomerPayment}
         handleQuickAddProduct={handleQuickAddProduct}
+      />
+
+      <PayuBillingModal
+        open={payuBillingOpen}
+        onClose={() => setPayuBillingOpen(false)}
+        workspaceId={workspaceId}
+        currentTierKey={data.businessProfile?.subscriptionTier}
+        paymentStatus={data.businessProfile?.paymentStatus}
+        onVerifiedRefresh={() => {
+          fetch(`/api/crm/state?workspace=${encodeURIComponent(workspaceId)}`, {
+            cache: "no-store",
+            credentials: "include",
+          })
+            .then((r) => (r.ok ? r.json() : null))
+            .then((json) => {
+              if (json?.syncedFromDb && json.state) {
+                const merged = { ...initialMockState, ...json.state };
+                dataRef.current = merged;
+                setData(merged);
+                try {
+                  localStorage.setItem("dammerz_crm_state", JSON.stringify(merged));
+                  localStorage.setItem("dammerz_business_profile", JSON.stringify(merged.businessProfile));
+                } catch { }
+              }
+            })
+            .catch(() => { });
+        }}
       />
     </div>
   );

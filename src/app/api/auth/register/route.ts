@@ -11,8 +11,10 @@ import {
 } from "@/lib/data/mock-db";
 import { findWorkspaceByEmail, saveWorkspaceState } from "@/lib/db/workspace-store";
 import {
+  CHECKOUT_RESUME_COOKIE_NAME,
   SESSION_COOKIE_NAME,
   hashPassword,
+  signCheckoutResumeToken,
   signSessionToken,
   verifyGoogleSignupToken,
   verifyPassword,
@@ -110,13 +112,28 @@ export async function POST(req: NextRequest) {
             { status: 500 }
           );
         }
-        return NextResponse.json({
+        const isHttps =
+          req.nextUrl.protocol === "https:" ||
+          req.headers.get("x-forwarded-proto") === "https";
+        const resumeToken = signCheckoutResumeToken({
+          workspaceId: existing.workspaceId,
+          email,
+        });
+        const retryRes = NextResponse.json({
           success: true,
           workspaceId: existing.workspaceId,
           pendingPayment: true,
           user: { ...existingOwner, password: "" },
           state: refreshedState,
         });
+        retryRes.cookies.set(CHECKOUT_RESUME_COOKIE_NAME, resumeToken, {
+          httpOnly: true,
+          sameSite: "lax",
+          secure: isHttps,
+          path: "/",
+          maxAge: 60 * 60 * 2,
+        });
+        return retryRes;
       }
 
       return NextResponse.json(
@@ -199,15 +216,32 @@ export async function POST(req: NextRequest) {
       password: "",
     };
 
-    // During Checkout, defer login session until PayU webhook confirms payment
+    const isHttps =
+      req.nextUrl.protocol === "https:" ||
+      req.headers.get("x-forwarded-proto") === "https";
+
+    // During Checkout, defer login session until PayU webhook confirms payment,
+    // but issue a signed checkout-resume cookie so retries after UPI/NetBanking redirects preserve form state.
     if (body.pendingPayment) {
-      return NextResponse.json({
+      const resumeToken = signCheckoutResumeToken({
+        workspaceId,
+        email,
+      });
+      const pendingRes = NextResponse.json({
         success: true,
         workspaceId,
         pendingPayment: true,
         user: safeUser,
         state: newState,
       });
+      pendingRes.cookies.set(CHECKOUT_RESUME_COOKIE_NAME, resumeToken, {
+        httpOnly: true,
+        sameSite: "lax",
+        secure: isHttps,
+        path: "/",
+        maxAge: 60 * 60 * 2,
+      });
+      return pendingRes;
     }
 
     const token = signSessionToken({
@@ -218,10 +252,6 @@ export async function POST(req: NextRequest) {
       assignedSite: ownerUser.assignedSite,
       workspaceId,
     });
-
-    const isHttps =
-      req.nextUrl.protocol === "https:" ||
-      req.headers.get("x-forwarded-proto") === "https";
 
     const res = NextResponse.json({
       success: true,

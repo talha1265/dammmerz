@@ -24,6 +24,7 @@ import {
 } from "lucide-react";
 import { MockState, UserRole, getSaleCollectibleDue } from "@/lib/data/mock-db";
 import { DashboardModalKey } from "@/components/dashboard/DashboardModals";
+import { ModernSelect } from "@/components/ui/select";
 
 export interface TenderUpdatePatch {
   title: string;
@@ -435,15 +436,17 @@ export const MidServiceTendersView: React.FC<MidServiceTendersViewProps> = ({
               ))}
             </div>
 
-            <select
+            <ModernSelect
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
+              searchable={false}
+              containerClassName="w-auto"
               className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white text-slate-800 font-semibold"
             >
               <option value="deadline">Sort: Deadline Soonest</option>
               <option value="value">Sort: Highest Tender Value</option>
               <option value="stage">Sort: Awarded &amp; Pipeline First</option>
-            </select>
+            </ModernSelect>
           </div>
         )}
       </div>
@@ -524,19 +527,21 @@ export const MidServiceTendersView: React.FC<MidServiceTendersViewProps> = ({
                           </p>
                         </div>
 
-                        <select
+                        <ModernSelect
                           value={tender.status}
                           onChange={(e) =>
                             handleUpdateTenderStatus(tender.id, e.target.value as MockState["tenders"][number]["status"])
                           }
-                          className={`text-[11px] px-2.5 py-1 rounded-full font-bold border capitalize shrink-0 cursor-pointer ${stageMeta.cls}`}
+                          searchable={false}
+                          containerClassName="w-auto shrink-0"
+                          className={`text-[11px] px-2.5 py-1 rounded-full font-bold border capitalize ${stageMeta.cls}`}
                         >
                           <option value="draft">Draft</option>
                           <option value="submitted">Submitted</option>
                           <option value="technical_eval">Tech Eval</option>
                           <option value="awarded">Awarded</option>
                           <option value="rejected">Rejected</option>
-                        </select>
+                        </ModernSelect>
                       </div>
 
                       <div className="grid grid-cols-3 gap-2 p-3 rounded-xl bg-slate-50 text-xs">
@@ -898,11 +903,12 @@ export const MidServiceTendersView: React.FC<MidServiceTendersViewProps> = ({
                   </div>
                   <div>
                     <label className="block font-semibold text-slate-700 mb-1">Stage</label>
-                    <select
+                    <ModernSelect
                       value={editDraft.status}
                       onChange={(e) =>
                         setEditDraft({ ...editDraft, status: e.target.value as TenderUpdatePatch["status"] })
                       }
+                      searchable={false}
                       className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white font-semibold"
                     >
                       <option value="draft">Draft</option>
@@ -910,7 +916,7 @@ export const MidServiceTendersView: React.FC<MidServiceTendersViewProps> = ({
                       <option value="technical_eval">Tech Eval</option>
                       <option value="awarded">Awarded</option>
                       <option value="rejected">Rejected</option>
-                    </select>
+                    </ModernSelect>
                   </div>
                 </div>
 

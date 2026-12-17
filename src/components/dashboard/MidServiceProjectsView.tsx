@@ -879,7 +879,7 @@ export const MidServiceProjectsView: React.FC<MidServiceProjectsViewProps> = ({
                         </div>
 
                         <div className="flex items-center gap-1.5">
-                          <select
+                          <ModernSelect
                             value={site.status}
                             onChange={(e) =>
                               handleUpdateSiteProgress(
@@ -888,13 +888,15 @@ export const MidServiceProjectsView: React.FC<MidServiceProjectsViewProps> = ({
                                 e.target.value as SiteStatus
                               )
                             }
-                            className={`text-[11px] px-2 py-0.5 rounded-full font-bold border capitalize focus:outline-none cursor-pointer ${statusMeta.badgeCls}`}
+                            searchable={false}
+                            containerClassName="w-auto"
+                            className={`text-[11px] px-2.5 py-0.5 rounded-full font-bold border capitalize ${statusMeta.badgeCls}`}
                           >
                             <option value="planning">Planning</option>
                             <option value="in_progress">In Progress</option>
                             <option value="on_hold">On Hold</option>
                             <option value="completed">Completed</option>
-                          </select>
+                          </ModernSelect>
                           {userRole === "owner" && (
                             <button
                               type="button"
@@ -1382,9 +1384,10 @@ export const MidServiceProjectsView: React.FC<MidServiceProjectsViewProps> = ({
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold">
-              <select
+              <ModernSelect
                 value={varSiteFilter}
                 onChange={(e) => setVarSiteFilter(e.target.value)}
+                containerClassName="w-auto"
                 className="px-2.5 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-slate-800"
               >
                 <option value="all">All Projects</option>
@@ -1393,7 +1396,7 @@ export const MidServiceProjectsView: React.FC<MidServiceProjectsViewProps> = ({
                     {s.name}
                   </option>
                 ))}
-              </select>
+              </ModernSelect>
               {(["all", "pending", "done", "billed"] as const).map((stKey) => (
                 <button
                   key={stKey}
@@ -1415,10 +1418,11 @@ export const MidServiceProjectsView: React.FC<MidServiceProjectsViewProps> = ({
             onSubmit={handleCreateSiteVariation}
             className="grid grid-cols-2 sm:grid-cols-12 gap-2.5 p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 text-xs"
           >
-            <select
+            <ModernSelect
               value={varSiteId || String(data.sites[0]?.id || "")}
               onChange={(e) => setVarSiteId(e.target.value)}
-              className="col-span-1 sm:col-span-3 px-2.5 py-2 rounded-xl border border-slate-200 bg-white font-semibold"
+              containerClassName="col-span-1 sm:col-span-3"
+              className="w-full px-2.5 py-2 rounded-xl border border-slate-200 bg-white font-semibold"
             >
               {data.sites.length === 0 ? (
                 <option value="1">Main Site</option>
@@ -1429,15 +1433,17 @@ export const MidServiceProjectsView: React.FC<MidServiceProjectsViewProps> = ({
                   </option>
                 ))
               )}
-            </select>
-            <select
+            </ModernSelect>
+            <ModernSelect
               value={varKind}
               onChange={(e) => setVarKind(e.target.value as "extra_work" | "snag_task")}
-              className="col-span-1 sm:col-span-2 px-2.5 py-2 rounded-xl border border-slate-200 bg-white font-semibold"
+              searchable={false}
+              containerClassName="col-span-1 sm:col-span-2"
+              className="w-full px-2.5 py-2 rounded-xl border border-slate-200 bg-white font-semibold"
             >
               <option value="extra_work">Billable Extra Work</option>
               <option value="snag_task">Snag / Punch Item</option>
-            </select>
+            </ModernSelect>
             <input
               type="text"
               required

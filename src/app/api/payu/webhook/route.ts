@@ -1,202 +1,221 @@
-import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
-import { payu, getSubscriptionPlans } from "@/lib/payu";
-import { sql } from "@/lib/db";
 import {
-  findWorkspaceByEmail,
-  findWorkspaceByPhone,
-  loadWorkspaceState,
-  saveWorkspaceState,
-} from "@/lib/db/workspace-store";
-import { SESSION_COOKIE_NAME, hashPassword, signSessionToken } from "@/lib/auth";
+  calculatePlanBilling,
+  findPlanByTierKey,
+  payu,
+  sanitizePayUField,
+} from "@/lib/payu";
 import {
-  defaultBusinessProfile,
-  initialMockState,
-  MockState,
-  UserAccount,
-} from "@/lib/data/mock-db";
+  getPayuTransaction,
+  updatePayuTransactionResult,
+} from "@/lib/payu/transactions";
+import {
+  activateWorkspaceSubscription,
+  isRequestHttps,
+  resolveSafeOrigin,
+} from "@/lib/payu/activation";
+import {
+  CHECKOUT_RESUME_COOKIE_NAME,
+  SESSION_COOKIE_NAME,
+} from "@/lib/auth";
 
-function getOrigin(req: NextRequest): string {
-  const configured = (process.env.NEXT_PUBLIC_BASE_URL || "").trim();
-  const rawHost = req.headers.get("x-forwarded-host") || req.headers.get("host") || "";
-  const safeHost = /^[a-zA-Z0-9.-]+(:\d+)?$/.test(rawHost) ? rawHost : "";
-  const proto = req.headers.get("x-forwarded-proto") === "https" ? "https" : "http";
-  if (safeHost) return `${proto}://${safeHost}`;
-  return req.nextUrl.origin || configured || "http://localhost:3000";
-}
+export const dynamic = "force-dynamic";
 
-async function activateWorkspaceSubscription(
-  workspaceId: string,
-  tier: string,
-  txnid?: string,
-  amount?: number,
-  payerInfo?: { firstname?: string; email?: string; phone?: string }
-): Promise<{ ok: boolean; workspaceId: string; sessionToken: string | null }> {
-  let resolvedWorkspaceId = (workspaceId || "default").trim() || "default";
-  let existingState = await loadWorkspaceState(resolvedWorkspaceId);
+async function parseWebhookPayload(req: NextRequest): Promise<{
+  data: Record<string, string>;
+  isS2S: boolean;
+}> {
+  const contentType = (req.headers.get("content-type") || "").toLowerCase();
+  const accept = (req.headers.get("accept") || "").toLowerCase();
 
-  // Fallback 1: IfPayU stripped udf2 or pointed to default/missing row, locate workspace by payer email
-  if (!existingState && payerInfo?.email) {
-    const byEmail = await findWorkspaceByEmail(payerInfo.email);
-    if (byEmail) {
-      resolvedWorkspaceId = byEmail.workspaceId;
-      existingState = byEmail.state;
+  if (contentType.includes("application/json")) {
+    const raw = (await req.json()) as Record<string, unknown>;
+    const data: Record<string, string> = {};
+    for (const [k, v] of Object.entries(raw || {})) {
+      if (v !== undefined && v !== null) {
+        data[k] = typeof v === "object" ? JSON.stringify(v) : String(v);
+      }
     }
+    return { data, isS2S: true };
   }
 
-  // Fallback 2: Try locating workspace by payer phone
-  if (!existingState && payerInfo?.phone) {
-    const byPhone = await findWorkspaceByPhone(payerInfo.phone);
-    if (byPhone) {
-      resolvedWorkspaceId = byPhone.workspaceId;
-      existingState = byPhone.state;
-    }
-  }
-
-  // Fallback 3: Payment is cryptographically verified by PayU — never strand a paid customer with "Workspace not found".
-  // Provision/seed their workspace cleanly if no pre-existing DB row matched.
-  if (!existingState) {
-    if (!sql) {
-      return { ok: true, workspaceId: resolvedWorkspaceId, sessionToken: null };
-    }
-    const cleanEmail = (payerInfo?.email || "").trim().toLowerCase() || `owner.${Date.now().toString(36)}@dammerz.in`;
-    const cleanName = (payerInfo?.firstname || "").trim() || "Workspace Owner";
-    const cleanPhone = (payerInfo?.phone || "").trim();
-    if (resolvedWorkspaceId === "default") {
-      const slug = cleanEmail.split("@")[0].replace(/[^a-z0-9]+/g, "").slice(0, 12) || "biz";
-      resolvedWorkspaceId = `biz_${slug}_${Date.now().toString(36)}`;
-    }
-    const newOwner: UserAccount = {
-      id: Date.now(),
-      name: cleanName,
-      username: cleanEmail,
-      password: hashPassword(crypto.randomBytes(24).toString("hex")),
-      role: "owner",
-      assignedSite: "Head Office & All Locations",
-      phone: cleanPhone,
-      status: "active",
-      createdAt: new Date().toISOString().split("T")[0],
-    };
-    existingState = {
-      ...initialMockState,
-      users: [newOwner],
-      businessProfile: {
-        ...defaultBusinessProfile,
-        companyName: `${cleanName}'s Business`,
-        ownerName: cleanName,
-        email: cleanEmail,
-        phone: cleanPhone,
-        subscriptionTier: tier || defaultBusinessProfile.subscriptionTier,
-        onboardingCompleted: true,
-        paymentStatus: "active",
-      },
-    } as MockState;
-  }
-
-  // Replay guard: do not re-mint owner credentials on replayed webhooks for an already-settled txnid
-  const isDuplicateTxn = Boolean(
-    txnid &&
-      existingState.businessProfile?.paymentStatus === "active" &&
-      existingState.businessProfile?.lastPaymentTxnId === txnid
-  );
-  if (isDuplicateTxn) {
-    return { ok: true, workspaceId: resolvedWorkspaceId, sessionToken: null };
-  }
-
-  const updatedState = {
-    ...existingState,
-    businessProfile: {
-      ...existingState.businessProfile,
-      subscriptionTier: tier || existingState.businessProfile.subscriptionTier,
-      onboardingCompleted: true,
-      paymentStatus: "active" as const,
-      lastPaymentTxnId: txnid || existingState.businessProfile.lastPaymentTxnId,
-      lastPaymentAmount: amount || existingState.businessProfile.lastPaymentAmount,
-      lastPaymentAt: new Date().toISOString(),
-    },
-  };
-
-  const saved = await saveWorkspaceState(resolvedWorkspaceId, updatedState);
-  if (!saved && sql) {
-    return { ok: false, workspaceId: resolvedWorkspaceId, sessionToken: null };
-  }
-
-  const owner =
-    (updatedState.users || []).find((u) => u.role === "owner" && u.status === "active") ||
-    (updatedState.users || [])[0];
-  if (!owner) return { ok: true, workspaceId: resolvedWorkspaceId, sessionToken: null };
-
-  const sessionToken = signSessionToken({
-    id: owner.id,
-    name: owner.name,
-    username: owner.username,
-    role: owner.role,
-    assignedSite: owner.assignedSite,
-    workspaceId: resolvedWorkspaceId,
-    authMethod: "payu",
+  const formData = await req.formData();
+  const data: Record<string, string> = {};
+  formData.forEach((value, key) => {
+    data[key] = value.toString();
   });
-
-  return { ok: true, workspaceId: resolvedWorkspaceId, sessionToken };
+  const isS2S =
+    req.nextUrl.searchParams.get("s2s") === "1" ||
+    (accept.includes("application/json") && !accept.includes("text/html"));
+  return { data, isS2S };
 }
 
 export async function POST(req: NextRequest) {
-  const origin = getOrigin(req);
+  const origin = resolveSafeOrigin(req);
   try {
     const reqUrl = new URL(req.url);
-    const formData = await req.formData();
-    const data: Record<string, string> = {};
-    formData.forEach((value, key) => {
-      data[key] = value.toString();
-    });
+    const { data, isS2S } = await parseWebhookPayload(req);
 
-    const isVerified = payu.verifyResponseHash(data);
-    const status = (data.status || "").toLowerCase();
-    const tier = data.udf1 || reqUrl.searchParams.get("tier") || "tier2_6999";
-    const workspaceId = data.udf2 || reqUrl.searchParams.get("workspace") || "default";
-    const txnid = data.mihpayid || data.txnid || "";
+    const status = (data.status || "").trim().toLowerCase();
+    const merchantTxnId = sanitizePayUField(data.txnid, 40);
+    const mihpayid = sanitizePayUField(data.mihpayid, 40);
+    const bankRefNum = sanitizePayUField(data.bank_ref_num || data.bank_ref_no, 80);
+    const payuMode = sanitizePayUField(data.mode || data.PG_TYPE || data.udf4, 40);
     const amountNum = Number(data.amount) || 0;
 
-    // Require valid PayU SHA-512 reverse hash whenever PayU credentials are configured (both test & prod!)
-    const hashValidOrUnconfigured = isVerified || !payu.isConfigured();
-    const matchedPlan = getSubscriptionPlans().find((p) => p.tierKey === tier);
-    const amountSufficient = !payu.isConfigured() || (matchedPlan ? amountNum >= matchedPlan.priceInr : amountNum > 0);
-    const allowActivation = status === "success" && hashValidOrUnconfigured && amountSufficient;
+    // Look up initiated ledger record when available for authoritative workspace/tier/amount binding
+    const txRecord = merchantTxnId ? await getPayuTransaction(merchantTxnId) : null;
+
+    const rawUdf2 = (data.udf2 || "").trim();
+    const tier =
+      (data.udf1 || "").trim() ||
+      reqUrl.searchParams.get("tier") ||
+      txRecord?.tierKey ||
+      "tier2_6999";
+    const workspaceId =
+      (rawUdf2 && rawUdf2 !== "default" ? rawUdf2 : "") ||
+      reqUrl.searchParams.get("workspace") ||
+      txRecord?.workspaceId ||
+      "default";
+
+    const isVerified = payu.verifyResponseHash(data);
+    const payuConfigured = payu.isConfigured();
+    const hashValidOrUnconfigured = isVerified || !payuConfigured;
+
+    const matchedPlan = findPlanByTierKey(tier);
+    const expectedTotal = txRecord
+      ? txRecord.totalAmount
+      : matchedPlan
+        ? calculatePlanBilling(matchedPlan.priceInr).totalAmount
+        : 0;
+    const amountSufficient =
+      !payuConfigured || (expectedTotal > 0 && amountNum >= expectedTotal - 0.01);
+
+    const txMatchesTier = !txRecord || txRecord.tierKey === tier;
+    const txMatchesWorkspace =
+      !txRecord ||
+      txRecord.workspaceId === "default" ||
+      workspaceId === "default" ||
+      txRecord.workspaceId === workspaceId;
+
+    const allowActivation =
+      status === "success" &&
+      hashValidOrUnconfigured &&
+      amountSufficient &&
+      txMatchesTier &&
+      txMatchesWorkspace;
 
     if (allowActivation) {
-      const activation = await activateWorkspaceSubscription(
+      if (merchantTxnId) {
+        await updatePayuTransactionResult(merchantTxnId, {
+          status: "success",
+          mihpayid,
+          bankRefNum,
+          payuMode,
+          rawResponse: data,
+        });
+      }
+
+      const activation = await activateWorkspaceSubscription({
         workspaceId,
         tier,
-        txnid,
-        amountNum || undefined,
-        { firstname: data.firstname, email: data.email, phone: data.phone }
-      );
+        merchantTxnId: merchantTxnId || mihpayid,
+        mihpayid,
+        amount: amountNum || expectedTotal || undefined,
+        payerInfo: {
+          firstname: data.firstname || txRecord?.customerName,
+          email: data.email || txRecord?.customerEmail,
+          phone: data.phone || txRecord?.customerPhone,
+        },
+      });
+
       if (!activation.ok) {
-        return NextResponse.redirect(
-          new URL(`/checkout?payment=failed&tier=${encodeURIComponent(tier)}&workspace=${encodeURIComponent(workspaceId)}&reason=Workspace+activation+failed`, origin),
-          { status: 303 }
-        );
+        if (isS2S) {
+          return NextResponse.json(
+            { success: false, error: "Workspace activation failed" },
+            { status: 500 }
+          );
+        }
+        const errDest = new URL("/checkout", origin);
+        errDest.searchParams.set("payment", "failed");
+        errDest.searchParams.set("tier", tier);
+        if (workspaceId && workspaceId !== "default") {
+          errDest.searchParams.set("workspace", workspaceId);
+        }
+        if (merchantTxnId) errDest.searchParams.set("txnid", merchantTxnId);
+        errDest.searchParams.set("reason", "Workspace activation failed");
+        return NextResponse.redirect(errDest, { status: 303 });
+      }
+
+      if (isS2S) {
+        return NextResponse.json({
+          success: true,
+          status: "activated",
+          workspaceId: activation.workspaceId,
+          tier,
+          txnid: merchantTxnId,
+          mihpayid,
+        });
       }
 
       const dest = new URL("/dashboard", origin);
       dest.searchParams.set("payment", "success");
       dest.searchParams.set("tier", tier);
-      if (activation.workspaceId) dest.searchParams.set("workspace", activation.workspaceId);
-      if (txnid) dest.searchParams.set("txnid", txnid);
+      if (activation.workspaceId) {
+        dest.searchParams.set("workspace", activation.workspaceId);
+      }
+      if (merchantTxnId || mihpayid) {
+        dest.searchParams.set("txnid", merchantTxnId || mihpayid);
+      }
 
       const res = NextResponse.redirect(dest, { status: 303 });
       if (activation.sessionToken) {
-        const isHttps =
-          req.nextUrl.protocol === "https:" ||
-          req.headers.get("x-forwarded-proto") === "https";
         res.cookies.set(SESSION_COOKIE_NAME, activation.sessionToken, {
           httpOnly: true,
           sameSite: "lax",
-          secure: isHttps,
+          secure: isRequestHttps(req),
           path: "/",
           maxAge: 60 * 60 * 24 * 7,
         });
       }
+      res.cookies.delete(CHECKOUT_RESUME_COOKIE_NAME);
       return res;
+    }
+
+    const securityMismatch =
+      status === "success" &&
+      (!isVerified || !amountSufficient || !txMatchesTier || !txMatchesWorkspace);
+
+    const reasonMsg =
+      status === "success" && !isVerified
+        ? "PayU response signature verification failed"
+        : status === "success" && !amountSufficient
+          ? "Paid amount did not match subscription plan total"
+          : status === "success" && (!txMatchesTier || !txMatchesWorkspace)
+            ? "Transaction metadata did not match initiated order"
+            : data.error_Message || data.field9 || "Payment failed or cancelled";
+
+    if (merchantTxnId) {
+      await updatePayuTransactionResult(merchantTxnId, {
+        status: securityMismatch ? "mismatch" : "failed",
+        mihpayid,
+        bankRefNum,
+        payuMode,
+        errorMessage: reasonMsg,
+        rawResponse: data,
+      });
+    }
+
+    if (isS2S) {
+      return NextResponse.json(
+        {
+          success: false,
+          status: securityMismatch ? "mismatch" : "failed",
+          reason: reasonMsg,
+          txnid: merchantTxnId,
+        },
+        { status: 200 }
+      );
     }
 
     const failUrl = new URL("/checkout", origin);
@@ -205,12 +224,9 @@ export async function POST(req: NextRequest) {
     if (workspaceId && workspaceId !== "default") {
       failUrl.searchParams.set("workspace", workspaceId);
     }
-    const reasonMsg =
-      status === "success" && !isVerified
-        ? "PayU response signature verification failed"
-        : status === "success" && !amountSufficient
-          ? "Paid amount did not match subscription plan price"
-          : data.error_Message || data.field9 || "Payment failed or cancelled";
+    if (merchantTxnId) {
+      failUrl.searchParams.set("txnid", merchantTxnId);
+    }
     failUrl.searchParams.set("reason", reasonMsg);
     return NextResponse.redirect(failUrl, { status: 303 });
   } catch (error: unknown) {
@@ -222,18 +238,22 @@ export async function POST(req: NextRequest) {
 }
 
 export async function GET(req: NextRequest) {
-  const origin = getOrigin(req);
+  const origin = resolveSafeOrigin(req);
   const url = new URL(req.url);
   const status = url.searchParams.get("status");
   const tier = url.searchParams.get("tier") || "tier2_6999";
   const workspaceId = url.searchParams.get("workspace") || "default";
-  const txnid = url.searchParams.get("txnid") || "";
+  const txnid = sanitizePayUField(url.searchParams.get("txnid") || "", 40);
 
   // Never allow GET activation when PayU credentials are configured
   if (payu.isConfigured()) {
     return NextResponse.redirect(
       new URL(
-        `/checkout?payment=failed&tier=${encodeURIComponent(tier)}&reason=Direct+GET+activation+blocked+when+PayU+is+configured`,
+        `/checkout?payment=failed&tier=${encodeURIComponent(
+          tier
+        )}&workspace=${encodeURIComponent(workspaceId)}${
+          txnid ? `&txnid=${encodeURIComponent(txnid)}` : ""
+        }&reason=Direct+GET+activation+blocked+when+PayU+is+configured`,
         origin
       ),
       { status: 303 }
@@ -241,10 +261,37 @@ export async function GET(req: NextRequest) {
   }
 
   if (status === "success") {
-    const activation = await activateWorkspaceSubscription(workspaceId, tier, txnid);
+    const txRecord = txnid ? await getPayuTransaction(txnid) : null;
+    if (txnid) {
+      await updatePayuTransactionResult(txnid, {
+        status: "success",
+        mihpayid: `SANDBOX_${txnid}`,
+        payuMode: "SANDBOX",
+      });
+    }
+
+    const activation = await activateWorkspaceSubscription({
+      workspaceId,
+      tier,
+      merchantTxnId: txnid,
+      amount: txRecord?.totalAmount,
+      payerInfo: txRecord
+        ? {
+            firstname: txRecord.customerName,
+            email: txRecord.customerEmail,
+            phone: txRecord.customerPhone,
+          }
+        : undefined,
+    });
+
     if (!activation.ok) {
       return NextResponse.redirect(
-        new URL(`/checkout?payment=failed&tier=${encodeURIComponent(tier)}&reason=Workspace+not+found`, origin),
+        new URL(
+          `/checkout?payment=failed&tier=${encodeURIComponent(
+            tier
+          )}&workspace=${encodeURIComponent(workspaceId)}&reason=Workspace+not+found`,
+          origin
+        ),
         { status: 303 }
       );
     }
@@ -257,21 +304,25 @@ export async function GET(req: NextRequest) {
 
     const res = NextResponse.redirect(dest, { status: 303 });
     if (activation.sessionToken) {
-      const isHttps =
-        req.nextUrl.protocol === "https:" ||
-        req.headers.get("x-forwarded-proto") === "https";
       res.cookies.set(SESSION_COOKIE_NAME, activation.sessionToken, {
         httpOnly: true,
         sameSite: "lax",
-        secure: isHttps,
+        secure: isRequestHttps(req),
         path: "/",
         maxAge: 60 * 60 * 24 * 7,
       });
     }
+    res.cookies.delete(CHECKOUT_RESUME_COOKIE_NAME);
     return res;
   }
 
-  return NextResponse.redirect(new URL(`/checkout?payment=failed&tier=${encodeURIComponent(tier)}`, origin), {
-    status: 303,
-  });
+  return NextResponse.redirect(
+    new URL(
+      `/checkout?payment=failed&tier=${encodeURIComponent(
+        tier
+      )}&workspace=${encodeURIComponent(workspaceId)}`,
+      origin
+    ),
+    { status: 303 }
+  );
 }

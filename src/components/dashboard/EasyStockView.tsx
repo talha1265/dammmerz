@@ -647,7 +647,7 @@ export const EasyStockView: React.FC<EasyStockViewProps> = ({
             </div>
             <div className="col-span-1 sm:col-span-2">
               <label className="block font-semibold text-slate-600 mb-1 text-[11px]">Category</label>
-              <select
+              <ModernSelect
                 value={newProdCategory}
                 onChange={(e) => setNewProdCategory(e.target.value)}
                 className="w-full px-2.5 py-2 rounded-xl border border-slate-200 bg-white font-semibold"
@@ -657,7 +657,7 @@ export const EasyStockView: React.FC<EasyStockViewProps> = ({
                     {c}
                   </option>
                 ))}
-              </select>
+              </ModernSelect>
             </div>
             <div className="col-span-1 sm:col-span-1">
               <label className="block font-semibold text-slate-600 mb-1 text-[11px]">Unit</label>

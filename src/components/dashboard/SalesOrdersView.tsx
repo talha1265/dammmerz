@@ -841,9 +841,21 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
                         )}
                       </td>
                       <td className="px-5 py-4">
-                        <div className="font-bold text-slate-950">{sale.clientName}</div>
-                        {sale.workDescription && (
-                          <div className="text-[11px] text-slate-500 max-w-[220px] truncate">{sale.workDescription}</div>
+                        <div className="font-bold text-slate-950">
+                          {sale.clientBusinessName || sale.clientName}
+                        </div>
+                        {sale.clientBusinessName && (
+                          <div className="text-[11px] text-slate-600">{sale.clientName}</div>
+                        )}
+                        {sale.clientGstin && (
+                          <span className="inline-block mt-0.5 text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200">
+                            GSTIN: {sale.clientGstin}
+                          </span>
+                        )}
+                        {(sale.clientAddress || sale.workDescription || sale.itemsSummary) && (
+                          <div className="text-[11px] text-slate-500 max-w-[220px] truncate mt-0.5">
+                            {sale.clientAddress || sale.itemsSummary || sale.workDescription}
+                          </div>
                         )}
                       </td>
                       <td className="px-5 py-4">{sale.siteName}</td>
@@ -1005,7 +1017,21 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
                       <td className="px-5 py-4 text-slate-500">{s.date}</td>
                       <td className="px-5 py-4 font-semibold text-slate-900">{s.shopName}</td>
                       <td className="px-5 py-4">
-                        {s.customerName} <span className="text-slate-400">({s.customerPhone})</span>
+                        <div className="font-semibold text-slate-900">
+                          {s.customerBusinessName || s.customerName}
+                        </div>
+                        <div className="text-[11px] text-slate-500">
+                          {s.customerBusinessName ? `${s.customerName} • ` : ""}
+                          {s.customerPhone}
+                        </div>
+                        {s.customerGstin && (
+                          <span className="inline-block mt-0.5 text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200">
+                            GSTIN: {s.customerGstin}
+                          </span>
+                        )}
+                        {s.customerAddress && (
+                          <div className="text-[10px] text-slate-500 max-w-[200px] truncate">{s.customerAddress}</div>
+                        )}
                       </td>
                       <td className="px-5 py-4 text-slate-600">
                         <div>{s.itemsSummary}</div>

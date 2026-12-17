@@ -26,6 +26,7 @@ import {
 } from "lucide-react";
 import { MockState, UserRole } from "@/lib/data/mock-db";
 import { DashboardModalKey } from "@/components/dashboard/DashboardModals";
+import { ModernSelect } from "@/components/ui/select";
 
 export interface VendorUpdatePatch {
   name: string;
@@ -438,9 +439,10 @@ export const MidServiceSuppliersView: React.FC<MidServiceSuppliersViewProps> = (
           <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-slate-100 text-[11px] font-bold">
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="text-slate-400 font-semibold">Category:</span>
-              <select
+              <ModernSelect
                 value={categoryFilter}
                 onChange={(e) => setCategoryFilter(e.target.value)}
+                containerClassName="w-auto"
                 className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white text-slate-800 font-semibold"
               >
                 <option value="all">All Categories</option>
@@ -449,17 +451,19 @@ export const MidServiceSuppliersView: React.FC<MidServiceSuppliersViewProps> = (
                     {c}
                   </option>
                 ))}
-              </select>
+              </ModernSelect>
             </div>
-            <select
+            <ModernSelect
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
+              searchable={false}
+              containerClassName="w-auto"
               className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white text-slate-800 font-semibold"
             >
               <option value="spend">Sort: Highest Order Volume</option>
               <option value="due">Sort: Pending Payable First</option>
               <option value="rating">Sort: Highest Rating</option>
-            </select>
+            </ModernSelect>
           </div>
         )}
       </div>

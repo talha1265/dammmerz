@@ -1,5 +1,19 @@
+import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
-import { payu, getSubscriptionPlans } from "@/lib/payu";
+import {
+  calculatePlanBilling,
+  findPlanByTierKey,
+  isValidEmail,
+  normalizePayUPhone,
+  payu,
+  sanitizePayUField,
+} from "@/lib/payu";
+import { createPayuTransaction } from "@/lib/payu/transactions";
+import { isRequestHttps, resolveSafeOrigin } from "@/lib/payu/activation";
+import {
+  CHECKOUT_RESUME_COOKIE_NAME,
+  signCheckoutResumeToken,
+} from "@/lib/auth";
 
 const CLEAN_PRODUCT_INFO: Record<string, string> = {
   tier1_2999: "Dammerz AI Core Plan",
@@ -7,26 +21,9 @@ const CLEAN_PRODUCT_INFO: Record<string, string> = {
   tier3_9999: "Dammerz Enterprise Plan",
 };
 
-function resolveSafeOrigin(req: NextRequest): string {
-  const configured = (process.env.NEXT_PUBLIC_BASE_URL || "").trim();
-  const rawHost = req.headers.get("x-forwarded-host") || req.headers.get("host") || "";
-  const safeHost = /^[a-zA-Z0-9.-]+(:\d+)?$/.test(rawHost) ? rawHost : "";
-  const proto = req.headers.get("x-forwarded-proto") === "https" ? "https" : "http";
-  if (safeHost) return `${proto}://${safeHost}`;
-  return req.nextUrl.origin || configured || "http://localhost:3000";
-}
-
 export async function POST(req: NextRequest) {
   try {
-    const body = await req.json();
-    const {
-      planTierKey,
-      name,
-      email,
-      phone,
-      workspaceId = "default",
-      paymentMode = "upi",
-    } = body as {
+    const body = (await req.json()) as {
       planTierKey?: string;
       name?: string;
       email?: string;
@@ -35,8 +32,7 @@ export async function POST(req: NextRequest) {
       paymentMode?: string;
     };
 
-    const plans = getSubscriptionPlans();
-    const plan = plans.find((p) => p.tierKey === planTierKey);
+    const plan = findPlanByTierKey(body.planTierKey);
     if (!plan) {
       return NextResponse.json(
         { success: false, error: "Invalid subscription tier selected." },
@@ -44,49 +40,97 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const txnid = `TXN${Date.now()}${Math.floor(100 + Math.random() * 900)}`;
-    const totalInr = Math.round(plan.priceInr * 1.18); // Always enforce 18% GST server-side
-    const amount = totalInr.toFixed(2);
+    const cleanEmail = (body.email || "").trim().toLowerCase();
+    if (!isValidEmail(cleanEmail)) {
+      return NextResponse.json(
+        { success: false, error: "Please enter a valid business email address." },
+        { status: 400 }
+      );
+    }
+
+    const isTest = payu.isTestEnv();
+    const cleanPhone = normalizePayUPhone(body.phone, !isTest);
+    if (!cleanPhone) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: isTest
+            ? "Please enter a valid 10-digit phone number."
+            : "Please enter a valid 10-digit Indian mobile number (starting 6-9) for PayU UPI/OTP verification.",
+        },
+        { status: 400 }
+      );
+    }
+
+    const cleanFirstName =
+      sanitizePayUField((body.name || "").replace(/[^a-zA-Z0-9 ]/g, " "), 50) || "Customer";
+    const safeMode = ["upi", "card", "netbanking"].includes(body.paymentMode || "")
+      ? (body.paymentMode as string)
+      : "upi";
+    const safeWs = sanitizePayUField(body.workspaceId || "default", 64) || "default";
+
+    // Authoritative server-side billing calculation (18% GST included)
+    const billing = calculatePlanBilling(plan.priceInr);
+    const amount = billing.formattedAmount;
     const productinfo =
       CLEAN_PRODUCT_INFO[plan.tierKey] || "Dammerz CRM Subscription";
 
+    // PayU enforces txnid <= 25 alphanumeric characters
+    const txnid = `TXN${Date.now()}${crypto.randomInt(100, 999)}`;
     const baseUrl = resolveSafeOrigin(req);
-
-    const cleanFirstName =
-      (name || "Customer").replace(/[^a-zA-Z0-9 ]/g, "").trim() || "Customer";
-    const cleanPhone =
-      (phone || "9876543210").replace(/\D/g, "").slice(-10) || "9876543210";
-    const safeMode = ["upi", "card", "netbanking"].includes(paymentMode) ? paymentMode : "upi";
-
-    const safeWs = workspaceId || "default";
-    const callbackUrl = `${baseUrl}/api/payu/webhook?workspace=${encodeURIComponent(safeWs)}&tier=${encodeURIComponent(plan.tierKey)}`;
+    const callbackUrl = `${baseUrl}/api/payu/webhook?workspace=${encodeURIComponent(
+      safeWs
+    )}&tier=${encodeURIComponent(plan.tierKey)}`;
 
     const params = {
       txnid,
       amount,
       productinfo,
       firstname: cleanFirstName,
-      email: (email || "customer@example.com").trim().toLowerCase(),
+      email: cleanEmail,
       phone: cleanPhone,
       surl: callbackUrl,
       furl: callbackUrl,
       udf1: plan.tierKey,
       udf2: safeWs,
-      udf3: String(plan.priceInr),
+      udf3: String(billing.baseAmount),
       udf4: safeMode,
-      udf5: "",
+      udf5: "DammerzCRM",
     };
 
     const hash = payu.generatePaymentHash(params);
     const paymentUrl = payu.getPaymentUrl();
     const configIssue = payu.getConfigIssue();
     const isDemoMode = Boolean(configIssue);
+    const gatewayEnv = isTest ? "test" : "prod";
 
-    return NextResponse.json({
+    // Persist initiated transaction ledger row in Neon PostgreSQL before gateway handoff
+    await createPayuTransaction({
+      txnid,
+      workspaceId: safeWs,
+      tierKey: plan.tierKey,
+      baseAmount: billing.baseAmount,
+      gstAmount: billing.gstAmount,
+      totalAmount: billing.totalAmount,
+      customerName: cleanFirstName,
+      customerEmail: cleanEmail,
+      customerPhone: cleanPhone,
+      paymentMode: safeMode,
+      gatewayEnv,
+    });
+
+    const originWarning =
+      !isTest && baseUrl.startsWith("http://localhost")
+        ? "PayU is set to Production mode while running on http://localhost. Live UPI/Bank redirects work best over your HTTPS deployment URL (NEXT_PUBLIC_BASE_URL)."
+        : null;
+
+    const res = NextResponse.json({
       success: true,
       isDemoMode,
       configIssue,
-      gatewayEnv: payu.isTestEnv() ? "test" : "prod",
+      originWarning,
+      gatewayEnv,
+      billing,
       paymentUrl,
       params: {
         ...params,
@@ -94,6 +138,23 @@ export async function POST(req: NextRequest) {
         hash,
       },
     });
+
+    if (safeWs !== "default") {
+      const resumeToken = signCheckoutResumeToken({
+        workspaceId: safeWs,
+        email: cleanEmail,
+        lastTxnId: txnid,
+      });
+      res.cookies.set(CHECKOUT_RESUME_COOKIE_NAME, resumeToken, {
+        httpOnly: true,
+        sameSite: "lax",
+        secure: isRequestHttps(req),
+        path: "/",
+        maxAge: 60 * 60 * 2,
+      });
+    }
+
+    return res;
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : "Internal error";
     return NextResponse.json({ success: false, error: message }, { status: 500 });

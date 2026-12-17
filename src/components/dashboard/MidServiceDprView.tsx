@@ -1145,7 +1145,7 @@ export const MidServiceDprView: React.FC<MidServiceDprViewProps> = ({
                         </div>
                         <div>
                           <label className="block font-semibold text-slate-700 mb-1">Weather / Shift</label>
-                          <select
+                          <ModernSelect
                             value={editDraft.weather}
                             onChange={(e) => setEditDraft({ ...editDraft, weather: e.target.value })}
                             className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white"
@@ -1158,7 +1158,7 @@ export const MidServiceDprView: React.FC<MidServiceDprViewProps> = ({
                                 {w}
                               </option>
                             ))}
-                          </select>
+                          </ModernSelect>
                         </div>
                       </div>
 

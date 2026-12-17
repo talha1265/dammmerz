@@ -25,6 +25,7 @@ import {
 } from "lucide-react";
 import { MockState, UserRole } from "@/lib/data/mock-db";
 import { DashboardModalKey } from "@/components/dashboard/DashboardModals";
+import { ModernSelect } from "@/components/ui/select";
 
 export interface MidServicePurchasesViewProps {
   data: MockState;
@@ -512,16 +513,18 @@ export const MidServicePurchasesView: React.FC<MidServicePurchasesViewProps> = (
               ))}
             </div>
 
-            <select
+            <ModernSelect
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
+              searchable={false}
+              containerClassName="w-auto"
               className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white text-slate-800 font-semibold"
             >
               <option value="unpaid_first">Sort: Unpaid Balance First</option>
               <option value="delivery_first">Sort: Open Delivery First</option>
               <option value="highest">Sort: Highest Amount</option>
               <option value="newest">Sort: Newest First</option>
-            </select>
+            </ModernSelect>
           </div>
         )}
       </div>

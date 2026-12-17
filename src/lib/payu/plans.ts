@@ -9,6 +9,13 @@ export interface SubscriptionTier {
   features: string[];
 }
 
+export interface PlanBillingBreakdown {
+  baseAmount: number;
+  gstAmount: number;
+  totalAmount: number;
+  formattedAmount: string;
+}
+
 function parsePlanPrice(raw: string | undefined, fallback: number): number {
   const num = Number((raw || "").trim());
   return Number.isFinite(num) && num > 0 ? Math.round(num) : fallback;
@@ -32,6 +39,18 @@ export function getPlanPrices(): {
       process.env.NEXT_PUBLIC_PLAN_TIER3_PRICE ?? process.env.PLAN_TIER3_PRICE,
       9999
     ),
+  };
+}
+
+export function calculatePlanBilling(basePriceInr: number): PlanBillingBreakdown {
+  const baseAmount = Math.max(1, Math.round(Number(basePriceInr) || 0));
+  const gstAmount = Math.round(baseAmount * 0.18);
+  const totalAmount = baseAmount + gstAmount;
+  return {
+    baseAmount,
+    gstAmount,
+    totalAmount,
+    formattedAmount: totalAmount.toFixed(2),
   };
 }
 
@@ -94,6 +113,11 @@ export function getSubscriptionPlans(): SubscriptionTier[] {
       ],
     },
   ];
+}
+
+export function findPlanByTierKey(tierKey?: string | null): SubscriptionTier | undefined {
+  if (!tierKey) return undefined;
+  return getSubscriptionPlans().find((p) => p.tierKey === tierKey);
 }
 
 export const SUBSCRIPTION_PLANS: SubscriptionTier[] = getSubscriptionPlans();

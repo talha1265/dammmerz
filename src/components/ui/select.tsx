@@ -1,23 +1,39 @@
 "use client";
 
-import React, { useState, useRef, useEffect } from "react";
+import React, { useState, useRef, useEffect, useMemo, useCallback } from "react";
 import { createPortal } from "react-dom";
-import { ChevronDown, Check } from "lucide-react";
+import { ChevronDown, Check, Search, X } from "lucide-react";
 
 interface OptionItem {
   value: string;
   label: string;
   group?: string;
+  disabled?: boolean;
 }
 
-interface ModernSelectProps {
+export interface ModernSelectProps {
   value?: string | number;
   onChange?: (e: React.ChangeEvent<HTMLSelectElement>) => void;
   className?: string;
+  containerClassName?: string;
   disabled?: boolean;
   required?: boolean;
   children?: React.ReactNode;
   placeholder?: string;
+  searchable?: boolean | "auto";
+  searchPlaceholder?: string;
+  title?: string;
+  "aria-label"?: string;
+}
+
+function getNodeText(node: React.ReactNode): string {
+  if (node === null || node === undefined || typeof node === "boolean") return "";
+  if (typeof node === "string" || typeof node === "number") return String(node);
+  if (Array.isArray(node)) return node.map(getNodeText).join("");
+  if (React.isValidElement(node)) {
+    return getNodeText((node.props as { children?: React.ReactNode }).children);
+  }
+  return "";
 }
 
 function extractOptions(children: React.ReactNode, groupName?: string): OptionItem[] {
@@ -28,13 +44,14 @@ function extractOptions(children: React.ReactNode, groupName?: string): OptionIt
       const props = child.props as { label?: string; children?: React.ReactNode };
       items.push(...extractOptions(props.children, props.label));
     } else if (child.type === "option") {
-      const props = child.props as { value?: string | number; children?: React.ReactNode };
+      const props = child.props as {
+        value?: string | number;
+        disabled?: boolean;
+        children?: React.ReactNode;
+      };
       const val = props.value !== undefined ? String(props.value) : "";
-      const lbl =
-        typeof props.children === "string" || typeof props.children === "number"
-          ? String(props.children)
-          : React.Children.toArray(props.children).join("");
-      items.push({ value: val, label: lbl, group: groupName });
+      const lbl = getNodeText(props.children).trim();
+      items.push({ value: val, label: lbl, group: groupName, disabled: Boolean(props.disabled) });
     } else if ((child.props as { children?: React.ReactNode })?.children) {
       items.push(...extractOptions((child.props as { children?: React.ReactNode }).children, groupName));
     }
@@ -46,38 +63,73 @@ export const ModernSelect: React.FC<ModernSelectProps> = ({
   value,
   onChange,
   className = "",
+  containerClassName,
   disabled = false,
   required = false,
   children,
   placeholder = "Select...",
+  searchable = "auto",
+  searchPlaceholder = "Search options...",
+  title,
+  "aria-label": ariaLabel,
 }) => {
   const [open, setOpen] = useState(false);
   const [mounted, setMounted] = useState(false);
-  const [coords, setCoords] = useState<{ top: number; bottom: number; left: number; width: number; openUp: boolean }>({
+  const [searchQuery, setSearchQuery] = useState("");
+  const [highlightedIdx, setHighlightedIdx] = useState<number>(-1);
+  const [coords, setCoords] = useState<{
+    top: number;
+    bottom: number;
+    left: number;
+    width: number;
+    openUp: boolean;
+  }>({
     top: 0,
     bottom: 0,
     left: 12,
     width: 220,
     openUp: false,
   });
+
   const containerRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   useEffect(() => {
     setMounted(true);
   }, []);
 
-  const options = extractOptions(children);
+  const options = useMemo(() => extractOptions(children), [children]);
   const currentVal = value !== undefined && value !== null ? String(value) : "";
   const selectedOption = options.find((o) => o.value === currentVal);
 
-  const updatePosition = () => {
+  const showSearch = useMemo(() => {
+    if (searchable === true) return true;
+    if (searchable === false) return false;
+    return options.length >= 6;
+  }, [searchable, options.length]);
+
+  const filteredOptions = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return options;
+    return options.filter(
+      (o) =>
+        o.label.toLowerCase().includes(q) ||
+        (o.group && o.group.toLowerCase().includes(q)) ||
+        o.value.toLowerCase().includes(q)
+    );
+  }, [options, searchQuery]);
+
+  const updatePosition = useCallback(() => {
     if (!buttonRef.current || typeof window === "undefined") return;
     const rect = buttonRef.current.getBoundingClientRect();
-    const width = Math.max(rect.width, 200);
+    const minMenuWidth = showSearch ? Math.max(rect.width, 220) : Math.max(rect.width, 180);
+    const width = Math.min(minMenuWidth, window.innerWidth - 24);
+    const estimatedHeight = showSearch ? 280 : 240;
     const spaceBelow = window.innerHeight - rect.bottom;
-    const openUp = spaceBelow < 220 && rect.top > 220;
+    const openUp = spaceBelow < estimatedHeight && rect.top > estimatedHeight;
     const clampedLeft = Math.max(12, Math.min(rect.left, window.innerWidth - width - 12));
     setCoords({
       top: rect.bottom + 6,
@@ -86,11 +138,27 @@ export const ModernSelect: React.FC<ModernSelectProps> = ({
       width,
       openUp,
     });
-  };
+  }, [showSearch]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setSearchQuery("");
+      setHighlightedIdx(-1);
+      return;
+    }
     updatePosition();
+
+    // Initialize highlighted index on currently selected enabled option
+    const initIdx = filteredOptions.findIndex((o) => o.value === currentVal && !o.disabled);
+    setHighlightedIdx(initIdx >= 0 ? initIdx : filteredOptions.findIndex((o) => !o.disabled));
+
+    // Focus search box cleanly without scrolling page
+    const focusTimer = window.setTimeout(() => {
+      if (showSearch && searchInputRef.current) {
+        searchInputRef.current.focus({ preventScroll: true });
+      }
+    }, 10);
+
     const handleOutside = (e: MouseEvent) => {
       const target = e.target as Node;
       if (
@@ -101,46 +169,130 @@ export const ModernSelect: React.FC<ModernSelectProps> = ({
         setOpen(false);
       }
     };
-    const handleKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
+    const handleScrollOrResize = (e?: Event) => {
+      if (e && e.target instanceof Node && menuRef.current?.contains(e.target)) return;
+      updatePosition();
     };
-    const handleScrollOrResize = () => updatePosition();
 
     document.addEventListener("mousedown", handleOutside);
-    document.addEventListener("keydown", handleKey);
     window.addEventListener("scroll", handleScrollOrResize, true);
     window.addEventListener("resize", handleScrollOrResize);
     return () => {
+      window.clearTimeout(focusTimer);
       document.removeEventListener("mousedown", handleOutside);
-      document.removeEventListener("keydown", handleKey);
       window.removeEventListener("scroll", handleScrollOrResize, true);
       window.removeEventListener("resize", handleScrollOrResize);
     };
-  }, [open]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, updatePosition, showSearch]);
 
-  const handleSelect = (val: string) => {
-    setOpen(false);
-    if (onChange) {
-      const syntheticEvent = {
-        target: { value: val },
-        currentTarget: { value: val },
-      } as React.ChangeEvent<HTMLSelectElement>;
-      onChange(syntheticEvent);
+  useEffect(() => {
+    if (!open) return;
+    if (highlightedIdx >= 0 && optionRefs.current[highlightedIdx]) {
+      optionRefs.current[highlightedIdx]?.scrollIntoView({ block: "nearest" });
+    }
+  }, [highlightedIdx, open]);
+
+  const handleSelect = useCallback(
+    (val: string) => {
+      setOpen(false);
+      if (onChange) {
+        const syntheticEvent = {
+          target: { value: val },
+          currentTarget: { value: val },
+        } as React.ChangeEvent<HTMLSelectElement>;
+        onChange(syntheticEvent);
+      }
+      window.requestAnimationFrame(() => {
+        buttonRef.current?.focus({ preventScroll: true });
+      });
+    },
+    [onChange]
+  );
+
+  const moveHighlight = useCallback(
+    (direction: 1 | -1 | "first" | "last") => {
+      const enabledIndices = filteredOptions
+        .map((o, idx) => (o.disabled ? -1 : idx))
+        .filter((idx) => idx >= 0);
+      if (enabledIndices.length === 0) return;
+
+      if (direction === "first") {
+        setHighlightedIdx(enabledIndices[0]);
+        return;
+      }
+      if (direction === "last") {
+        setHighlightedIdx(enabledIndices[enabledIndices.length - 1]);
+        return;
+      }
+      const pos = enabledIndices.indexOf(highlightedIdx);
+      if (pos === -1) {
+        setHighlightedIdx(direction === 1 ? enabledIndices[0] : enabledIndices[enabledIndices.length - 1]);
+      } else {
+        const nextPos = (pos + direction + enabledIndices.length) % enabledIndices.length;
+        setHighlightedIdx(enabledIndices[nextPos]);
+      }
+    },
+    [filteredOptions, highlightedIdx]
+  );
+
+  const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (disabled) return;
+    if (!open) {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        updatePosition();
+        setOpen(true);
+      }
+      return;
+    }
+
+    if (e.key === "Escape") {
+      e.preventDefault();
+      setOpen(false);
+      buttonRef.current?.focus({ preventScroll: true });
+    } else if (e.key === "ArrowDown") {
+      e.preventDefault();
+      moveHighlight(1);
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      moveHighlight(-1);
+    } else if (e.key === "Home") {
+      e.preventDefault();
+      moveHighlight("first");
+    } else if (e.key === "End") {
+      e.preventDefault();
+      moveHighlight("last");
+    } else if (e.key === "Enter") {
+      if (highlightedIdx >= 0 && filteredOptions[highlightedIdx] && !filteredOptions[highlightedIdx].disabled) {
+        e.preventDefault();
+        handleSelect(filteredOptions[highlightedIdx].value);
+      }
+    } else if (e.key === "Tab") {
+      setOpen(false);
     }
   };
 
-  const groups: Array<{ group?: string; items: OptionItem[] }> = [];
-  for (const item of options) {
+  const groups: Array<{ group?: string; items: Array<OptionItem & { flatIndex: number }> }> = [];
+  filteredOptions.forEach((item, flatIndex) => {
     const last = groups[groups.length - 1];
     if (last && last.group === item.group) {
-      last.items.push(item);
+      last.items.push({ ...item, flatIndex });
     } else {
-      groups.push({ group: item.group, items: [item] });
+      groups.push({ group: item.group, items: [{ ...item, flatIndex }] });
     }
-  }
+  });
+
+  const isTransparentTrigger = className.includes("bg-transparent");
+  const resolvedContainerClass =
+    containerClassName !== undefined
+      ? containerClassName
+      : className.includes("w-auto") || (className.includes("rounded-full") && !className.includes("w-full"))
+        ? "w-auto"
+        : "w-full";
 
   return (
-    <div ref={containerRef} className="relative w-full">
+    <div ref={containerRef} className={`relative ${resolvedContainerClass}`} onKeyDown={handleKeyDown}>
       {required && (
         <input
           tabIndex={-1}
@@ -155,21 +307,27 @@ export const ModernSelect: React.FC<ModernSelectProps> = ({
         ref={buttonRef}
         type="button"
         disabled={disabled}
+        title={title}
+        aria-label={ariaLabel}
+        aria-haspopup="listbox"
+        aria-expanded={open}
         onClick={() => {
           if (disabled) return;
           if (!open) updatePosition();
           setOpen((prev) => !prev);
         }}
-        className={`w-full flex items-center justify-between gap-2 text-left transition cursor-pointer disabled:opacity-50 ${className} ${
-          open ? "ring-2 ring-slate-900 border-slate-900" : ""
+        className={`w-full flex items-center justify-between gap-2 text-left transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+          isTransparentTrigger ? "" : "hover:border-slate-300"
+        } ${className} ${
+          open ? (isTransparentTrigger ? "text-slate-950" : "ring-2 ring-slate-900/15 border-slate-900") : ""
         }`}
       >
-        <span className={`truncate ${!selectedOption ? "text-slate-400" : ""}`}>
+        <span className={`truncate ${!selectedOption ? "text-slate-400 font-normal" : ""}`}>
           {selectedOption ? selectedOption.label : placeholder}
         </span>
         <ChevronDown
-          className={`w-4 h-4 text-slate-400 shrink-0 transition-transform duration-200 ${
-            open ? "rotate-180 text-slate-800" : ""
+          className={`w-3.5 h-3.5 shrink-0 transition-transform duration-200 ${
+            open ? "rotate-180 text-slate-900" : "text-slate-400"
           }`}
         />
       </button>
@@ -179,6 +337,8 @@ export const ModernSelect: React.FC<ModernSelectProps> = ({
         createPortal(
           <div
             ref={menuRef}
+            role="listbox"
+            onKeyDown={handleKeyDown}
             style={{
               position: "fixed",
               top: coords.openUp ? undefined : coords.top,
@@ -187,35 +347,91 @@ export const ModernSelect: React.FC<ModernSelectProps> = ({
               width: coords.width,
               zIndex: 9999,
             }}
-            className="bg-white rounded-2xl border border-slate-200/90 shadow-2xl py-1.5 max-h-60 overflow-y-auto animate-crm-fade-up"
+            className="bg-white rounded-xl border border-slate-200/95 shadow-[0_14px_34px_-10px_rgba(15,23,42,0.22)] ring-1 ring-slate-900/5 overflow-hidden animate-crm-fade-up"
           >
-            {groups.map((grp, gIdx) => (
-              <div key={gIdx}>
-                {grp.group && (
-                  <div className="px-3.5 py-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400 bg-slate-50/80">
-                    {grp.group}
-                  </div>
-                )}
-                {grp.items.map((opt) => {
-                  const isSelected = opt.value === currentVal;
-                  return (
+            {showSearch && (
+              <div className="p-2 border-b border-slate-100 bg-slate-50/70">
+                <div className="relative flex items-center">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 pointer-events-none" />
+                  <input
+                    ref={searchInputRef}
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => {
+                      setSearchQuery(e.target.value);
+                      setHighlightedIdx(0);
+                    }}
+                    placeholder={searchPlaceholder}
+                    className="w-full pl-8 pr-7 py-1.5 rounded-lg border border-slate-200 bg-white text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-900/15 focus:border-slate-400"
+                  />
+                  {searchQuery && (
                     <button
-                      key={`${grp.group || "root"}-${opt.value}-${opt.label}`}
                       type="button"
-                      onClick={() => handleSelect(opt.value)}
-                      className={`w-full px-3.5 py-2 text-left text-xs flex items-center justify-between gap-2 transition ${
-                        isSelected
-                          ? "bg-slate-900 text-white font-semibold"
-                          : "text-slate-700 hover:bg-slate-100 hover:text-slate-950 font-medium"
-                      }`}
+                      onClick={() => {
+                        setSearchQuery("");
+                        searchInputRef.current?.focus({ preventScroll: true });
+                      }}
+                      className="absolute right-2 text-slate-400 hover:text-slate-700"
+                      aria-label="Clear search"
                     >
-                      <span className="truncate">{opt.label}</span>
-                      {isSelected && <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />}
+                      <X className="w-3 h-3" />
                     </button>
-                  );
-                })}
+                  )}
+                </div>
               </div>
-            ))}
+            )}
+
+            <div className="py-1 max-h-60 overflow-y-auto">
+              {filteredOptions.length === 0 ? (
+                <div className="px-3.5 py-4 text-center text-xs text-slate-500">
+                  No options match &ldquo;{searchQuery}&rdquo;
+                </div>
+              ) : (
+                groups.map((grp, gIdx) => (
+                  <div key={gIdx}>
+                    {grp.group && (
+                      <div className="sticky top-0 z-10 px-3.5 py-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400 bg-slate-50/95 backdrop-blur-xs border-y border-slate-100 first:border-t-0">
+                        {grp.group}
+                      </div>
+                    )}
+                    {grp.items.map((opt) => {
+                      const isSelected = opt.value === currentVal;
+                      const isHighlighted = opt.flatIndex === highlightedIdx;
+                      return (
+                        <button
+                          key={`${grp.group || "root"}-${opt.flatIndex}-${opt.value}`}
+                          ref={(el) => {
+                            optionRefs.current[opt.flatIndex] = el;
+                          }}
+                          type="button"
+                          role="option"
+                          aria-selected={isSelected}
+                          disabled={opt.disabled}
+                          onMouseEnter={() => {
+                            if (!opt.disabled) setHighlightedIdx(opt.flatIndex);
+                          }}
+                          onClick={() => {
+                            if (!opt.disabled) handleSelect(opt.value);
+                          }}
+                          className={`w-full px-3.5 py-2 text-left text-xs flex items-center justify-between gap-2 transition ${
+                            opt.disabled
+                              ? "text-slate-400 cursor-not-allowed bg-slate-50/50"
+                              : isSelected
+                                ? "bg-slate-900 text-white font-semibold"
+                                : isHighlighted
+                                  ? "bg-slate-100 text-slate-950 font-medium"
+                                  : "text-slate-700 hover:bg-slate-50 hover:text-slate-950 font-medium"
+                          }`}
+                        >
+                          <span className="truncate">{opt.label}</span>
+                          {isSelected && <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                ))
+              )}
+            </div>
           </div>,
           document.body
         )}
@@ -225,8 +441,10 @@ export const ModernSelect: React.FC<ModernSelectProps> = ({
 
 interface CustomSelectProps extends React.SelectHTMLAttributes<HTMLSelectElement> {
   label?: string;
-  options: Array<{ value: string | number; label: string }>;
+  options: Array<{ value: string | number; label: string; disabled?: boolean }>;
   containerClassName?: string;
+  searchable?: boolean | "auto";
+  placeholder?: string;
 }
 
 export const CustomSelect: React.FC<CustomSelectProps> = ({
@@ -238,6 +456,8 @@ export const CustomSelect: React.FC<CustomSelectProps> = ({
   containerClassName = "",
   disabled,
   required,
+  searchable = "auto",
+  placeholder,
 }) => {
   return (
     <div className={`relative ${containerClassName}`}>
@@ -251,10 +471,12 @@ export const CustomSelect: React.FC<CustomSelectProps> = ({
         onChange={onChange}
         disabled={disabled}
         required={required}
-        className={`bg-white px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs font-medium text-slate-800 shadow-xs hover:border-slate-300 ${className}`}
+        searchable={searchable}
+        placeholder={placeholder}
+        className={`bg-white px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs font-medium text-slate-800 shadow-xs ${className}`}
       >
         {options.map((opt) => (
-          <option key={opt.value} value={opt.value}>
+          <option key={opt.value} value={opt.value} disabled={opt.disabled}>
             {opt.label}
           </option>
         ))}

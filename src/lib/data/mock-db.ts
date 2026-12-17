@@ -127,6 +127,7 @@ export interface BusinessProfile {
   gstin: string;
   phone: string;
   email: string;
+  address?: string;
   city: string;
   state: string;
   accountType: BusinessAccountType;
@@ -137,6 +138,7 @@ export interface BusinessProfile {
   onboardingCompleted: boolean;
   paymentStatus?: "active" | "pending" | "trial";
   lastPaymentTxnId?: string;
+  lastPaymentMihPayId?: string;
   lastPaymentAmount?: number;
   lastPaymentAt?: string;
 }
@@ -272,8 +274,21 @@ export interface MockState {
     siteName: string;
     invoiceNumber: string;
     clientName: string;
+    clientBusinessName?: string;
+    clientPhone?: string;
+    clientAddress?: string;
+    clientGstin?: string;
     billType?: "tax_invoice" | "ra_bill" | "milestone" | "amc";
     workDescription?: string;
+    itemsSummary?: string;
+    lineItems?: Array<{
+      inventoryItemId: number;
+      name: string;
+      quantity: number;
+      unit: string;
+      unitPrice: number;
+    }>;
+    gstRatePct?: number;
     amount: number;
     taxGst: number;
     totalAmount: number;
@@ -476,7 +491,11 @@ export interface MockState {
     shopName: string;
     billNumber: string;
     customerName: string;
+    customerBusinessName?: string;
     customerPhone: string;
+    customerAddress?: string;
+    customerGstin?: string;
+    gstRatePct?: number;
     itemsSummary: string;
     lineItems?: Array<{
       inventoryItemId: number;
@@ -496,7 +515,9 @@ export interface MockState {
     shopId: number;
     shopName: string;
     customerName: string;
+    customerBusinessName?: string;
     customerPhone: string;
+    customerGstin?: string;
     deliveryAddress: string;
     itemsSummary: string;
     inventoryItemId?: number;

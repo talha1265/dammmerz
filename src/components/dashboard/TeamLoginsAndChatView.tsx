@@ -850,7 +850,7 @@ export const TeamLoginsView: React.FC<TeamLoginsViewProps> = ({
               <div className="grid grid-cols-3 gap-2.5">
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">ID Type</label>
-                  <select
+                  <ModernSelect
                     value={staffPatchDraft.idProofType || "Aadhaar"}
                     onChange={(e) =>
                       setStaffPatchDraft({
@@ -864,7 +864,7 @@ export const TeamLoginsView: React.FC<TeamLoginsViewProps> = ({
                     <option value="PAN">PAN</option>
                     <option value="Voter ID">Voter ID</option>
                     <option value="Driving License">DL</option>
-                  </select>
+                  </ModernSelect>
                 </div>
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">ID Last 4</label>
@@ -985,7 +985,7 @@ export const TeamLoginsView: React.FC<TeamLoginsViewProps> = ({
               </div>
               <div>
                 <label className="block font-semibold text-slate-700 mb-1">Role</label>
-                <select
+                <ModernSelect
                   value={userEditDraft.role}
                   onChange={(e) => setUserEditDraft({ ...userEditDraft, role: e.target.value as UserRole })}
                   className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white font-semibold"
@@ -995,7 +995,7 @@ export const TeamLoginsView: React.FC<TeamLoginsViewProps> = ({
                   <option value="project_manager">Project Manager (Restricted)</option>
                   <option value="manager">Manager (Restricted)</option>
                   <option value="owner">Owner / Co-Admin</option>
-                </select>
+                </ModernSelect>
               </div>
               <div>
                 <label className="block font-semibold text-slate-700 mb-1">Assigned Site / Branch</label>

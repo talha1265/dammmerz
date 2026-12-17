@@ -28,6 +28,7 @@ import {
 import { MockState, UserRole, getSaleCollectibleDue } from "@/lib/data/mock-db";
 import { DashboardModalKey } from "@/components/dashboard/DashboardModals";
 import { exportQuotationsCsv } from "@/lib/csv/export";
+import { ModernSelect } from "@/components/ui/select";
 
 export interface MidServiceSalesViewProps {
   data: MockState;
@@ -580,9 +581,11 @@ export const MidServiceSalesView: React.FC<MidServiceSalesViewProps> = ({
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5">
-              <select
+              <ModernSelect
                 value={billTypeFilter}
                 onChange={(e) => setBillTypeFilter(e.target.value as typeof billTypeFilter)}
+                searchable={false}
+                containerClassName="w-auto"
                 className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white text-slate-800 font-semibold"
               >
                 <option value="all">All Bill Types</option>
@@ -590,17 +593,19 @@ export const MidServiceSalesView: React.FC<MidServiceSalesViewProps> = ({
                 <option value="ra_bill">RA Progress Bill</option>
                 <option value="milestone">Milestone Bill</option>
                 <option value="amc">AMC / Retainer</option>
-              </select>
+              </ModernSelect>
 
-              <select
+              <ModernSelect
                 value={sortBy}
                 onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
+                searchable={false}
+                containerClassName="w-auto"
                 className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white text-slate-800 font-semibold"
               >
                 <option value="due_first">Sort: Overdue &amp; Due First</option>
                 <option value="highest">Sort: Highest Amount</option>
                 <option value="newest">Sort: Newest First</option>
-              </select>
+              </ModernSelect>
             </div>
           </div>
         )}
