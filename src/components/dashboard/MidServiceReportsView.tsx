@@ -708,7 +708,44 @@ export const MidServiceReportsView: React.FC<MidServiceReportsViewProps> = ({
                 No TDS entries match the current filter.
               </div>
             ) : (
-              <div className="overflow-x-auto">
+              <>
+              {/* Mobile TDS Cards */}
+              <div className="md:hidden divide-y divide-slate-100 rounded-xl border border-slate-200 overflow-hidden">
+                {filteredTds.map((t) => (
+                  <div key={t.id} className="p-3 bg-white space-y-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700">{t.section}</span>
+                          <span className="font-bold text-xs text-slate-950 truncate">{t.partyName}</span>
+                        </div>
+                        <div className="text-[10px] font-mono text-slate-500 mt-0.5">{t.pan} · {t.date}</div>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <div className="font-extrabold text-xs text-slate-950 tabular-nums">₹{t.tdsAmount.toLocaleString("en-IN")}</div>
+                        <div className="text-[10px] text-slate-500">({t.tdsRatePct}% of ₹{t.billAmount.toLocaleString("en-IN")})</div>
+                      </div>
+                    </div>
+                    <div className="flex justify-end">
+                      {t.status === "deposited" ? (
+                        <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold">
+                          Deposited {t.challanBSR ? `• ${t.challanBSR}` : ""}
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => handleMarkTdsDeposited(t.id)}
+                          className="px-3 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-xs font-bold cursor-pointer"
+                        >
+                          Mark Deposited
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="hidden md:block overflow-x-auto">
                 <table className="w-full text-left text-xs">
                   <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase font-semibold text-[11px]">
                     <tr>
@@ -761,6 +798,7 @@ export const MidServiceReportsView: React.FC<MidServiceReportsViewProps> = ({
                   </tbody>
                 </table>
               </div>
+              </>
             )}
           </div>
         </div>
@@ -820,7 +858,39 @@ export const MidServiceReportsView: React.FC<MidServiceReportsViewProps> = ({
                 No operating expenses match the current filter.
               </div>
             ) : (
-              <div className="overflow-x-auto">
+              <>
+              {/* Mobile Expense Cards */}
+              <div className="md:hidden divide-y divide-slate-100 rounded-xl border border-slate-200 overflow-hidden">
+                {filteredExpenses.map((exp) => (
+                  <div key={exp.id} className="p-3 bg-white flex items-start justify-between gap-2">
+                    <div className="min-w-0 space-y-1">
+                      <div className="font-bold text-sm text-slate-950 truncate">{exp.title}</div>
+                      <div className="flex items-center gap-1.5 flex-wrap text-[10px]">
+                        <span className="font-mono text-slate-500">{exp.date}</span>
+                        <span className="px-1.5 py-0.5 rounded bg-rose-50 text-rose-800 border border-rose-200 font-semibold">
+                          {exp.category}
+                        </span>
+                        <span className="font-semibold text-slate-600">{exp.paymentMode}</span>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span className="font-extrabold text-sm text-rose-700 tabular-nums">
+                        ₹{exp.amount.toLocaleString("en-IN")}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteExpense(exp.id)}
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
+                        title="Delete expense"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="hidden md:block overflow-x-auto">
                 <table className="w-full text-left text-xs">
                   <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase font-semibold text-[11px]">
                     <tr>
@@ -861,6 +931,7 @@ export const MidServiceReportsView: React.FC<MidServiceReportsViewProps> = ({
                   </tbody>
                 </table>
               </div>
+              </>
             )}
           </div>
 
@@ -961,7 +1032,28 @@ export const MidServiceReportsView: React.FC<MidServiceReportsViewProps> = ({
                 No journal vouchers logged yet.
               </div>
             ) : (
-              <div className="overflow-x-auto">
+              <>
+              {/* Mobile Voucher Cards */}
+              <div className="md:hidden divide-y divide-slate-100 rounded-xl border border-slate-200 overflow-hidden">
+                {voucherList.map((v) => (
+                  <div key={v.id} className="p-3 bg-white flex items-start justify-between gap-2">
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-mono text-xs font-bold text-slate-900">{v.voucherNo}</span>
+                        <span className="text-[10px] text-slate-500 uppercase">{v.type} · {v.date}</span>
+                      </div>
+                      <div className="text-xs font-semibold text-slate-900 truncate">Dr: {v.debitAccount}</div>
+                      <div className="text-[11px] text-slate-500 truncate">Cr: {v.creditAccount}</div>
+                      {v.narration && <div className="text-[10px] text-slate-400 truncate">{v.narration}</div>}
+                    </div>
+                    <span className="shrink-0 font-extrabold text-xs text-slate-950 tabular-nums">
+                      ₹{v.amount.toLocaleString("en-IN")}
+                    </span>
+                  </div>
+                ))}
+              </div>
+
+              <div className="hidden md:block overflow-x-auto">
                 <table className="w-full text-left text-xs">
                   <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase font-semibold text-[11px]">
                     <tr>
@@ -992,6 +1084,7 @@ export const MidServiceReportsView: React.FC<MidServiceReportsViewProps> = ({
                   </tbody>
                 </table>
               </div>
+              </>
             )}
           </div>
         </div>

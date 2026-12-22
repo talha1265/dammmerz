@@ -4,6 +4,11 @@ import "./globals.css";
 export const metadata: Metadata = {
   title: "DAMMERZ CRM | India's AI-Powered Construction & Enterprise CRM",
   description: "Advanced Indian Construction & Project CRM with Multi-Site Inventory, Labor Attendance, WhatsApp Executive Access, Staged AI Approvals, and Autonomous Multi-Agent Workspace.",
+  manifest: "/manifest.json",
+  icons: {
+    icon: "/icon.svg",
+    apple: "/icon.svg",
+  },
   appleWebApp: {
     capable: true,
     statusBarStyle: "default",
@@ -26,7 +31,7 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en">
-      <body className="min-h-screen bg-[#fbfbfc] text-slate-900 antialiased selection:bg-slate-900 selection:text-white">
+      <body className="min-h-[100dvh] bg-[#fbfbfc] text-slate-900 antialiased selection:bg-slate-900 selection:text-white">
         {children}
       </body>
     </html>

@@ -1,10 +1,12 @@
 node_modules
 .next
+.next-verify
 out
 build
 dist
 .env*.local
 .env
+*.tsbuildinfo
 .DS_Store
 *.log
 npm-debug.log*

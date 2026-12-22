@@ -888,7 +888,65 @@ export const MidServiceDprView: React.FC<MidServiceDprViewProps> = ({
         </div>
       ) : (
         /* Tabular Summary Register View */
-        <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto shadow-sm">
+        <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-sm">
+          {/* Mobile DPR Cards */}
+          <div className="md:hidden divide-y divide-slate-100">
+            {filteredReports.map((report) => {
+              const blockerPresent = hasActiveBlocker(report.blockers);
+              const isVerified = report.approvalStatus === "approved";
+              return (
+                <div key={report.id} className="p-3.5 space-y-2">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="font-bold text-sm text-slate-950 truncate">{report.siteName}</div>
+                      <div className="text-[11px] text-slate-500 font-mono">
+                        {report.date} · {report.weather} · {report.engineerName}
+                      </div>
+                    </div>
+                    <span
+                      className={`shrink-0 px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                        isVerified
+                          ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                          : "bg-amber-50 text-amber-800 border border-amber-200"
+                      }`}
+                    >
+                      {isVerified ? "Verified" : "Pending"}
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-700 line-clamp-2">{report.workCompleted}</p>
+                  <div className="flex items-center justify-between gap-2 pt-0.5">
+                    <div className="flex items-center gap-2 text-[11px]">
+                      <span className="font-bold text-slate-900">{report.laborCount} workers</span>
+                      {blockerPresent && (
+                        <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-900 border border-amber-200 font-semibold truncate max-w-[140px]">
+                          {report.blockers}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => openReportDrawer(report, "view")}
+                        className="px-2.5 py-1.5 rounded-lg bg-slate-100 text-slate-800 text-xs font-bold"
+                      >
+                        Open
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openReportDrawer(report, "edit")}
+                        className="px-2.5 py-1.5 rounded-lg bg-blue-50 text-blue-700 text-xs font-bold"
+                      >
+                        Edit
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Desktop Table */}
+          <div className="hidden md:block overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase tracking-wider font-semibold text-[11px]">
               <tr>
@@ -965,6 +1023,7 @@ export const MidServiceDprView: React.FC<MidServiceDprViewProps> = ({
               })}
             </tbody>
           </table>
+          </div>
         </div>
       )}
 

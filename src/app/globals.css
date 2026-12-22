@@ -25,6 +25,7 @@
   --radius: 0.5rem;
 }
 
+html,
 body {
   color: var(--foreground);
   background: var(--background);
@@ -32,6 +33,9 @@ body {
   -webkit-font-smoothing: antialiased;
   -webkit-tap-highlight-color: transparent;
   overscroll-behavior-y: contain;
+  overscroll-behavior-x: none;
+  overflow-x: clip;
+  max-width: 100%;
 }
 
 button,
@@ -181,4 +185,47 @@ select optgroup {
   color: #475569;
   font-weight: 700;
   font-size: 11px;
+}
+
+/* Native App Bottom-Sheet Modals & iOS Input Anti-Zoom on Mobile */
+@media (max-width: 639px) {
+  .crm-modal-backdrop {
+    backdrop-filter: blur(4px);
+    -webkit-backdrop-filter: blur(4px);
+  }
+
+  .crm-modal-backdrop > div {
+    position: relative;
+    border-radius: 1.75rem 1.75rem 0 0 !important;
+    max-height: 92dvh !important;
+    overflow-y: auto !important;
+    -webkit-overflow-scrolling: touch;
+    margin: 0 !important;
+    width: 100% !important;
+    box-shadow: 0 -16px 48px rgba(15, 23, 42, 0.22) !important;
+    padding-bottom: calc(1.35rem + env(safe-area-inset-bottom)) !important;
+    animation: crmSheetUp 0.26s cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+
+  .crm-modal-backdrop > div::before {
+    content: "";
+    display: block;
+    width: 38px;
+    height: 4px;
+    border-radius: 9999px;
+    background: #cbd5e1;
+    margin: 8px auto 4px;
+    flex-shrink: 0;
+  }
+
+  .crm-modal-backdrop input:not([type="checkbox"]):not([type="radio"]),
+  .crm-modal-backdrop textarea,
+  .crm-modal-backdrop select {
+    font-size: 16px;
+  }
+
+  button:not(:disabled):active,
+  a[role="button"]:active {
+    transform: scale(0.975);
+  }
 }

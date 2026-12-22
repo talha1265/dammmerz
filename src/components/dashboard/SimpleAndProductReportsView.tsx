@@ -13,7 +13,6 @@ import {
   X,
 } from "lucide-react";
 import { MockState, getBranchMeta } from "@/lib/data/mock-db";
-import { DashboardModalKey, DashboardViewKey } from "@/components/dashboard/DashboardModals";
 import { DashboardAnalyticsCharts } from "@/components/dashboard/DashboardAnalyticsCharts";
 import { MidServiceReportsViewProps } from "@/components/dashboard/MidServiceReportsView";
 import { ModernSelect } from "@/components/ui/select";
@@ -266,7 +265,57 @@ export const SimpleAndProductReportsView: React.FC<SimpleAndProductReportsViewPr
               No shops or manufacturing units added yet. Add a branch to compare branch-wise sales &amp; profit.
             </div>
           ) : (
-            <div className="overflow-x-auto">
+            <>
+            {/* Mobile Branch P&L Cards */}
+            <div className="md:hidden space-y-2.5">
+              {productBranches.map((shp) => {
+                const posRev = (rawData.shopSales || [])
+                  .filter((b) => b.shopId === shp.id)
+                  .reduce((acc, b) => acc + b.totalAmount, 0);
+                const invRev = rawData.sales
+                  .filter((s) => s.siteId === shp.id)
+                  .reduce((acc, s) => acc + s.totalAmount, 0);
+                const branchSales = posRev + invRev;
+                const branchPurchases = rawData.purchases
+                  .filter((p) => p.siteId === shp.id)
+                  .reduce((acc, p) => acc + p.totalAmount, 0);
+                const branchMargin = branchSales - branchPurchases;
+                const meta = getBranchMeta(shp.branchType);
+                return (
+                  <div key={shp.id} className="rounded-xl border border-slate-200 bg-slate-50/60 p-3.5 space-y-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="font-mono text-[10px] font-bold text-blue-700">{shp.code}</span>
+                          <span className="px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-700 font-semibold text-[10px]">
+                            {meta.shortLabel}
+                          </span>
+                        </div>
+                        <div className="font-bold text-sm text-slate-950 truncate mt-0.5">{shp.name}</div>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <div className="text-[10px] font-semibold uppercase text-slate-500">Margin</div>
+                        <div className={`text-sm font-extrabold tabular-nums ${branchMargin >= 0 ? "text-emerald-700" : "text-red-700"}`}>
+                          ₹{branchMargin.toLocaleString("en-IN")}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2 text-xs bg-white rounded-lg p-2 border border-slate-100">
+                      <div>
+                        <span className="block text-[10px] text-slate-500">Sales</span>
+                        <span className="font-bold text-emerald-700 tabular-nums">₹{branchSales.toLocaleString("en-IN")}</span>
+                      </div>
+                      <div>
+                        <span className="block text-[10px] text-slate-500">Purchases</span>
+                        <span className="font-bold text-slate-800 tabular-nums">₹{branchPurchases.toLocaleString("en-IN")}</span>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="hidden md:block overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase font-semibold">
                   <tr>
@@ -318,13 +367,60 @@ export const SimpleAndProductReportsView: React.FC<SimpleAndProductReportsViewPr
                 </tbody>
               </table>
             </div>
+            </>
           )
         ) : rawData.sites.length === 0 ? (
           <div className="py-8 text-center text-xs text-slate-500 bg-slate-50 rounded-xl">
             No sites available yet. Add projects to see site-wise profitability and revenue allocation.
           </div>
         ) : (
-          <div className="overflow-x-auto">
+          <>
+          {/* Mobile Site Profitability Cards */}
+          <div className="md:hidden space-y-2.5">
+            {rawData.sites.map((site) => {
+              const fin = getSiteFinancials(site);
+              const laborAndExp = fin.siteWagesInr + fin.siteExpensesInr;
+              return (
+                <div
+                  key={site.id}
+                  className={`rounded-xl border border-slate-200 p-3.5 space-y-2 ${selectedSiteFilter === site.id ? "bg-blue-50/40" : "bg-slate-50/60"}`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <span className="font-mono text-[10px] font-bold text-blue-700">{site.code}</span>
+                      <div className="font-bold text-sm text-slate-950 truncate">{site.name}</div>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <div className="text-[10px] font-semibold uppercase text-slate-500">Net Margin</div>
+                      <div className={`text-sm font-extrabold tabular-nums ${fin.netMarginInr >= 0 ? "text-emerald-700" : "text-red-700"}`}>
+                        ₹{fin.netMarginInr.toLocaleString("en-IN")}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 text-xs bg-white rounded-lg p-2.5 border border-slate-100">
+                    <div>
+                      <span className="block text-[10px] text-slate-500">Budget</span>
+                      <span className="font-semibold text-slate-800 tabular-nums">₹{site.budget.toLocaleString("en-IN")}</span>
+                    </div>
+                    <div>
+                      <span className="block text-[10px] text-slate-500">Invoiced</span>
+                      <span className="font-bold text-emerald-700 tabular-nums">₹{fin.siteBilledInr.toLocaleString("en-IN")}</span>
+                    </div>
+                    <div>
+                      <span className="block text-[10px] text-slate-500">Material POs</span>
+                      <span className="font-semibold text-slate-800 tabular-nums">₹{fin.sitePurchasesInr.toLocaleString("en-IN")}</span>
+                    </div>
+                    <div>
+                      <span className="block text-[10px] text-slate-500">Labor &amp; Exp</span>
+                      <span className="font-semibold text-slate-700 tabular-nums">₹{laborAndExp.toLocaleString("en-IN")}</span>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase font-semibold">
                 <tr>
@@ -367,11 +463,12 @@ export const SimpleAndProductReportsView: React.FC<SimpleAndProductReportsViewPr
               </tbody>
             </table>
           </div>
+          </>
         )}
       </div>
 
       {/* Operating Expenses Register (Kharch Register) */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-4">
+      <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-6 shadow-sm space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider">
@@ -396,7 +493,39 @@ export const SimpleAndProductReportsView: React.FC<SimpleAndProductReportsViewPr
             No shop rent, freight, electricity, or overhead expenses recorded yet.
           </div>
         ) : (
-          <div className="overflow-x-auto">
+          <>
+          {/* Mobile Expenses Cards */}
+          <div className="md:hidden divide-y divide-slate-100 rounded-xl border border-slate-200 overflow-hidden">
+            {expensesList.map((exp) => (
+              <div key={exp.id} className="p-3 bg-white flex items-start justify-between gap-2">
+                <div className="min-w-0 space-y-1">
+                  <div className="font-bold text-sm text-slate-950 truncate">{exp.title}</div>
+                  <div className="flex items-center gap-1.5 flex-wrap text-[10px]">
+                    <span className="font-mono text-slate-500">{exp.date}</span>
+                    <span className="px-1.5 py-0.5 rounded bg-rose-50 text-rose-800 border border-rose-200 font-semibold">
+                      {exp.category}
+                    </span>
+                    <span className="font-semibold text-slate-600">{exp.paymentMode}</span>
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <span className="font-extrabold text-sm text-rose-700 tabular-nums">
+                    ₹{exp.amount.toLocaleString("en-IN")}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteExpense(exp.id)}
+                    className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 transition"
+                    title="Delete expense"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase font-semibold">
                 <tr>
@@ -437,6 +566,7 @@ export const SimpleAndProductReportsView: React.FC<SimpleAndProductReportsViewPr
               </tbody>
             </table>
           </div>
+          </>
         )}
       </div>
 
@@ -536,7 +666,44 @@ export const SimpleAndProductReportsView: React.FC<SimpleAndProductReportsViewPr
                 No Section 194C / 194J contractor TDS entries logged yet.
               </div>
             ) : (
-              <div className="overflow-x-auto">
+              <>
+              {/* Mobile TDS Cards */}
+              <div className="md:hidden divide-y divide-slate-100 rounded-xl border border-slate-200 overflow-hidden">
+                {(rawData.tdsRecords || []).map((t) => (
+                  <div key={t.id} className="p-3 bg-white space-y-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700">{t.section}</span>
+                          <span className="font-bold text-xs text-slate-950 truncate">{t.partyName}</span>
+                        </div>
+                        <div className="text-[10px] font-mono text-slate-500 mt-0.5">{t.pan} • {t.date}</div>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <div className="font-extrabold text-xs text-slate-950 tabular-nums">₹{t.tdsAmount.toLocaleString("en-IN")}</div>
+                        <div className="text-[10px] text-slate-500">({t.tdsRatePct}% of ₹{t.billAmount.toLocaleString("en-IN")})</div>
+                      </div>
+                    </div>
+                    <div className="flex justify-end">
+                      {t.status === "deposited" ? (
+                        <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold">
+                          Deposited {t.challanBSR ? `• ${t.challanBSR}` : ""}
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => handleMarkTdsDeposited(t.id)}
+                          className="px-3 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-xs font-bold"
+                        >
+                          Mark Deposited
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="hidden md:block overflow-x-auto">
                 <table className="w-full text-left text-xs">
                   <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase font-semibold">
                     <tr>
@@ -587,11 +754,12 @@ export const SimpleAndProductReportsView: React.FC<SimpleAndProductReportsViewPr
                   </tbody>
                 </table>
               </div>
+              </>
             )}
           </div>
 
           {/* Journal Vouchers & Day Book Ledger */}
-          <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-4">
+          <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-6 shadow-sm space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider flex items-center gap-2">
@@ -686,7 +854,28 @@ export const SimpleAndProductReportsView: React.FC<SimpleAndProductReportsViewPr
                 No journal vouchers logged yet. Post an adjustment entry to maintain your Day Book.
               </div>
             ) : (
-              <div className="overflow-x-auto">
+              <>
+              {/* Mobile Journal Voucher Cards */}
+              <div className="md:hidden divide-y divide-slate-100 rounded-xl border border-slate-200 overflow-hidden">
+                {(rawData.journalVouchers || []).slice(0, 6).map((v) => (
+                  <div key={v.id} className="p-3 bg-white flex items-start justify-between gap-2">
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-mono text-xs font-bold text-slate-900">{v.voucherNo}</span>
+                        <span className="text-[10px] text-slate-500 uppercase">{v.type} • {v.date}</span>
+                      </div>
+                      <div className="text-xs font-semibold text-slate-900 truncate">Dr: {v.debitAccount}</div>
+                      <div className="text-[11px] text-slate-500 truncate">Cr: {v.creditAccount}</div>
+                      {v.narration && <div className="text-[10px] text-slate-400 truncate">{v.narration}</div>}
+                    </div>
+                    <span className="shrink-0 font-extrabold text-xs text-slate-950 tabular-nums">
+                      ₹{v.amount.toLocaleString("en-IN")}
+                    </span>
+                  </div>
+                ))}
+              </div>
+
+              <div className="hidden md:block overflow-x-auto">
                 <table className="w-full text-left text-xs">
                   <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase font-semibold">
                     <tr>
@@ -719,6 +908,7 @@ export const SimpleAndProductReportsView: React.FC<SimpleAndProductReportsViewPr
                   </tbody>
                 </table>
               </div>
+              </>
             )}
           </div>
         </div>

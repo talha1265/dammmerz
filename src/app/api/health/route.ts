@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { sql } from "@/lib/db";
 import { payu } from "@/lib/payu";
+import { getGeminiConfigStatus } from "@/lib/gemini";
 
 export const dynamic = "force-dynamic";
 
@@ -15,8 +16,7 @@ export async function GET() {
     dbConnected = false;
   }
 
-  const geminiConfigured =
-    Boolean(process.env.GEMINI_API_KEY) && !process.env.GEMINI_API_KEY?.includes("Dummy");
+  const geminiConfigured = getGeminiConfigStatus().configured;
   const whatsappLive =
     Boolean(process.env.WHATSAPP_TOKEN) &&
     !process.env.WHATSAPP_TOKEN?.includes("TEST_") &&

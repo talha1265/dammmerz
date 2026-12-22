@@ -3,19 +3,22 @@
 import React from "react";
 import {
   Bot,
-  Building2,
+  ClipboardList,
   Factory,
   HardHat,
   HelpCircle,
   KeyRound,
-  LayoutDashboard,
+  LayoutGrid,
   Lock,
   Plus,
   Printer,
   ShieldAlert,
   ShoppingBag,
+  ShoppingCart,
   Smartphone,
   Store,
+  Users,
+  Wallet,
   Warehouse,
   Wrench,
   X,
@@ -123,6 +126,7 @@ export interface DashboardModalsProps {
   setActiveView: React.Dispatch<React.SetStateAction<DashboardViewKey>>;
   isSimpleMode: boolean;
   pendingApprovalsCount: number;
+  onOpenMobileMenu?: () => void;
   siteForm: {
     name: string;
     code: string;
@@ -460,6 +464,8 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
   handleReceiveCustomerPayment,
   handleQuickAddProduct,
 }) => {
+  const [quickAddSheetOpen, setQuickAddSheetOpen] = React.useState(false);
+
   const [prodTargetMode, setProdTargetMode] = React.useState<"existing" | "new">("existing");
   const [prodFinishedId, setProdFinishedId] = React.useState("");
   const [prodNewName, setProdNewName] = React.useState("");
@@ -893,10 +899,6 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
     );
   };
 
-  const hasMfgUnit =
-    data.businessProfile?.businessSubType === "manufacturing" ||
-    (data.shops || []).some((s) => s.branchType === "manufacturing_unit" || s.branchType === "workshop_assembly");
-
   const handleSaveProductionBatch = (e: React.FormEvent) => {
     e.preventDefault();
     const qtyMade = Math.abs(Number(prodQty) || 0);
@@ -1015,7 +1017,7 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
     <>
       {/* Add Site Modal */}
       {modalOpen === "site" && (
-        <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-sm crm-modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4">
           <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-xl border border-slate-200">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <h3 className="font-bold text-slate-950 text-base">Add New Construction Site / Project</h3>
@@ -1171,7 +1173,7 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
 
       {/* Add Warehouse / Godown Modal */}
       {modalOpen === "warehouse" && (
-        <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-sm crm-modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4">
           <div className="bg-white rounded-2xl max-w-lg w-full p-5 sm:p-6 shadow-xl border border-slate-200 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <div className="flex items-center gap-2">
@@ -1322,7 +1324,7 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
       {modalOpen === "inventory" && (() => {
         const isProductAcc = data.businessProfile?.accountType === "product_based";
         return (
-        <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-sm crm-modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4">
           <div className="bg-white rounded-2xl max-w-lg w-full p-5 sm:p-6 shadow-xl border border-slate-200 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <h3 className="font-bold text-slate-950 text-base">
@@ -1500,7 +1502,7 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
       </datalist>
 
       {modalOpen === "sale" && (
-        <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-sm crm-modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4">
           <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-xl border border-slate-200 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <h3 className="font-bold text-slate-950 text-base">
@@ -1899,7 +1901,7 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
       {modalOpen === "purchase" && (() => {
         const isProductAcc = data.businessProfile?.accountType === "product_based";
         return (
-        <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-sm crm-modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4">
           <div className="bg-white rounded-2xl max-w-lg w-full p-5 sm:p-6 shadow-xl border border-slate-200 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <h3 className="font-bold text-slate-950 text-base">
@@ -2186,7 +2188,7 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
             .replace(/(^\.|\.$)/g, "");
 
         return (
-        <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-sm crm-modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4">
           <div className="bg-white rounded-2xl max-w-xl w-full p-5 sm:p-6 shadow-xl border border-slate-200 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <div>
@@ -2688,7 +2690,7 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
       {modalOpen === "vendor" && (() => {
         const isProductAcc = data.businessProfile?.accountType === "product_based";
         return (
-        <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-sm crm-modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4">
           <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-xl border border-slate-200 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <h3 className="font-bold text-slate-950 text-base">
@@ -2812,7 +2814,7 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
 
       {/* Add Tender Modal */}
       {modalOpen === "tender" && (
-        <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-sm crm-modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4">
           <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-xl border border-slate-200">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <h3 className="font-bold text-slate-950 text-base">Track New Infrastructure Tender</h3>
@@ -2927,7 +2929,7 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
 
       {/* Add Daily Progress Report (DPR) Modal */}
       {modalOpen === "dpr" && (
-        <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-sm crm-modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4">
           <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-xl border border-slate-200">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <h3 className="font-bold text-slate-950 text-base">Submit Daily Progress Report (DPR)</h3>
@@ -3058,7 +3060,7 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
       {modalOpen === "shop" && (() => {
         const selectedBranchMeta = getBranchMeta(shopForm.branchType);
         return (
-        <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-xs crm-modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4">
           <div className="bg-white rounded-2xl border border-slate-200 max-w-lg w-full p-5 sm:p-6 shadow-2xl max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <div className="flex items-center gap-2">
@@ -3234,7 +3236,7 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
 
       {/* MODAL: NEW CUSTOMER ORDER (DELIVERY & FULFILLMENT) */}
       {modalOpen === "customer_order" && (
-        <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-xs crm-modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4">
           <div className="bg-white rounded-2xl border border-slate-200 max-w-lg w-full p-5 sm:p-6 shadow-2xl max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <div className="flex items-center gap-2">
@@ -3497,7 +3499,7 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
 
       {/* MODAL: NEW COUNTER POS BILL */}
       {modalOpen === "pos_bill" && (
-        <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-xs crm-modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4">
           <div className="bg-white rounded-2xl border border-slate-200 max-w-lg w-full p-5 sm:p-6 shadow-2xl max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <h3 className="font-bold text-slate-950 text-base">
@@ -3724,7 +3726,7 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
 
       {/* MODAL: MATERIAL TRANSFER NOTE (MTN) */}
       {modalOpen === "transfer" && (
-        <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-xs crm-modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4">
           <div className="bg-white rounded-2xl border border-slate-200 max-w-lg w-full p-5 sm:p-6 shadow-2xl max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <h3 className="font-bold text-slate-950 text-base">Create Material Transfer Note (MTN)</h3>
@@ -3855,7 +3857,7 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
 
       {/* MODAL: GOODS RECEIPT NOTE (GRN) */}
       {modalOpen === "grn" && (
-        <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-xs crm-modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4">
           <div className="bg-white rounded-2xl border border-slate-200 max-w-lg w-full p-5 sm:p-6 shadow-2xl max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <h3 className="font-bold text-slate-950 text-base">Log Inward Goods Receipt Note (GRN)</h3>
@@ -3977,7 +3979,7 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
 
       {/* MODAL: MATERIAL ISSUE SLIP (MIS) */}
       {modalOpen === "issue" && (
-        <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-xs crm-modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4">
           <div className="bg-white rounded-2xl border border-slate-200 max-w-lg w-full p-5 sm:p-6 shadow-2xl max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <h3 className="font-bold text-slate-950 text-base">Issue Material to Contractor / Gang (MIS)</h3>
@@ -4085,7 +4087,7 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
 
       {/* MODAL: PRINTABLE RETAIL POS GST BILL RECEIPT */}
       {selectedShopBillForPrint && (
-        <div className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-xs crm-modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4">
           <div className="bg-white rounded-2xl border border-slate-200 max-w-md w-full p-5 sm:p-6 shadow-2xl max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-3 border-b border-slate-200 print:hidden">
               <h3 className="font-bold text-slate-900 text-sm">POS Counter {isSimpleMode ? "Receipt" : "GST Receipt"}</h3>
@@ -4255,7 +4257,7 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
 
       {/* MODAL: CREATE TEAM LOGIN (OWNER ONLY) */}
       {modalOpen === "user_login" && userRole === "owner" && (
-        <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-xs crm-modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4">
           <div className="bg-white rounded-2xl border border-slate-200 max-w-lg w-full p-5 sm:p-6 shadow-2xl max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <h3 className="font-bold text-slate-950 text-base">Create Team Login (Owner Only)</h3>
@@ -4435,7 +4437,7 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
 
       {/* MODAL: BUSINESS PROFILE & ACCOUNT TYPE (OWNER ONLY + PASSWORD CONFIRMATION) */}
       {modalOpen === "business_profile" && userRole === "owner" && (
-        <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-xs crm-modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4">
           <div className="bg-white rounded-2xl border border-slate-200 max-w-lg w-full p-5 sm:p-6 shadow-2xl max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <h3 className="font-bold text-slate-950 text-base">Business Profile &amp; Account Configuration</h3>
@@ -4743,7 +4745,7 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
 
       {/* MODAL: EDIT APPROVAL REQUEST (OWNER ONLY) */}
       {modalOpen === "edit_approval" && userRole === "owner" && (
-        <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-xs crm-modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4">
           <div className="bg-white rounded-2xl border border-slate-200 max-w-lg w-full p-5 sm:p-6 shadow-2xl max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <h3 className="font-bold text-slate-950 text-base">
@@ -4849,7 +4851,7 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
 
       {/* MODAL: 1-TAP RAW MATERIAL -> READY PRODUCTION BATCH (FOR SMALL MANUFACTURERS & WORKSHOPS) */}
       {modalOpen === "production" && (
-        <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-xs crm-modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4">
           <div className="bg-white rounded-2xl border border-slate-200 max-w-lg w-full p-5 sm:p-6 shadow-2xl max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <div className="flex items-center gap-2">
@@ -5038,7 +5040,7 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
 
       {/* MODAL: DETAILED HINGLISH USER GUIDE */}
       {modalOpen === "help_guide" && (
-        <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-xs crm-modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4">
           <div className="bg-white rounded-2xl border border-slate-200 max-w-2xl w-full p-5 sm:p-6 shadow-2xl max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <h3 className="font-bold text-slate-950 text-base flex items-center gap-2">
@@ -5119,7 +5121,7 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
 
       {/* MODAL: BUSINESS EXPENSE (KHARCH LIKHO) */}
       {modalOpen === "expense" && (
-        <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-sm crm-modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4">
           <div className="bg-white rounded-2xl border border-slate-200 max-w-md w-full p-6 shadow-2xl">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <div>
@@ -5267,7 +5269,7 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
 
       {/* MODAL: QUOTATION / PRICE ESTIMATE */}
       {modalOpen === "quotation" && (
-        <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-sm crm-modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4">
           <div className="bg-white rounded-2xl border border-slate-200 max-w-lg w-full p-5 sm:p-6 shadow-2xl max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <div>
@@ -5410,7 +5412,7 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
 
       {/* MODAL: STOCK RETURN (MAAL WAPSI — SALES / PURCHASE RETURN) */}
       {modalOpen === "stock_return" && (
-        <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-sm crm-modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4">
           <div className="bg-white rounded-2xl border border-slate-200 max-w-md w-full p-6 shadow-2xl">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <div>
@@ -5555,7 +5557,7 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
 
       {/* MODAL: PARTIAL OR FULL SUPPLIER PAYMENT (VENDOR KHATA) */}
       {modalOpen === "supplier_payment" && (
-        <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-sm crm-modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4">
           <div className="bg-white rounded-2xl border border-slate-200 max-w-md w-full p-6 shadow-2xl">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <div>
@@ -5676,7 +5678,7 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
 
       {/* MODAL: RECEIVE CUSTOMER UDHAR PAYMENT (JAMA) */}
       {modalOpen === "customer_payment" && (
-        <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-sm crm-modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4">
           <div className="bg-white rounded-2xl border border-slate-200 max-w-md w-full p-5 sm:p-6 shadow-2xl max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <div>
@@ -5807,90 +5809,302 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
         </div>
       )}
 
+      {/* Mobile Native Quick-Create Bottom Action Sheet */}
+      {quickAddSheetOpen && (
+        <div
+          onClick={() => setQuickAddSheetOpen(false)}
+          className="md:hidden fixed inset-0 z-50 bg-slate-950/45 backdrop-blur-xs flex items-end justify-center"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full bg-white rounded-t-3xl border-t border-slate-200 shadow-2xl px-4 pt-3 pb-[calc(1.25rem+env(safe-area-inset-bottom))] space-y-3.5 animate-crm-sheet-up"
+          >
+            <div className="w-10 h-1 rounded-full bg-slate-300 mx-auto" />
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-extrabold text-slate-950">
+                  {isSimpleMode ? "Quick Add (Naya Entry Karein)" : "Quick Create Action"}
+                </h3>
+                <p className="text-[11px] text-slate-500">Tap any action to open immediately</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setQuickAddSheetOpen(false)}
+                className="p-1.5 rounded-full bg-slate-100 text-slate-600"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5 text-left">
+              {data.businessProfile?.accountType === "product_based" ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuickAddSheetOpen(false);
+                      setModalOpen("pos_bill");
+                    }}
+                    className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-950 flex items-center gap-2.5 active:scale-95 transition"
+                  >
+                    <div className="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
+                      <Receipt className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-xs font-extrabold truncate">{isSimpleMode ? "New POS Bill" : "Counter POS Bill"}</div>
+                      <div className="text-[10px] text-emerald-700 truncate">Quick retail slip</div>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuickAddSheetOpen(false);
+                      setModalOpen("sale");
+                    }}
+                    className="p-3.5 rounded-2xl bg-blue-50 border border-blue-200 text-blue-950 flex items-center gap-2.5 active:scale-95 transition"
+                  >
+                    <div className="w-9 h-9 rounded-xl bg-blue-600 text-white flex items-center justify-center shrink-0">
+                      <Printer className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-xs font-extrabold truncate">Tax Invoice</div>
+                      <div className="text-[10px] text-blue-700 truncate">B2B / GST party bill</div>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuickAddSheetOpen(false);
+                      setModalOpen("inventory");
+                    }}
+                    className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-amber-950 flex items-center gap-2.5 active:scale-95 transition"
+                  >
+                    <div className="w-9 h-9 rounded-xl bg-amber-600 text-white flex items-center justify-center shrink-0">
+                      <Warehouse className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-xs font-extrabold truncate">{isSimpleMode ? "Add Stock (Maal)" : "Add Product / SKU"}</div>
+                      <div className="text-[10px] text-amber-800 truncate">Update catalog</div>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuickAddSheetOpen(false);
+                      setModalOpen("purchase");
+                    }}
+                    className="p-3.5 rounded-2xl bg-indigo-50 border border-indigo-200 text-indigo-950 flex items-center gap-2.5 active:scale-95 transition"
+                  >
+                    <div className="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0">
+                      <ShoppingCart className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-xs font-extrabold truncate">{isSimpleMode ? "Purchase (Kharid)" : "Restock Purchase"}</div>
+                      <div className="text-[10px] text-indigo-700 truncate">Log supplier PO</div>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuickAddSheetOpen(false);
+                      setModalOpen("expense");
+                    }}
+                    className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-rose-950 flex items-center gap-2.5 active:scale-95 transition"
+                  >
+                    <div className="w-9 h-9 rounded-xl bg-rose-600 text-white flex items-center justify-center shrink-0">
+                      <Wallet className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-xs font-extrabold truncate">{isSimpleMode ? "Add Kharch" : "Log Expense"}</div>
+                      <div className="text-[10px] text-rose-700 truncate">Rent, freight, bills</div>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuickAddSheetOpen(false);
+                      setActiveView("staff");
+                    }}
+                    className="p-3.5 rounded-2xl bg-slate-100 border border-slate-200 text-slate-950 flex items-center gap-2.5 active:scale-95 transition"
+                  >
+                    <div className="w-9 h-9 rounded-xl bg-slate-900 text-white flex items-center justify-center shrink-0">
+                      <Users className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-xs font-extrabold truncate">{isSimpleMode ? "Mark Hajri" : "Staff Attendance"}</div>
+                      <div className="text-[10px] text-slate-600 truncate">Today&apos;s present/absent</div>
+                    </div>
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuickAddSheetOpen(false);
+                      setModalOpen("sale");
+                    }}
+                    className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-950 flex items-center gap-2.5 active:scale-95 transition"
+                  >
+                    <div className="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
+                      <Receipt className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-xs font-extrabold truncate">{isSimpleMode ? "New Bill" : "Client / RA Bill"}</div>
+                      <div className="text-[10px] text-emerald-700 truncate">Create site invoice</div>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuickAddSheetOpen(false);
+                      setModalOpen("dpr");
+                    }}
+                    className="p-3.5 rounded-2xl bg-blue-50 border border-blue-200 text-blue-950 flex items-center gap-2.5 active:scale-95 transition"
+                  >
+                    <div className="w-9 h-9 rounded-xl bg-blue-600 text-white flex items-center justify-center shrink-0">
+                      <ClipboardList className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-xs font-extrabold truncate">Daily Site DPR</div>
+                      <div className="text-[10px] text-blue-700 truncate">Work &amp; labor update</div>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuickAddSheetOpen(false);
+                      setActiveView("staff");
+                    }}
+                    className="p-3.5 rounded-2xl bg-indigo-50 border border-indigo-200 text-indigo-950 flex items-center gap-2.5 active:scale-95 transition"
+                  >
+                    <div className="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0">
+                      <Users className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-xs font-extrabold truncate">{isSimpleMode ? "Mark Hajri" : "Site Attendance"}</div>
+                      <div className="text-[10px] text-indigo-700 truncate">Workers &amp; overtime</div>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuickAddSheetOpen(false);
+                      setModalOpen("purchase");
+                    }}
+                    className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-amber-950 flex items-center gap-2.5 active:scale-95 transition"
+                  >
+                    <div className="w-9 h-9 rounded-xl bg-amber-600 text-white flex items-center justify-center shrink-0">
+                      <ShoppingCart className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-xs font-extrabold truncate">Material PO</div>
+                      <div className="text-[10px] text-amber-800 truncate">Order from vendor</div>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuickAddSheetOpen(false);
+                      setModalOpen("expense");
+                    }}
+                    className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-rose-950 flex items-center gap-2.5 active:scale-95 transition"
+                  >
+                    <div className="w-9 h-9 rounded-xl bg-rose-600 text-white flex items-center justify-center shrink-0">
+                      <Wallet className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-xs font-extrabold truncate">{isSimpleMode ? "Add Kharch" : "Site Expense"}</div>
+                      <div className="text-[10px] text-rose-700 truncate">Diesel, rent, travel</div>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuickAddSheetOpen(false);
+                      setModalOpen("inventory");
+                    }}
+                    className="p-3.5 rounded-2xl bg-slate-100 border border-slate-200 text-slate-950 flex items-center gap-2.5 active:scale-95 transition"
+                  >
+                    <div className="w-9 h-9 rounded-xl bg-slate-900 text-white flex items-center justify-center shrink-0">
+                      <Warehouse className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-xs font-extrabold truncate">Add Store Item</div>
+                      <div className="text-[10px] text-slate-600 truncate">Stock &amp; materials</div>
+                    </div>
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Mobile Floating Quick-Create Action Button (hidden on chat/WhatsApp screens so Send isn't blocked) */}
       {activeView !== "ai_chat" && activeView !== "whatsapp" && (
         <button
           type="button"
-          onClick={() =>
-            setModalOpen(data.businessProfile?.accountType === "product_based" ? "pos_bill" : "sale")
-          }
-          title={data.businessProfile?.accountType === "product_based" ? "New POS Bill" : "New Sale"}
-          className="md:hidden fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] right-4 z-40 w-12 h-12 rounded-2xl bg-slate-900 text-white shadow-xl border border-slate-700/60 flex items-center justify-center hover:bg-slate-800 active:scale-95 transition"
+          onClick={() => setQuickAddSheetOpen(true)}
+          title="Quick Add Action"
+          aria-label="Quick Add Action"
+          className="md:hidden fixed bottom-[calc(5.2rem+env(safe-area-inset-bottom))] right-3.5 z-40 w-[52px] h-[52px] rounded-[18px] bg-[#0B1220] text-white shadow-[0_12px_28px_rgba(11,18,32,0.38)] flex items-center justify-center hover:bg-slate-800 active:scale-95 transition"
         >
-          <Plus className="w-5 h-5" />
+          <Plus className="w-6 h-6 stroke-[2]" />
         </button>
       )}
 
-      {/* Fixed Mobile App Bottom Tab Bar */}
-      <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-xl border-t border-slate-200/90 px-1.5 pt-1.5 pb-[calc(0.375rem+env(safe-area-inset-bottom))] flex items-center justify-between shadow-[0_-6px_24px_rgba(15,23,42,0.08)]">
-        <button
-          type="button"
-          onClick={() => setActiveView("overview")}
-          className={`flex flex-col items-center gap-0.5 px-2 py-1.5 rounded-2xl text-[9.5px] font-bold transition active:scale-95 ${activeView === "overview" ? "text-white bg-slate-900 shadow-xs" : "text-slate-500 hover:text-slate-900"
-            }`}
-        >
-          <LayoutDashboard className="w-4 h-4" />
-          <span>Home</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveView(data.businessProfile?.accountType === "product_based" ? "shops" : "sites")}
-          className={`flex flex-col items-center gap-0.5 px-2 py-1.5 rounded-2xl text-[9.5px] font-bold transition active:scale-95 ${activeView === "shops" || activeView === "sites" ? "text-white bg-slate-900 shadow-xs" : "text-slate-500 hover:text-slate-900"
-            }`}
-        >
-          {data.businessProfile?.accountType === "product_based" ? (
-            hasMfgUnit ? (
-              <Factory className="w-4 h-4" />
-            ) : (
-              <Store className="w-4 h-4" />
-            )
-          ) : (
-            <HardHat className="w-4 h-4" />
-          )}
-          <span>{data.businessProfile?.accountType === "product_based" ? (hasMfgUnit ? "Units" : "Shops") : "Sites"}</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveView("inventory")}
-          className={`flex flex-col items-center gap-0.5 px-2 py-1.5 rounded-2xl text-[9.5px] font-bold transition active:scale-95 ${activeView === "inventory" ? "text-white bg-slate-900 shadow-xs" : "text-slate-500 hover:text-slate-900"
-            }`}
-        >
-          <Warehouse className="w-4 h-4" />
-          <span>{data.businessProfile?.accountType === "product_based" ? "Products" : "Stock"}</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveView("sales")}
-          className={`flex flex-col items-center gap-0.5 px-2 py-1.5 rounded-2xl text-[9.5px] font-bold transition active:scale-95 ${activeView === "sales" ? "text-white bg-emerald-700 shadow-xs" : "text-slate-500 hover:text-slate-900"
-            }`}
-        >
-          <Receipt className="w-4 h-4" />
-          <span>{isSimpleMode ? "Bikri" : "Sales"}</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveView("ai_chat")}
-          className={`flex flex-col items-center gap-0.5 px-2 py-1.5 rounded-2xl text-[9.5px] font-bold transition active:scale-95 ${activeView === "ai_chat" ? "text-white bg-indigo-600 shadow-xs" : "text-slate-500 hover:text-slate-900"
-            }`}
-        >
-          <Bot className="w-4 h-4" />
-          <span>AI</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveView("approvals")}
-          className={`relative flex flex-col items-center gap-0.5 px-2 py-1.5 rounded-2xl text-[9.5px] font-bold transition active:scale-95 ${activeView === "approvals" ? "text-white bg-amber-600 shadow-xs" : "text-slate-500 hover:text-slate-900"
-            }`}
-        >
-          <ShieldAlert className="w-4 h-4" />
-          <span>Approvals</span>
-          {pendingApprovalsCount > 0 && (
-            <span className={`absolute top-0.5 right-1 min-w-[15px] h-3.5 px-1 rounded-full text-[9px] flex items-center justify-center font-extrabold ${activeView === "approvals" ? "bg-white text-amber-700" : "bg-amber-600 text-white"
-              }`}>
-              {pendingApprovalsCount}
-            </span>
-          )}
-        </button>
+      {/* Fixed Native-Style 6-Tab Mobile App Bottom Navigation (non-scrolling, zero badge clipping) */}
+      <nav
+        aria-label="Mobile Bottom Navigation"
+        className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white border-t border-slate-200/90 px-1.5 pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] grid grid-cols-6 items-center shadow-[0_-6px_24px_rgba(15,23,42,0.06)] select-none"
+      >
+        {(data.businessProfile?.accountType === "product_based"
+          ? [
+              { key: "overview" as DashboardViewKey, label: "Home", icon: <LayoutGrid className="w-5 h-5" /> },
+              { key: "shops" as DashboardViewKey, label: "Shops", icon: <Store className="w-5 h-5" /> },
+              { key: "inventory" as DashboardViewKey, label: "Stock", icon: <Warehouse className="w-5 h-5" /> },
+              { key: "sales" as DashboardViewKey, label: isSimpleMode ? "Bikri" : "Sales", icon: <Receipt className="w-5 h-5" /> },
+              { key: "ai_chat" as DashboardViewKey, label: "AI", icon: <Bot className="w-5 h-5" /> },
+              { key: "approvals" as DashboardViewKey, label: "Approvals", icon: <ShieldAlert className="w-5 h-5" />, badge: pendingApprovalsCount },
+            ]
+          : [
+              { key: "overview" as DashboardViewKey, label: "Home", icon: <LayoutGrid className="w-5 h-5" /> },
+              { key: "sites" as DashboardViewKey, label: "Sites", icon: <HardHat className="w-5 h-5" /> },
+              { key: "inventory" as DashboardViewKey, label: "Stock", icon: <Warehouse className="w-5 h-5" /> },
+              { key: "sales" as DashboardViewKey, label: isSimpleMode ? "Bikri" : "Sales", icon: <Receipt className="w-5 h-5" /> },
+              { key: "ai_chat" as DashboardViewKey, label: "AI", icon: <Bot className="w-5 h-5" /> },
+              { key: "approvals" as DashboardViewKey, label: "Approvals", icon: <ShieldAlert className="w-5 h-5" />, badge: pendingApprovalsCount },
+            ]
+        ).map((tab) => {
+          const isActive = activeView === tab.key;
+          return (
+            <button
+              key={tab.key}
+              type="button"
+              data-active={isActive ? "true" : "false"}
+              aria-current={isActive ? "page" : undefined}
+              onClick={() => setActiveView(tab.key)}
+              className="flex items-center justify-center min-w-0 focus:outline-none"
+            >
+              <span
+                className={`relative flex flex-col items-center justify-center gap-1 w-full max-w-[58px] h-[54px] rounded-[24px] text-[10px] leading-none transition-all active:scale-95 ${
+                  isActive
+                    ? "bg-[#0B1220] text-white font-bold shadow-[0_6px_16px_rgba(11,18,32,0.28)]"
+                    : "text-slate-500 font-semibold hover:text-slate-900"
+                }`}
+              >
+                {tab.icon}
+                <span className="leading-none whitespace-nowrap">{tab.label}</span>
+                {typeof tab.badge === "number" && tab.badge > 0 && (
+                  <span className="absolute -top-0.5 right-0 min-w-[20px] h-[20px] px-1 rounded-full bg-amber-500 text-white text-[10px] font-extrabold flex items-center justify-center shadow-sm ring-2 ring-white">
+                    {tab.badge}
+                  </span>
+                )}
+              </span>
+            </button>
+          );
+        })}
       </nav>
     </>
   );

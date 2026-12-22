@@ -19,18 +19,13 @@ import {
   Bot,
   Smartphone,
   Sparkles,
-  Search,
   Plus,
   CheckCircle2,
   X,
   AlertTriangle,
-  Send,
-  PhoneCall,
-  Video,
   Trash2,
   Layers,
   RotateCcw,
-  ChevronDown,
   ChevronRight,
   Printer,
   Download,
@@ -38,26 +33,13 @@ import {
   TrendingUp,
   TrendingDown,
   Eye,
-  FileSpreadsheet,
-  Mic,
-  Volume2,
-  Play,
-  Square,
-  Check,
-  Activity,
   Clock,
   ArrowRight,
-  ShieldCheck,
-  DollarSign,
   Wallet,
   Warehouse,
   Truck,
-  ArrowLeftRight,
-  Landmark,
   FileCheck,
-  CheckSquare,
   ClipboardCheck,
-  Scale,
   Lock,
   LogOut,
   UserPlus,
@@ -77,7 +59,7 @@ import { ResearchDossier } from "@/lib/agents/market-research";
 import { CallSimulationResult } from "@/lib/agents/calling-agent";
 import { MetaAdGenerationResult } from "@/lib/agents/meta-ads";
 import type { AgenticCopilotPlan, AgenticActionItem } from "@/app/api/ai/agentic-copilot/route";
-import { CustomSelect, ModernSelect } from "@/components/ui/select";
+import { ModernSelect } from "@/components/ui/select";
 import { SUBSCRIPTION_PLANS } from "@/lib/payu/plans";
 import { PayuBillingModal } from "@/components/dashboard/PayuBillingModal";
 import { applyApprovalToState, computeStockStatus } from "@/lib/crm/approvals";
@@ -1143,12 +1125,9 @@ function DashboardContent() {
 
   // Voice Note Dictation Simulator
   const [isVoiceModalOpen, setIsVoiceModalOpen] = useState(false);
-  const [isRecordingVoice, setIsRecordingVoice] = useState(false);
-  const [voicePresetSelected, setVoicePresetSelected] = useState<string>("");
 
   // Live Telephony Call Simulation
   const [isCallAudioActive, setIsCallAudioActive] = useState(false);
-  const [callTimerSec, setCallTimerSec] = useState(0);
 
   // Form States
   const [siteForm, setSiteForm] = useState({
@@ -1296,7 +1275,7 @@ function DashboardContent() {
   // Calling Agent State
   const [callLeadName, setCallLeadName] = useState("Apex Infra Procurement (Sanjay Mehta)");
   const [callLeadPhone, setCallLeadPhone] = useState("+91 98711 22345");
-  const [callRequirement, setCallRequirement] = useState("400 Tons Fe550D TMT Steel and RMC supply");
+  const callRequirement = "400 Tons Fe550D TMT Steel and RMC supply";
   const [isCallLoading, setIsCallLoading] = useState(false);
   const [callResult, setCallResult] = useState<CallSimulationResult | null>(null);
 
@@ -4473,9 +4452,6 @@ function DashboardContent() {
   const estimatedInputTaxGstInr = Math.round(totalPurchasesInr * (18 / 118));
   const netGstPayableInr = Math.max(0, totalSalesGstInr - estimatedInputTaxGstInr);
   const grossProfitInr = totalSalesInr - totalPurchasesInr - totalExpensesInr;
-  const totalLaborActive = branchScopedData.staff.filter(
-    (s) => getStaffDayStatusForDate(s, todayIsoDate) === "present"
-  ).length;
 
   // Indian Accounting & Warehouse Metrics
   const totalInventoryValuationInr = branchScopedData.inventory.reduce((acc, i) => acc + (i.currentStock * i.unitCost), 0);
@@ -4983,8 +4959,8 @@ function DashboardContent() {
                 <span className="font-extrabold tracking-tight text-slate-950 text-sm sm:text-base whitespace-nowrap block leading-tight">
                   DAMMERZ<span className="hidden xs:inline sm:inline"> CRM</span>
                 </span>
-                <span className="sm:hidden text-[10px] font-semibold text-slate-500 block leading-none truncate max-w-[130px]">
-                  {data.businessProfile?.companyName || (data.businessProfile?.accountType === "product_based" ? "Retail & Stock" : "Service & Sites")}
+                <span className="sm:hidden text-[10px] font-semibold text-slate-500 block leading-none truncate max-w-[140px] capitalize">
+                  {activeView === "overview" ? (data.businessProfile?.companyName || (data.businessProfile?.accountType === "product_based" ? "Retail & Stock" : "Service & Sites")) : activeView.replace(/_/g, " ")}
                 </span>
               </div>
             </Link>
@@ -5068,7 +5044,18 @@ function DashboardContent() {
               </div>
             </div>
 
-            {/* Pending Approvals Alert Pill (hidden on xs mobile since Bottom Tab Bar has Approvals) */}
+            {/* Pending Approvals Alert Pill (compact on mobile header, full on tablet/desktop) */}
+            <button
+              type="button"
+              onClick={() => setActiveView("approvals")}
+              className="sm:hidden inline-flex items-center gap-1 px-2 py-1.5 rounded-xl text-[11px] font-bold bg-amber-50 text-amber-900 border border-amber-200 active:scale-95 transition"
+              aria-label="Open Pending Approvals"
+            >
+              <ShieldAlert className="w-3.5 h-3.5 text-amber-600" />
+              <span className={`min-w-[16px] h-4 px-1 rounded-full flex items-center justify-center text-[10px] font-extrabold ${pendingApprovalsCount > 0 ? "bg-amber-600 text-white" : "bg-amber-200/80 text-amber-900"}`}>
+                {pendingApprovalsCount}
+              </span>
+            </button>
             <button
               onClick={() => setActiveView("approvals")}
               className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100 transition"
@@ -5232,11 +5219,66 @@ function DashboardContent() {
               )}
             </div>
 
-            <div className="grid grid-cols-2 gap-2.5 text-xs font-semibold">
+            {/* Quick 1-Tap Mobile Actions */}
+            <div className="grid grid-cols-4 gap-2 text-[10.5px] font-bold">
+              <button
+                type="button"
+                onClick={() => {
+                  setModalOpen(data.businessProfile?.accountType === "product_based" ? "pos_bill" : "sale");
+                  setMobileMenuOpen(false);
+                }}
+                className="p-2.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-800 flex flex-col items-center gap-1 active:scale-95 transition"
+              >
+                <Receipt className="w-4 h-4 text-emerald-600" />
+                <span className="truncate w-full text-center">+ {data.businessProfile?.accountType === "product_based" ? "Bill" : "Sale"}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveView("staff");
+                  setMobileMenuOpen(false);
+                }}
+                className="p-2.5 rounded-2xl bg-blue-50 border border-blue-200 text-blue-800 flex flex-col items-center gap-1 active:scale-95 transition"
+              >
+                <Users className="w-4 h-4 text-blue-600" />
+                <span className="truncate w-full text-center">{isSimpleMode ? "Hajri" : "Attendance"}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setModalOpen("inventory");
+                  setMobileMenuOpen(false);
+                }}
+                className="p-2.5 rounded-2xl bg-indigo-50 border border-indigo-200 text-indigo-800 flex flex-col items-center gap-1 active:scale-95 transition"
+              >
+                <Package className="w-4 h-4 text-indigo-600" />
+                <span className="truncate w-full text-center">+ Stock</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveView("approvals");
+                  setMobileMenuOpen(false);
+                }}
+                className="relative p-2.5 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 flex flex-col items-center gap-1 active:scale-95 transition"
+              >
+                <ShieldAlert className="w-4 h-4 text-amber-600" />
+                <span className="truncate w-full text-center">Approvals</span>
+                {pendingApprovalsCount > 0 && (
+                  <span className="absolute top-1 right-1 min-w-[16px] h-4 px-1 rounded-full bg-amber-600 text-white text-[9px] flex items-center justify-center">
+                    {pendingApprovalsCount}
+                  </span>
+                )}
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 text-xs font-semibold">
               {(
                 [
-                  ["overview", isSimpleMode ? "Business Home (Vyapar)" : "Home Overview"],
-                  data.businessProfile?.accountType === "product_based" ? ["shops", branchSectionLabel] : ["sites", "Projects & Sites"],
+                  ["overview", isSimpleMode ? "Business Home (Vyapar)" : "Home Overview", <LayoutDashboard key="ov" className="w-4 h-4 shrink-0" />],
+                  data.businessProfile?.accountType === "product_based"
+                    ? ["shops", branchSectionLabel, <Store key="sh" className="w-4 h-4 shrink-0" />]
+                    : ["sites", "Projects & Sites", <HardHat key="st" className="w-4 h-4 shrink-0" />],
                   [
                     "inventory",
                     data.businessProfile?.accountType === "product_based"
@@ -5246,22 +5288,26 @@ function DashboardContent() {
                       : isSimpleMode
                         ? "Easy Stock Register"
                         : "Warehouse & Stock",
+                    <Warehouse key="in" className="w-4 h-4 shrink-0" />,
                   ],
-                  ["sales", isSimpleMode ? "Sales, Orders & Credit (Bikri)" : data.businessProfile?.accountType === "product_based" ? "Sales & Orders" : "Sales & Invoices"],
-                  ["purchases", isSimpleMode ? "Purchases (Maal Kharid)" : "Purchases & POs"],
-                  ["staff", isSimpleMode ? "Staff & Attendance (Hajri)" : "Staff & Attendance"],
-                  ["reports", isSimpleMode ? "Daily Account (Aaj Ka Hisab)" : "P&L Reports"],
-                  ["vendors", isSimpleMode ? "Suppliers" : "Suppliers & Vendors"],
+                  ["sales", isSimpleMode ? "Sales, Orders & Credit (Bikri)" : data.businessProfile?.accountType === "product_based" ? "Sales & Orders" : "Sales & Invoices", <Receipt key="sl" className="w-4 h-4 shrink-0" />],
+                  ["purchases", isSimpleMode ? "Purchases (Maal Kharid)" : "Purchases & POs", <ShoppingCart key="pr" className="w-4 h-4 shrink-0" />],
+                  ["staff", isSimpleMode ? "Staff & Attendance (Hajri)" : "Staff & Attendance", <Users key="sf" className="w-4 h-4 shrink-0" />],
+                  ["reports", isSimpleMode ? "Daily Account (Aaj Ka Hisab)" : "P&L Reports", <BarChart3 key="rp" className="w-4 h-4 shrink-0" />],
+                  ["vendors", isSimpleMode ? "Suppliers" : "Suppliers & Vendors", <Truck key="vn" className="w-4 h-4 shrink-0" />],
                   ...(data.businessProfile?.accountType !== "product_based"
-                    ? [["dpr", "Daily Progress (DPR)"], ["tenders", "Tenders & EMD"]]
+                    ? [
+                      ["dpr", "Daily Progress (DPR)", <ClipboardList key="dp" className="w-4 h-4 shrink-0" />],
+                      ["tenders", "Tenders & EMD", <FileText key="tn" className="w-4 h-4 shrink-0" />],
+                    ]
                     : []),
-                  ["approvals", `Approvals (${pendingApprovalsCount})`],
-                  ["ai_chat", "AI Assistant Chat"],
-                  ["whatsapp", "WhatsApp Control"],
-                  ...(!isSimpleMode ? [["ai_agents", "Autonomous Agents"]] : []),
-                  ...(userRole === "owner" ? [["team_logins", "Team Logins"]] : []),
-                ] as Array<[typeof activeView, string]>
-              ).map(([viewKey, label]) => (
+                  ["approvals", `Approvals (${pendingApprovalsCount})`, <ShieldAlert key="ap" className="w-4 h-4 shrink-0" />],
+                  ["ai_chat", "AI Assistant Chat", <Bot key="ai" className="w-4 h-4 shrink-0" />],
+                  ["whatsapp", "WhatsApp Control", <Smartphone key="wa" className="w-4 h-4 shrink-0" />],
+                  ...(!isSimpleMode ? [["ai_agents", "Autonomous Agents", <Sparkles key="ag" className="w-4 h-4 shrink-0" />]] : []),
+                  ...(userRole === "owner" ? [["team_logins", "Team Logins", <UserPlus key="tl" className="w-4 h-4 shrink-0" />]] : []),
+                ] as Array<[typeof activeView, string, React.ReactNode]>
+              ).map(([viewKey, label, iconEl]) => (
                 <button
                   key={viewKey}
                   type="button"
@@ -5269,12 +5315,15 @@ function DashboardContent() {
                     setActiveView(viewKey);
                     setMobileMenuOpen(false);
                   }}
-                  className={`px-3.5 py-3 rounded-2xl border text-left transition flex items-center justify-between gap-2 active:scale-[0.98] ${activeView === viewKey
+                  className={`px-3 py-3 rounded-2xl border text-left transition flex items-center justify-between gap-2 active:scale-[0.98] min-h-[46px] ${activeView === viewKey
                     ? "bg-slate-900 text-white border-slate-900 shadow-sm"
                     : "bg-slate-50/80 text-slate-800 border-slate-200/90 hover:bg-slate-100"
                     }`}
                 >
-                  <span className="truncate">{label}</span>
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className={activeView === viewKey ? "text-white" : "text-slate-600"}>{iconEl}</span>
+                    <span className="truncate">{label}</span>
+                  </div>
                   <ChevronRight className={`w-3.5 h-3.5 shrink-0 ${activeView === viewKey ? "text-slate-300" : "text-slate-400"}`} />
                 </button>
               ))}
@@ -5704,7 +5753,7 @@ function DashboardContent() {
         {/* Dynamic Content Panel */}
         <main
           ref={mainScrollRef}
-          className={`flex-1 min-w-0 md:h-full md:overflow-y-auto overscroll-contain p-4 sm:p-6 lg:p-8 pb-24 md:pb-8 ${isSimpleMode ? "bg-slate-50/70" : ""}`}
+          className={`flex-1 min-w-0 md:h-full md:overflow-y-auto overscroll-contain px-3.5 py-4 sm:p-6 lg:p-8 pb-[calc(5.75rem+env(safe-area-inset-bottom))] md:pb-8 ${isSimpleMode ? "bg-slate-50/70" : ""}`}
         >
           <div key={activeView} className="animate-crm-fade-up">
             {/* 1. OVERVIEW DASHBOARD */}
@@ -6777,9 +6826,6 @@ function DashboardContent() {
                   <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-6">
                     {data.sites.map((site) => {
                       const {
-                        sitePurchasesInr,
-                        siteWagesInr,
-                        siteExpensesInr,
                         siteBilledInr,
                         liveSpentInr,
                         netMarginInr: siteNetMarginInr,
@@ -7312,56 +7358,105 @@ function DashboardContent() {
                       No POS bills generated yet. Click &quot;+ New POS Counter Sale&quot; to issue a bill.
                     </div>
                   ) : (
-                    <table className="w-full text-left text-xs">
-                      <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase font-semibold">
-                        <tr>
-                          <th className="px-5 py-3.5">Bill #</th>
-                          <th className="px-5 py-3.5">Shop / Counter</th>
-                          <th className="px-5 py-3.5">Customer Name</th>
-                          <th className="px-5 py-3.5">Items Summary</th>
-                          <th className="px-5 py-3.5">Payment</th>
-                          <th className="px-5 py-3.5">Total Amount</th>
-                          <th className="px-5 py-3.5 text-right">Receipt</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100 text-slate-700">
+                    <>
+                      {/* Mobile POS Counter Receipt Cards */}
+                      <div className="md:hidden divide-y divide-slate-100">
                         {data.shopSales.map((s) => (
-                          <tr key={s.id} className="hover:bg-slate-50/70 transition">
-                            <td className="px-5 py-4 font-mono font-bold text-slate-900">{s.billNumber}</td>
-                            <td className="px-5 py-4 font-semibold text-slate-900">{s.shopName}</td>
-                            <td className="px-5 py-4">
-                              <div className="font-semibold text-slate-900">{s.customerBusinessName || s.customerName}</div>
-                              <div className="text-[11px] text-slate-500">
-                                {s.customerBusinessName ? `${s.customerName} • ` : ""}{s.customerPhone}
+                          <div key={s.id} className="p-4 space-y-2.5">
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="font-mono font-extrabold text-slate-900 text-xs">{s.billNumber}</span>
+                                  <span className="px-2 py-0.5 rounded-full font-mono font-bold text-[10px] bg-slate-100 text-slate-800">
+                                    {s.paymentMode}
+                                  </span>
+                                </div>
+                                <p className="font-bold text-slate-950 text-sm mt-1 truncate">
+                                  {s.customerBusinessName || s.customerName}
+                                </p>
+                                {(s.customerBusinessName || s.customerPhone) && (
+                                  <p className="text-[11px] text-slate-500 truncate">
+                                    {s.customerBusinessName ? `${s.customerName} • ` : ""}{s.customerPhone}
+                                  </p>
+                                )}
+                                {s.customerGstin && (
+                                  <span className="inline-block mt-1 text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700">
+                                    GSTIN: {s.customerGstin}
+                                  </span>
+                                )}
                               </div>
-                              {s.customerGstin && (
-                                <span className="inline-block mt-0.5 text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700">
-                                  GSTIN: {s.customerGstin}
-                                </span>
-                              )}
-                            </td>
-                            <td className="px-5 py-4 text-slate-600">{s.itemsSummary}</td>
-                            <td className="px-5 py-4">
-                              <span className="px-2 py-0.5 rounded font-mono font-bold text-[11px] bg-slate-100 text-slate-800">
-                                {s.paymentMode}
+                              <span className="font-extrabold text-emerald-700 text-base shrink-0 tabular-nums">
+                                ₹{s.totalAmount.toLocaleString("en-IN")}
                               </span>
-                            </td>
-                            <td className="px-5 py-4 font-extrabold text-emerald-700">
-                              ₹{s.totalAmount.toLocaleString("en-IN")}
-                            </td>
-                            <td className="px-5 py-4 text-right">
-                              <button
-                                onClick={() => setSelectedShopBillForPrint(s)}
-                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-50 text-emerald-700 font-semibold border border-emerald-200 hover:bg-emerald-100 transition shadow-2xs"
-                              >
-                                <Printer className="w-3 h-3" />
-                                <span>View Slip</span>
-                              </button>
-                            </td>
-                          </tr>
+                            </div>
+                            <p className="text-[11px] text-slate-600 bg-slate-50 px-3 py-2 rounded-xl border border-slate-100">
+                              <b className="text-slate-800">{s.shopName}:</b> {s.itemsSummary}
+                            </p>
+                            <button
+                              type="button"
+                              onClick={() => setSelectedShopBillForPrint(s)}
+                              className="w-full py-2.5 rounded-xl bg-emerald-50 text-emerald-700 font-bold text-xs border border-emerald-200 hover:bg-emerald-100 active:scale-[0.98] transition flex items-center justify-center gap-1.5"
+                            >
+                              <Printer className="w-3.5 h-3.5" />
+                              <span>View Receipt Slip</span>
+                            </button>
+                          </div>
                         ))}
-                      </tbody>
-                    </table>
+                      </div>
+                      {/* Desktop Table */}
+                      <div className="hidden md:block overflow-x-auto">
+                        <table className="w-full text-left text-xs">
+                          <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase font-semibold">
+                            <tr>
+                              <th className="px-5 py-3.5">Bill #</th>
+                              <th className="px-5 py-3.5">Shop / Counter</th>
+                              <th className="px-5 py-3.5">Customer Name</th>
+                              <th className="px-5 py-3.5">Items Summary</th>
+                              <th className="px-5 py-3.5">Payment</th>
+                              <th className="px-5 py-3.5">Total Amount</th>
+                              <th className="px-5 py-3.5 text-right">Receipt</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100 text-slate-700">
+                            {data.shopSales.map((s) => (
+                              <tr key={s.id} className="hover:bg-slate-50/70 transition">
+                                <td className="px-5 py-4 font-mono font-bold text-slate-900">{s.billNumber}</td>
+                                <td className="px-5 py-4 font-semibold text-slate-900">{s.shopName}</td>
+                                <td className="px-5 py-4">
+                                  <div className="font-semibold text-slate-900">{s.customerBusinessName || s.customerName}</div>
+                                  <div className="text-[11px] text-slate-500">
+                                    {s.customerBusinessName ? `${s.customerName} • ` : ""}{s.customerPhone}
+                                  </div>
+                                  {s.customerGstin && (
+                                    <span className="inline-block mt-0.5 text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700">
+                                      GSTIN: {s.customerGstin}
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="px-5 py-4 text-slate-600">{s.itemsSummary}</td>
+                                <td className="px-5 py-4">
+                                  <span className="px-2 py-0.5 rounded font-mono font-bold text-[11px] bg-slate-100 text-slate-800">
+                                    {s.paymentMode}
+                                  </span>
+                                </td>
+                                <td className="px-5 py-4 font-extrabold text-emerald-700">
+                                  ₹{s.totalAmount.toLocaleString("en-IN")}
+                                </td>
+                                <td className="px-5 py-4 text-right">
+                                  <button
+                                    onClick={() => setSelectedShopBillForPrint(s)}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-50 text-emerald-700 font-semibold border border-emerald-200 hover:bg-emerald-100 transition shadow-2xs"
+                                  >
+                                    <Printer className="w-3 h-3" />
+                                    <span>View Slip</span>
+                                  </button>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </>
                   )}
                 </div>
               </div>
@@ -7694,70 +7789,116 @@ function DashboardContent() {
                         </button>
                       </div>
                     ) : (
-                      <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto shadow-sm">
-                        <table className="w-full text-left text-xs">
-                          <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase tracking-wider font-semibold">
-                            <tr>
-                              <th className="px-5 py-3.5">Material Name</th>
-                              <th className="px-5 py-3.5">Storage Bay / Hub</th>
-                              <th className="px-5 py-3.5">Category</th>
-                              <th className="px-5 py-3.5">Current Stock</th>
-                              <th className="px-5 py-3.5">Min Alert</th>
-                              <th className="px-5 py-3.5">Est. Unit Cost</th>
-                              <th className="px-5 py-3.5">Total Valuation</th>
-                              <th className="px-5 py-3.5">Status</th>
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-slate-100 text-slate-700">
-                            {filteredInventory.map((item) => (
-                              <tr key={item.id} className="hover:bg-slate-50/70 transition">
-                                <td className="px-5 py-4 font-bold text-slate-950">
-                                  {item.name}
-                                  <span className="block text-[10px] text-slate-400 font-mono mt-0.5">
+                      <>
+                        {/* Mobile Inventory Cards */}
+                        <div className="md:hidden space-y-3">
+                          {filteredInventory.map((item) => (
+                            <div key={item.id} className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs space-y-2.5">
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="min-w-0">
+                                  <h4 className="font-extrabold text-slate-950 text-sm leading-snug">{item.name}</h4>
+                                  <p className="text-[10px] text-slate-400 font-mono mt-0.5">
                                     HSN: {item.hsnCode || "2523"} • Batch: {item.batchNo || "BATCH-01"}
+                                  </p>
+                                </div>
+                                {item.status === "low_stock" ? (
+                                  <span className="shrink-0 px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 text-[10px] font-bold border border-amber-200 inline-flex items-center gap-1">
+                                    <AlertTriangle className="w-3 h-3" />
+                                    Low
                                   </span>
-                                </td>
-                                <td className="px-5 py-4 font-medium text-slate-800">
-                                  {item.warehouseName || item.siteName}
-                                  <span className="block text-[10px] text-slate-400 font-mono">
-                                    {item.storageBay || "Main Rack A"}
+                                ) : (
+                                  <span className="shrink-0 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[10px] font-bold border border-emerald-200">
+                                    Healthy
                                   </span>
-                                </td>
-                                <td className="px-5 py-4">
-                                  <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-medium">
-                                    {item.category}
-                                  </span>
-                                </td>
-                                <td className="px-5 py-4 font-bold text-slate-900">
-                                  {item.currentStock} {item.unit}
-                                </td>
-                                <td className="px-5 py-4 text-slate-500">
-                                  {item.minThreshold} {item.unit}
-                                </td>
-                                <td className="px-5 py-4 font-medium text-slate-800">
-                                  ₹{item.unitCost.toLocaleString("en-IN")} / {item.unit}
-                                </td>
-                                <td className="px-5 py-4 font-bold text-slate-950">
-                                  ₹{(item.currentStock * item.unitCost).toLocaleString("en-IN")}
-                                </td>
-                                <td className="px-5 py-4">
-                                  {item.status === "healthy" && (
-                                    <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-semibold border border-emerald-200">
-                                      Healthy
-                                    </span>
-                                  )}
-                                  {item.status === "low_stock" && (
-                                    <span className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 font-semibold border border-amber-200 flex items-center gap-1 w-fit">
-                                      <AlertTriangle className="w-3 h-3" />
-                                      Low Stock
-                                    </span>
-                                  )}
-                                </td>
+                                )}
+                              </div>
+                              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                                <span className="px-2 py-0.5 rounded-lg bg-slate-100 text-slate-700 font-semibold">{item.category}</span>
+                                <span className="text-slate-500 truncate">{item.warehouseName || item.siteName} ({item.storageBay || "Main Rack A"})</span>
+                              </div>
+                              <div className="grid grid-cols-3 gap-2 pt-2 border-t border-slate-100 text-xs">
+                                <div>
+                                  <span className="text-[10px] text-slate-400 block">In Stock</span>
+                                  <b className="text-slate-950">{item.currentStock} {item.unit}</b>
+                                </div>
+                                <div>
+                                  <span className="text-[10px] text-slate-400 block">Rate</span>
+                                  <b className="text-slate-800">₹{item.unitCost.toLocaleString("en-IN")}</b>
+                                </div>
+                                <div className="text-right">
+                                  <span className="text-[10px] text-slate-400 block">Worth</span>
+                                  <b className="text-emerald-700">₹{(item.currentStock * item.unitCost).toLocaleString("en-IN")}</b>
+                                </div>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                        {/* Desktop Table */}
+                        <div className="hidden md:block bg-white rounded-2xl border border-slate-200 overflow-x-auto shadow-sm">
+                          <table className="w-full text-left text-xs">
+                            <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase tracking-wider font-semibold">
+                              <tr>
+                                <th className="px-5 py-3.5">Material Name</th>
+                                <th className="px-5 py-3.5">Storage Bay / Hub</th>
+                                <th className="px-5 py-3.5">Category</th>
+                                <th className="px-5 py-3.5">Current Stock</th>
+                                <th className="px-5 py-3.5">Min Alert</th>
+                                <th className="px-5 py-3.5">Est. Unit Cost</th>
+                                <th className="px-5 py-3.5">Total Valuation</th>
+                                <th className="px-5 py-3.5">Status</th>
                               </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100 text-slate-700">
+                              {filteredInventory.map((item) => (
+                                <tr key={item.id} className="hover:bg-slate-50/70 transition">
+                                  <td className="px-5 py-4 font-bold text-slate-950">
+                                    {item.name}
+                                    <span className="block text-[10px] text-slate-400 font-mono mt-0.5">
+                                      HSN: {item.hsnCode || "2523"} • Batch: {item.batchNo || "BATCH-01"}
+                                    </span>
+                                  </td>
+                                  <td className="px-5 py-4 font-medium text-slate-800">
+                                    {item.warehouseName || item.siteName}
+                                    <span className="block text-[10px] text-slate-400 font-mono">
+                                      {item.storageBay || "Main Rack A"}
+                                    </span>
+                                  </td>
+                                  <td className="px-5 py-4">
+                                    <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-medium">
+                                      {item.category}
+                                    </span>
+                                  </td>
+                                  <td className="px-5 py-4 font-bold text-slate-900">
+                                    {item.currentStock} {item.unit}
+                                  </td>
+                                  <td className="px-5 py-4 text-slate-500">
+                                    {item.minThreshold} {item.unit}
+                                  </td>
+                                  <td className="px-5 py-4 font-medium text-slate-800">
+                                    ₹{item.unitCost.toLocaleString("en-IN")} / {item.unit}
+                                  </td>
+                                  <td className="px-5 py-4 font-bold text-slate-950">
+                                    ₹{(item.currentStock * item.unitCost).toLocaleString("en-IN")}
+                                  </td>
+                                  <td className="px-5 py-4">
+                                    {item.status === "healthy" && (
+                                      <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-semibold border border-emerald-200">
+                                        Healthy
+                                      </span>
+                                    )}
+                                    {item.status === "low_stock" && (
+                                      <span className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 font-semibold border border-amber-200 flex items-center gap-1 w-fit">
+                                        <AlertTriangle className="w-3 h-3" />
+                                        Low Stock
+                                      </span>
+                                    )}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      </>
                     )}
                   </div>
                 )}
@@ -7925,58 +8066,97 @@ function DashboardContent() {
                           )}
                         </div>
                       ) : (
-                        <table className="w-full text-left text-xs">
-                          <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase font-semibold">
-                            <tr>
-                              <th className="px-5 py-3.5">MTN #</th>
-                              <th className="px-5 py-3.5">Date</th>
-                              <th className="px-5 py-3.5">From Location</th>
-                              <th className="px-5 py-3.5">To Destination</th>
-                              <th className="px-5 py-3.5">Item & Qty</th>
-                              <th className="px-5 py-3.5">Vehicle & Challan</th>
-                              <th className="px-5 py-3.5">Status</th>
-                              <th className="px-5 py-3.5 text-right">Action</th>
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-slate-100 text-slate-700">
+                        <>
+                          <div className="md:hidden divide-y divide-slate-100">
                             {scopedTransfers.map((t) => (
-                              <tr key={t.id} className="hover:bg-slate-50/70 transition">
-                                <td className="px-5 py-4 font-mono font-bold text-slate-900">{t.transferNo}</td>
-                                <td className="px-5 py-4">{t.transferDate}</td>
-                                <td className="px-5 py-4 font-semibold text-slate-800">{t.fromLocation}</td>
-                                <td className="px-5 py-4 font-semibold text-blue-700">{t.toLocation}</td>
-                                <td className="px-5 py-4 font-bold text-slate-950">
-                                  {t.quantity} {t.unit} - {t.itemName}
-                                </td>
-                                <td className="px-5 py-4 text-slate-600 font-mono text-[11px]">
-                                  {t.vehicleNo} • {t.challanNo}
-                                </td>
-                                <td className="px-5 py-4">
+                              <div key={t.id} className="p-4 space-y-2.5">
+                                <div className="flex items-start justify-between gap-2">
+                                  <div>
+                                    <span className="font-mono font-bold text-slate-900 text-xs">{t.transferNo}</span>
+                                    <span className="text-[11px] text-slate-400 ml-2">{t.transferDate}</span>
+                                    <p className="font-extrabold text-slate-950 text-sm mt-0.5">
+                                      {t.quantity} {t.unit} — {t.itemName}
+                                    </p>
+                                  </div>
                                   <span
-                                    className={`px-2 py-0.5 rounded-full font-semibold capitalize ${t.status === "received"
+                                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold capitalize shrink-0 ${t.status === "received"
                                       ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                                      : "bg-amber-50 text-amber-700 border border-amber-200 animate-pulse"
+                                      : "bg-amber-50 text-amber-700 border border-amber-200"
                                       }`}
                                   >
                                     {t.status.replace("_", " ")}
                                   </span>
-                                </td>
-                                <td className="px-5 py-4 text-right">
-                                  {t.status === "in_transit" ? (
-                                    <button
-                                      onClick={() => handleReceiveTransfer(t.id)}
-                                      className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs transition"
-                                    >
-                                      Confirm Arrival
-                                    </button>
-                                  ) : (
-                                    <span className="text-xs text-emerald-700 font-medium">✓ Received</span>
-                                  )}
-                                </td>
-                              </tr>
+                                </div>
+                                <p className="text-[11px] text-slate-600">
+                                  <b>{t.fromLocation}</b> → <b className="text-blue-700">{t.toLocation}</b>
+                                </p>
+                                <p className="text-[10px] font-mono text-slate-500">{t.vehicleNo} • {t.challanNo}</p>
+                                {t.status === "in_transit" && (
+                                  <button
+                                    onClick={() => handleReceiveTransfer(t.id)}
+                                    className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs transition"
+                                  >
+                                    Confirm Arrival
+                                  </button>
+                                )}
+                              </div>
                             ))}
-                          </tbody>
-                        </table>
+                          </div>
+                          <div className="hidden md:block overflow-x-auto">
+                            <table className="w-full text-left text-xs">
+                              <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase font-semibold">
+                                <tr>
+                                  <th className="px-5 py-3.5">MTN #</th>
+                                  <th className="px-5 py-3.5">Date</th>
+                                  <th className="px-5 py-3.5">From Location</th>
+                                  <th className="px-5 py-3.5">To Destination</th>
+                                  <th className="px-5 py-3.5">Item & Qty</th>
+                                  <th className="px-5 py-3.5">Vehicle & Challan</th>
+                                  <th className="px-5 py-3.5">Status</th>
+                                  <th className="px-5 py-3.5 text-right">Action</th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-slate-100 text-slate-700">
+                                {scopedTransfers.map((t) => (
+                                  <tr key={t.id} className="hover:bg-slate-50/70 transition">
+                                    <td className="px-5 py-4 font-mono font-bold text-slate-900">{t.transferNo}</td>
+                                    <td className="px-5 py-4">{t.transferDate}</td>
+                                    <td className="px-5 py-4 font-semibold text-slate-800">{t.fromLocation}</td>
+                                    <td className="px-5 py-4 font-semibold text-blue-700">{t.toLocation}</td>
+                                    <td className="px-5 py-4 font-bold text-slate-950">
+                                      {t.quantity} {t.unit} - {t.itemName}
+                                    </td>
+                                    <td className="px-5 py-4 text-slate-600 font-mono text-[11px]">
+                                      {t.vehicleNo} • {t.challanNo}
+                                    </td>
+                                    <td className="px-5 py-4">
+                                      <span
+                                        className={`px-2 py-0.5 rounded-full font-semibold capitalize ${t.status === "received"
+                                          ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                                          : "bg-amber-50 text-amber-700 border border-amber-200 animate-pulse"
+                                          }`}
+                                      >
+                                        {t.status.replace("_", " ")}
+                                      </span>
+                                    </td>
+                                    <td className="px-5 py-4 text-right">
+                                      {t.status === "in_transit" ? (
+                                        <button
+                                          onClick={() => handleReceiveTransfer(t.id)}
+                                          className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs transition"
+                                        >
+                                          Confirm Arrival
+                                        </button>
+                                      ) : (
+                                        <span className="text-xs text-emerald-700 font-medium">✓ Received</span>
+                                      )}
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        </>
                       )}
                     </div>
                   );
@@ -8016,29 +8196,12 @@ function DashboardContent() {
                           )}
                         </div>
                       ) : (
-                        <table className="w-full text-left text-xs">
-                          <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase font-semibold">
-                            <tr>
-                              <th className="px-5 py-3.5">GRN #</th>
-                              <th className="px-5 py-3.5">PO Ref</th>
-                              <th className="px-5 py-3.5">Vendor Name</th>
-                              <th className="px-5 py-3.5">Delivery Destination</th>
-                              <th className="px-5 py-3.5">Material & Qty</th>
-                              <th className="px-5 py-3.5">QC Verification</th>
-                              <th className="px-5 py-3.5">Inspected By</th>
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-slate-100 text-slate-700">
+                        <>
+                          <div className="md:hidden divide-y divide-slate-100">
                             {scopedGrns.map((g) => (
-                              <tr key={g.id} className="hover:bg-slate-50/70 transition">
-                                <td className="px-5 py-4 font-mono font-bold text-slate-900">{g.grnNo}</td>
-                                <td className="px-5 py-4 font-mono text-slate-600">{g.poNumber}</td>
-                                <td className="px-5 py-4 font-bold text-slate-900">{g.vendorName}</td>
-                                <td className="px-5 py-4">{g.destination}</td>
-                                <td className="px-5 py-4 font-extrabold text-slate-950">
-                                  {g.quantity} {g.unit} - {g.itemName}
-                                </td>
-                                <td className="px-5 py-4">
+                              <div key={g.id} className="p-4 space-y-1.5">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="font-mono font-bold text-slate-900 text-xs">{g.grnNo} (PO {g.poNumber})</span>
                                   <span
                                     className={`px-2 py-0.5 rounded-full font-bold uppercase text-[10px] ${g.qcStatus === "passed"
                                       ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
@@ -8047,12 +8210,55 @@ function DashboardContent() {
                                   >
                                     QC {g.qcStatus}
                                   </span>
-                                </td>
-                                <td className="px-5 py-4 text-slate-600">{g.receivedBy}</td>
-                              </tr>
+                                </div>
+                                <p className="font-extrabold text-slate-950 text-sm">{g.quantity} {g.unit} — {g.itemName}</p>
+                                <p className="text-[11px] text-slate-600">
+                                  Vendor: <b>{g.vendorName}</b> • {g.destination}
+                                </p>
+                                <p className="text-[10px] text-slate-400">Inspected by {g.receivedBy}</p>
+                              </div>
                             ))}
-                          </tbody>
-                        </table>
+                          </div>
+                          <div className="hidden md:block overflow-x-auto">
+                            <table className="w-full text-left text-xs">
+                              <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase font-semibold">
+                                <tr>
+                                  <th className="px-5 py-3.5">GRN #</th>
+                                  <th className="px-5 py-3.5">PO Ref</th>
+                                  <th className="px-5 py-3.5">Vendor Name</th>
+                                  <th className="px-5 py-3.5">Delivery Destination</th>
+                                  <th className="px-5 py-3.5">Material & Qty</th>
+                                  <th className="px-5 py-3.5">QC Verification</th>
+                                  <th className="px-5 py-3.5">Inspected By</th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-slate-100 text-slate-700">
+                                {scopedGrns.map((g) => (
+                                  <tr key={g.id} className="hover:bg-slate-50/70 transition">
+                                    <td className="px-5 py-4 font-mono font-bold text-slate-900">{g.grnNo}</td>
+                                    <td className="px-5 py-4 font-mono text-slate-600">{g.poNumber}</td>
+                                    <td className="px-5 py-4 font-bold text-slate-900">{g.vendorName}</td>
+                                    <td className="px-5 py-4">{g.destination}</td>
+                                    <td className="px-5 py-4 font-extrabold text-slate-950">
+                                      {g.quantity} {g.unit} - {g.itemName}
+                                    </td>
+                                    <td className="px-5 py-4">
+                                      <span
+                                        className={`px-2 py-0.5 rounded-full font-bold uppercase text-[10px] ${g.qcStatus === "passed"
+                                          ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                                          : "bg-red-50 text-red-700 border border-red-200"
+                                          }`}
+                                      >
+                                        QC {g.qcStatus}
+                                      </span>
+                                    </td>
+                                    <td className="px-5 py-4 text-slate-600">{g.receivedBy}</td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        </>
                       )}
                     </div>
                   );
@@ -8092,34 +8298,53 @@ function DashboardContent() {
                           )}
                         </div>
                       ) : (
-                        <table className="w-full text-left text-xs">
-                          <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase font-semibold">
-                            <tr>
-                              <th className="px-5 py-3.5">MIS #</th>
-                              <th className="px-5 py-3.5">Date</th>
-                              <th className="px-5 py-3.5">Store Location</th>
-                              <th className="px-5 py-3.5">Issued To (Contractor/Gang)</th>
-                              <th className="px-5 py-3.5">Work Package / Floor</th>
-                              <th className="px-5 py-3.5">Material & Qty Issued</th>
-                              <th className="px-5 py-3.5">Authorized By</th>
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-slate-100 text-slate-700">
+                        <>
+                          <div className="md:hidden divide-y divide-slate-100">
                             {scopedIssues.map((m) => (
-                              <tr key={m.id} className="hover:bg-slate-50/70 transition">
-                                <td className="px-5 py-4 font-mono font-bold text-slate-900">{m.misNo}</td>
-                                <td className="px-5 py-4">{m.date}</td>
-                                <td className="px-5 py-4 text-slate-700">{m.location}</td>
-                                <td className="px-5 py-4 font-bold text-slate-900">{m.contractorOrGang}</td>
-                                <td className="px-5 py-4 font-semibold text-blue-700">{m.workPackage}</td>
-                                <td className="px-5 py-4 font-extrabold text-slate-950">
-                                  {m.quantity} {m.unit} - {m.itemName}
-                                </td>
-                                <td className="px-5 py-4 text-slate-600">{m.issuedBy}</td>
-                              </tr>
+                              <div key={m.id} className="p-4 space-y-1.5">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="font-mono font-bold text-slate-900 text-xs">{m.misNo}</span>
+                                  <span className="text-[11px] text-slate-400">{m.date}</span>
+                                </div>
+                                <p className="font-extrabold text-slate-950 text-sm">{m.quantity} {m.unit} — {m.itemName}</p>
+                                <p className="text-[11px] text-slate-700">
+                                  To: <b>{m.contractorOrGang}</b> • <span className="text-blue-700 font-semibold">{m.workPackage}</span>
+                                </p>
+                                <p className="text-[10px] text-slate-500">{m.location} • By {m.issuedBy}</p>
+                              </div>
                             ))}
-                          </tbody>
-                        </table>
+                          </div>
+                          <div className="hidden md:block overflow-x-auto">
+                            <table className="w-full text-left text-xs">
+                              <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase font-semibold">
+                                <tr>
+                                  <th className="px-5 py-3.5">MIS #</th>
+                                  <th className="px-5 py-3.5">Date</th>
+                                  <th className="px-5 py-3.5">Store Location</th>
+                                  <th className="px-5 py-3.5">Issued To (Contractor/Gang)</th>
+                                  <th className="px-5 py-3.5">Work Package / Floor</th>
+                                  <th className="px-5 py-3.5">Material & Qty Issued</th>
+                                  <th className="px-5 py-3.5">Authorized By</th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-slate-100 text-slate-700">
+                                {scopedIssues.map((m) => (
+                                  <tr key={m.id} className="hover:bg-slate-50/70 transition">
+                                    <td className="px-5 py-4 font-mono font-bold text-slate-900">{m.misNo}</td>
+                                    <td className="px-5 py-4">{m.date}</td>
+                                    <td className="px-5 py-4 text-slate-700">{m.location}</td>
+                                    <td className="px-5 py-4 font-bold text-slate-900">{m.contractorOrGang}</td>
+                                    <td className="px-5 py-4 font-semibold text-blue-700">{m.workPackage}</td>
+                                    <td className="px-5 py-4 font-extrabold text-slate-950">
+                                      {m.quantity} {m.unit} - {m.itemName}
+                                    </td>
+                                    <td className="px-5 py-4 text-slate-600">{m.issuedBy}</td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        </>
                       )}
                     </div>
                   );
@@ -8259,7 +8484,223 @@ function DashboardContent() {
                     </div>
                   ) : (
                     <>
-                      <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto shadow-sm">
+                      {/* Mobile App Attendance & Salary Cards */}
+                      <div className="md:hidden space-y-3">
+                        {staffList.map((st) => {
+                          const summary = getStaffAttendanceSummary(st);
+                          const todayStatus = getStaffDayStatus(st, currentDayOfMonth);
+                          return (
+                            <div key={st.id} className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs space-y-3">
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-2 flex-wrap">
+                                    <h3 className="font-extrabold text-slate-950 text-sm">{st.name}</h3>
+                                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-semibold capitalize">
+                                      {st.roleType.replace("_", " ")}
+                                    </span>
+                                  </div>
+                                  <p className="text-[11px] text-slate-500 mt-0.5 truncate">
+                                    {st.trade} • {st.siteName}
+                                  </p>
+                                </div>
+                                <div className="text-right shrink-0">
+                                  <p className="text-xs font-extrabold text-slate-950">
+                                    {st.dailyWage ? `₹${st.dailyWage}/day` : `₹${st.monthlySalary?.toLocaleString("en-IN")}/mo`}
+                                  </p>
+                                  <button
+                                    type="button"
+                                    onClick={() => setSelectedCalendarStaffId(st.id)}
+                                    className="text-[10px] font-mono font-bold text-blue-700 bg-blue-50 px-2 py-0.5 rounded-lg border border-blue-200 mt-1"
+                                  >
+                                    {summary.effectiveDays}/{daysInCurrentMonth} Days
+                                  </button>
+                                </div>
+                              </div>
+
+                              {/* 3-Segment Thumb Attendance Toggle */}
+                              <div className="grid grid-cols-3 gap-1.5 bg-slate-100 p-1 rounded-xl text-xs font-bold">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleSetStaffAttendance(
+                                      st.id,
+                                      todayIsoDate,
+                                      todayStatus === "present" ? "unmarked" : "present"
+                                    )
+                                  }
+                                  className={`py-2 rounded-lg transition active:scale-95 ${todayStatus === "present"
+                                    ? "bg-emerald-600 text-white shadow-xs"
+                                    : "text-slate-600 hover:bg-white/60"
+                                    }`}
+                                >
+                                  Present
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleSetStaffAttendance(
+                                      st.id,
+                                      todayIsoDate,
+                                      todayStatus === "half_day" ? "unmarked" : "half_day"
+                                    )
+                                  }
+                                  className={`py-2 rounded-lg transition active:scale-95 ${todayStatus === "half_day"
+                                    ? "bg-amber-500 text-white shadow-xs"
+                                    : "text-slate-600 hover:bg-white/60"
+                                    }`}
+                                >
+                                  Half Day
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleSetStaffAttendance(
+                                      st.id,
+                                      todayIsoDate,
+                                      todayStatus === "absent" ? "unmarked" : "absent"
+                                    )
+                                  }
+                                  className={`py-2 rounded-lg transition active:scale-95 ${todayStatus === "absent"
+                                    ? "bg-red-600 text-white shadow-xs"
+                                    : "text-slate-600 hover:bg-white/60"
+                                    }`}
+                                >
+                                  Absent
+                                </button>
+                              </div>
+
+                              {/* Net Earnings & Quick Controls */}
+                              <div className="p-3 rounded-xl bg-slate-50 border border-slate-100 flex items-center justify-between gap-2">
+                                <div>
+                                  <span className="text-[10px] font-semibold text-slate-500 block">
+                                    Net Payable (Earned ₹{summary.baseEarned.toLocaleString("en-IN")})
+                                  </span>
+                                  <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
+                                    <span className="text-sm font-extrabold text-slate-950">
+                                      ₹{Math.max(0, summary.earnedSalary - (st.advancePaid || 0)).toLocaleString("en-IN")}
+                                    </span>
+                                    {(st.overtimePay || 0) > 0 && (
+                                      <span className="text-[10px] font-bold text-blue-700">+OT ₹{(st.overtimePay || 0).toLocaleString("en-IN")}</span>
+                                    )}
+                                    {(st.advancePaid || 0) > 0 && (
+                                      <span className="text-[10px] font-bold text-amber-700">Adv -₹{(st.advancePaid || 0).toLocaleString("en-IN")}</span>
+                                    )}
+                                  </div>
+                                </div>
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setStaffOtOpenId(staffOtOpenId === st.id ? null : st.id);
+                                      setStaffAdvOpenId(null);
+                                      setStaffOtInput("");
+                                    }}
+                                    className="px-2.5 py-1.5 rounded-lg bg-blue-50 text-blue-800 border border-blue-200 text-[11px] font-bold"
+                                  >
+                                    + OT
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setStaffAdvOpenId(staffAdvOpenId === st.id ? null : st.id);
+                                      setStaffOtOpenId(null);
+                                      setStaffAdvInput("");
+                                    }}
+                                    className="px-2.5 py-1.5 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 text-[11px] font-bold"
+                                  >
+                                    {isSimpleMode ? "+ Kharchi" : "+ Adv"}
+                                  </button>
+                                </div>
+                              </div>
+
+                              {staffOtOpenId === st.id && (
+                                <div className="flex items-center gap-1.5">
+                                  <input
+                                    type="number"
+                                    min="1"
+                                    placeholder="₹ Overtime"
+                                    value={staffOtInput}
+                                    onChange={(e) => setStaffOtInput(e.target.value)}
+                                    className="flex-1 min-w-0 px-3 py-2 rounded-xl border border-blue-300 text-xs font-bold"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const amt = Math.abs(Number(staffOtInput) || 0);
+                                      if (amt > 0) handleAddStaffOvertime(st.id, amt);
+                                      setStaffOtOpenId(null);
+                                      setStaffOtInput("");
+                                    }}
+                                    className="px-3.5 py-2 rounded-xl bg-blue-600 text-white text-xs font-bold"
+                                  >
+                                    Add OT
+                                  </button>
+                                  {(st.overtimePay || 0) > 0 && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        handleAddStaffOvertime(st.id, 0, true);
+                                        setStaffOtOpenId(null);
+                                      }}
+                                      className="px-2.5 py-2 rounded-xl border border-slate-200 text-slate-600 text-xs"
+                                    >
+                                      Clear
+                                    </button>
+                                  )}
+                                </div>
+                              )}
+                              {staffAdvOpenId === st.id && (
+                                <div className="flex items-center gap-1.5">
+                                  <input
+                                    type="number"
+                                    min="1"
+                                    placeholder={isSimpleMode ? "₹ Kharchi Amount" : "₹ Advance Amount"}
+                                    value={staffAdvInput}
+                                    onChange={(e) => setStaffAdvInput(e.target.value)}
+                                    className="flex-1 min-w-0 px-3 py-2 rounded-xl border border-amber-300 text-xs font-bold"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const amt = Math.abs(Number(staffAdvInput) || 0);
+                                      if (amt > 0) handleAddStaffAdvance(st.id, amt);
+                                      setStaffAdvOpenId(null);
+                                      setStaffAdvInput("");
+                                    }}
+                                    className="px-3.5 py-2 rounded-xl bg-amber-600 text-white text-xs font-bold"
+                                  >
+                                    Save
+                                  </button>
+                                  {(st.advancePaid || 0) > 0 && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        handleAddStaffAdvance(st.id, 0, true);
+                                        setStaffAdvOpenId(null);
+                                      }}
+                                      className="px-2.5 py-2 rounded-xl border border-slate-200 text-slate-600 text-xs"
+                                    >
+                                      Clear
+                                    </button>
+                                  )}
+                                </div>
+                              )}
+
+                              <button
+                                type="button"
+                                onClick={() => setSelectedStaffForPayslip(st)}
+                                className="w-full py-2 rounded-xl bg-emerald-50 text-emerald-700 font-bold text-xs border border-emerald-200 hover:bg-emerald-100 flex items-center justify-center gap-1.5"
+                              >
+                                <Printer className="w-3.5 h-3.5" />
+                                <span>Open Salary Slip</span>
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      {/* Desktop Staff Table */}
+                      <div className="hidden md:block bg-white rounded-2xl border border-slate-200 overflow-x-auto shadow-sm">
                         <table className="w-full text-left text-xs">
                           <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase tracking-wider font-semibold">
                             <tr>
@@ -8541,8 +8982,8 @@ function DashboardContent() {
                               </div>
                             </div>
 
-                            <div className="overflow-x-auto">
-                              <div className="grid grid-cols-7 gap-2 pt-2 min-w-[440px]">
+                            <div>
+                              <div className="grid grid-cols-7 gap-1 sm:gap-2 pt-2">
                                 {Array.from({ length: daysInCurrentMonth }, (_, idx) => idx + 1).map((dayNum) => {
                                   const status = getStaffDayStatus(activeStaff, dayNum);
                                   const dateKey = `${currentYearMonth}-${String(dayNum).padStart(2, "0")}`;
@@ -8553,7 +8994,7 @@ function DashboardContent() {
                                       key={dayNum}
                                       type="button"
                                       onClick={() => handleSetStaffAttendance(activeStaff.id, dateKey, nextStatus)}
-                                      className={`p-2.5 rounded-xl border text-center transition flex flex-col items-center justify-center gap-1 ${status === "present"
+                                      className={`p-1.5 sm:p-2.5 rounded-lg sm:rounded-xl border text-center transition flex flex-col items-center justify-center gap-0.5 sm:gap-1 ${status === "present"
                                         ? "bg-emerald-50 border-emerald-200 text-emerald-800 hover:bg-emerald-100"
                                         : status === "half_day"
                                           ? "bg-amber-50 border-amber-200 text-amber-800 hover:bg-amber-100"
@@ -8784,150 +9225,267 @@ function DashboardContent() {
                     </button>
                   </div>
                 ) : (
-                  <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto shadow-sm">
-                    <table className="w-full text-left text-xs">
-                      <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase tracking-wider font-semibold">
-                        <tr>
-                          <th className="px-5 py-3.5">PO Number</th>
-                          <th className="px-5 py-3.5">Vendor Name</th>
-                          <th className="px-5 py-3.5">Items Summary</th>
-                          <th className="px-5 py-3.5">
-                            {data.businessProfile?.accountType === "product_based" ? "Shop / Godown" : "Site"}
-                          </th>
-                          <th className="px-5 py-3.5">Total Amount</th>
-                          <th className="px-5 py-3.5">Delivery Status</th>
-                          <th className="px-5 py-3.5 text-right">Actions</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100 text-slate-700">
-                        {branchScopedData.purchases.map((po) => {
-                          const matchedGrn = (data.goodsReceiptNotes || []).find(
-                            (g) => g.poNumber.toLowerCase() === po.poNumber.toLowerCase()
-                          );
-                          return (
-                            <tr key={po.id} className="hover:bg-slate-50/70 transition">
-                              <td className="px-5 py-4 font-mono font-bold text-slate-900">{po.poNumber}</td>
-                              <td className="px-5 py-4 font-bold text-slate-950">{po.vendorName}</td>
-                              <td className="px-5 py-4 text-slate-600">{po.itemsSummary}</td>
-                              <td className="px-5 py-4">{po.siteName}</td>
-                              <td className="px-5 py-4">
-                                <div className="font-extrabold text-slate-950">
-                                  ₹{po.totalAmount.toLocaleString("en-IN")}
+                  <>
+                    {/* Mobile Purchase Order Cards */}
+                    <div className="md:hidden space-y-3">
+                      {branchScopedData.purchases.map((po) => {
+                        const matchedGrn = (data.goodsReceiptNotes || []).find(
+                          (g) => g.poNumber.toLowerCase() === po.poNumber.toLowerCase()
+                        );
+                        return (
+                          <div key={po.id} className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs space-y-3">
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="font-mono font-bold text-slate-900 text-xs">{po.poNumber}</span>
+                                  <span
+                                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold capitalize ${po.deliveryStatus === "delivered"
+                                      ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                                      : po.deliveryStatus === "in_transit"
+                                        ? "bg-amber-50 text-amber-800 border border-amber-200"
+                                        : "bg-blue-50 text-blue-700 border border-blue-200"
+                                      }`}
+                                  >
+                                    {po.deliveryStatus.replace("_", " ")}
+                                  </span>
                                 </div>
-                                {po.paymentStatus !== "paid" && (po.paidAmount || 0) > 0 && (
-                                  <div className="text-[10px] font-semibold text-amber-700 mt-0.5">
-                                    Paid ₹{(po.paidAmount || 0).toLocaleString("en-IN")} • Due ₹
-                                    {Math.max(0, po.totalAmount - (po.paidAmount || 0)).toLocaleString("en-IN")}
-                                  </div>
+                                <h4 className="font-extrabold text-slate-950 text-sm mt-1 truncate">{po.vendorName}</h4>
+                                <p className="text-[11px] text-slate-500">{po.siteName}</p>
+                              </div>
+                              <div className="text-right shrink-0">
+                                <p className="text-base font-extrabold text-slate-950 tabular-nums">
+                                  ₹{po.totalAmount.toLocaleString("en-IN")}
+                                </p>
+                                {po.paymentStatus === "paid" ? (
+                                  <span className="text-[10px] font-bold text-emerald-700">Paid ✓</span>
+                                ) : (
+                                  <span className="text-[10px] font-bold text-amber-700">
+                                    Due ₹{Math.max(0, po.totalAmount - (po.paidAmount || 0)).toLocaleString("en-IN")}
+                                  </span>
                                 )}
-                              </td>
-                              <td className="px-5 py-4">
-                                <span
-                                  className={`px-2 py-0.5 rounded-full font-semibold capitalize ${po.deliveryStatus === "delivered"
-                                    ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                                    : po.deliveryStatus === "in_transit"
-                                      ? "bg-amber-50 text-amber-800 border border-amber-200"
-                                      : "bg-blue-50 text-blue-700 border border-blue-200"
-                                    }`}
+                              </div>
+                            </div>
+                            <p className="text-[11px] text-slate-700 bg-slate-50 px-3 py-2 rounded-xl border border-slate-100">
+                              {po.itemsSummary}
+                            </p>
+                            <div className="flex flex-wrap gap-1.5 text-[11px] font-bold">
+                              {po.deliveryStatus === "ordered" && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleUpdatePurchaseDelivery(po.id, "in_transit")}
+                                  className="px-2.5 py-2 rounded-xl bg-amber-50 text-amber-800 border border-amber-200"
                                 >
-                                  {po.deliveryStatus.replace("_", " ")}
-                                </span>
-                                {!isSimpleMode && (
-                                  <div className="mt-1">
-                                    {matchedGrn ? (
-                                      <span
-                                        className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${matchedGrn.qcStatus === "passed"
-                                          ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                                          : "bg-red-50 text-red-700 border-red-200"
-                                          }`}
-                                      >
-                                        3-Way QC {matchedGrn.qcStatus} ({matchedGrn.grnNo})
-                                      </span>
-                                    ) : (
-                                      <span className="text-[10px] font-semibold text-slate-400">
-                                        Awaiting GRN QC
-                                      </span>
-                                    )}
+                                  In Transit
+                                </button>
+                              )}
+                              {po.deliveryStatus !== "delivered" && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleUpdatePurchaseDelivery(po.id, "delivered")}
+                                  className="px-2.5 py-2 rounded-xl bg-blue-600 text-white"
+                                >
+                                  Mark Delivered
+                                </button>
+                              )}
+                              {!isSimpleMode && !matchedGrn && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setGrnForm((prev) => ({
+                                      ...prev,
+                                      poNumber: po.poNumber,
+                                      vendorName: po.vendorName,
+                                      destination: po.siteName,
+                                      itemName: po.itemsSummary,
+                                      qcStatus: "passed",
+                                    }));
+                                    setModalOpen("grn");
+                                  }}
+                                  className="px-2.5 py-2 rounded-xl bg-indigo-50 text-indigo-800 border border-indigo-200"
+                                >
+                                  + Log GRN
+                                </button>
+                              )}
+                              {po.paymentStatus !== "paid" && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setSelectedPoForPayId(po.id);
+                                      setModalOpen("supplier_payment");
+                                    }}
+                                    className="px-2.5 py-2 rounded-xl bg-amber-50 text-amber-800 border border-amber-200"
+                                  >
+                                    {isSimpleMode ? "Part Pay" : "Pay Installment"}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleMarkPurchasePaid(po.id)}
+                                    className="px-2.5 py-2 rounded-xl bg-emerald-600 text-white"
+                                  >
+                                    Mark Paid
+                                  </button>
+                                </>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => setSelectedPoForBill(po)}
+                                className="px-2.5 py-2 rounded-xl bg-slate-100 text-slate-800 border border-slate-200 inline-flex items-center gap-1 ml-auto"
+                              >
+                                <FileText className="w-3.5 h-3.5" />
+                                <span>Slip</span>
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                    {/* Desktop Purchases Table */}
+                    <div className="hidden md:block bg-white rounded-2xl border border-slate-200 overflow-x-auto shadow-sm">
+                      <table className="w-full text-left text-xs">
+                        <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase tracking-wider font-semibold">
+                          <tr>
+                            <th className="px-5 py-3.5">PO Number</th>
+                            <th className="px-5 py-3.5">Vendor Name</th>
+                            <th className="px-5 py-3.5">Items Summary</th>
+                            <th className="px-5 py-3.5">
+                              {data.businessProfile?.accountType === "product_based" ? "Shop / Godown" : "Site"}
+                            </th>
+                            <th className="px-5 py-3.5">Total Amount</th>
+                            <th className="px-5 py-3.5">Delivery Status</th>
+                            <th className="px-5 py-3.5 text-right">Actions</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 text-slate-700">
+                          {branchScopedData.purchases.map((po) => {
+                            const matchedGrn = (data.goodsReceiptNotes || []).find(
+                              (g) => g.poNumber.toLowerCase() === po.poNumber.toLowerCase()
+                            );
+                            return (
+                              <tr key={po.id} className="hover:bg-slate-50/70 transition">
+                                <td className="px-5 py-4 font-mono font-bold text-slate-900">{po.poNumber}</td>
+                                <td className="px-5 py-4 font-bold text-slate-950">{po.vendorName}</td>
+                                <td className="px-5 py-4 text-slate-600">{po.itemsSummary}</td>
+                                <td className="px-5 py-4">{po.siteName}</td>
+                                <td className="px-5 py-4">
+                                  <div className="font-extrabold text-slate-950">
+                                    ₹{po.totalAmount.toLocaleString("en-IN")}
                                   </div>
-                                )}
-                              </td>
-                              <td className="px-5 py-4 text-right">
-                                <div className="inline-flex items-center justify-end gap-1.5 flex-wrap">
-                                  {po.deliveryStatus === "ordered" && (
-                                    <button
-                                      type="button"
-                                      onClick={() => handleUpdatePurchaseDelivery(po.id, "in_transit")}
-                                      className="px-2.5 py-1.5 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 font-semibold hover:bg-amber-100 transition"
-                                    >
-                                      In Transit
-                                    </button>
+                                  {po.paymentStatus !== "paid" && (po.paidAmount || 0) > 0 && (
+                                    <div className="text-[10px] font-semibold text-amber-700 mt-0.5">
+                                      Paid ₹{(po.paidAmount || 0).toLocaleString("en-IN")} • Due ₹
+                                      {Math.max(0, po.totalAmount - (po.paidAmount || 0)).toLocaleString("en-IN")}
+                                    </div>
                                   )}
-                                  {po.deliveryStatus !== "delivered" && (
-                                    <button
-                                      type="button"
-                                      onClick={() => handleUpdatePurchaseDelivery(po.id, "delivered")}
-                                      className="px-2.5 py-1.5 rounded-lg bg-blue-600 text-white font-semibold hover:bg-blue-700 transition"
-                                    >
-                                      Delivered
-                                    </button>
+                                </td>
+                                <td className="px-5 py-4">
+                                  <span
+                                    className={`px-2 py-0.5 rounded-full font-semibold capitalize ${po.deliveryStatus === "delivered"
+                                      ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                                      : po.deliveryStatus === "in_transit"
+                                        ? "bg-amber-50 text-amber-800 border border-amber-200"
+                                        : "bg-blue-50 text-blue-700 border border-blue-200"
+                                      }`}
+                                  >
+                                    {po.deliveryStatus.replace("_", " ")}
+                                  </span>
+                                  {!isSimpleMode && (
+                                    <div className="mt-1">
+                                      {matchedGrn ? (
+                                        <span
+                                          className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${matchedGrn.qcStatus === "passed"
+                                            ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                            : "bg-red-50 text-red-700 border-red-200"
+                                            }`}
+                                        >
+                                          3-Way QC {matchedGrn.qcStatus} ({matchedGrn.grnNo})
+                                        </span>
+                                      ) : (
+                                        <span className="text-[10px] font-semibold text-slate-400">
+                                          Awaiting GRN QC
+                                        </span>
+                                      )}
+                                    </div>
                                   )}
-                                  {!isSimpleMode && !matchedGrn && (
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        setGrnForm((prev) => ({
-                                          ...prev,
-                                          poNumber: po.poNumber,
-                                          vendorName: po.vendorName,
-                                          destination: po.siteName,
-                                          itemName: po.itemsSummary,
-                                          qcStatus: "passed",
-                                        }));
-                                        setModalOpen("grn");
-                                      }}
-                                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-indigo-50 text-indigo-800 border border-indigo-200 font-semibold hover:bg-indigo-100 transition shadow-2xs"
-                                    >
-                                      <ClipboardCheck className="w-3 h-3" />
-                                      <span>Log GRN</span>
-                                    </button>
-                                  )}
-                                  {po.paymentStatus !== "paid" && (
-                                    <>
+                                </td>
+                                <td className="px-5 py-4 text-right">
+                                  <div className="inline-flex items-center justify-end gap-1.5 flex-wrap">
+                                    {po.deliveryStatus === "ordered" && (
+                                      <button
+                                        type="button"
+                                        onClick={() => handleUpdatePurchaseDelivery(po.id, "in_transit")}
+                                        className="px-2.5 py-1.5 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 font-semibold hover:bg-amber-100 transition"
+                                      >
+                                        In Transit
+                                      </button>
+                                    )}
+                                    {po.deliveryStatus !== "delivered" && (
+                                      <button
+                                        type="button"
+                                        onClick={() => handleUpdatePurchaseDelivery(po.id, "delivered")}
+                                        className="px-2.5 py-1.5 rounded-lg bg-blue-600 text-white font-semibold hover:bg-blue-700 transition"
+                                      >
+                                        Delivered
+                                      </button>
+                                    )}
+                                    {!isSimpleMode && !matchedGrn && (
                                       <button
                                         type="button"
                                         onClick={() => {
-                                          setSelectedPoForPayId(po.id);
-                                          setModalOpen("supplier_payment");
+                                          setGrnForm((prev) => ({
+                                            ...prev,
+                                            poNumber: po.poNumber,
+                                            vendorName: po.vendorName,
+                                            destination: po.siteName,
+                                            itemName: po.itemsSummary,
+                                            qcStatus: "passed",
+                                          }));
+                                          setModalOpen("grn");
                                         }}
-                                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 font-semibold hover:bg-amber-100 transition shadow-2xs"
+                                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-indigo-50 text-indigo-800 border border-indigo-200 font-semibold hover:bg-indigo-100 transition shadow-2xs"
                                       >
-                                        <span>{isSimpleMode ? "Part Pay" : "Pay Installment"}</span>
+                                        <ClipboardCheck className="w-3 h-3" />
+                                        <span>Log GRN</span>
                                       </button>
-                                      <button
-                                        type="button"
-                                        onClick={() => handleMarkPurchasePaid(po.id)}
-                                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white font-semibold hover:bg-emerald-700 transition shadow-2xs"
-                                      >
-                                        <CheckCircle2 className="w-3 h-3" />
-                                        <span>Mark Paid</span>
-                                      </button>
-                                    </>
-                                  )}
-                                  <button
-                                    onClick={() => setSelectedPoForBill(po)}
-                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-100 text-slate-800 font-semibold border border-slate-200 hover:bg-slate-200 transition shadow-2xs"
-                                  >
-                                    <FileText className="w-3 h-3" />
-                                    <span>View PO Slip</span>
-                                  </button>
-                                </div>
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
+                                    )}
+                                    {po.paymentStatus !== "paid" && (
+                                      <>
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setSelectedPoForPayId(po.id);
+                                            setModalOpen("supplier_payment");
+                                          }}
+                                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 font-semibold hover:bg-amber-100 transition shadow-2xs"
+                                        >
+                                          <span>{isSimpleMode ? "Part Pay" : "Pay Installment"}</span>
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => handleMarkPurchasePaid(po.id)}
+                                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white font-semibold hover:bg-emerald-700 transition shadow-2xs"
+                                        >
+                                          <CheckCircle2 className="w-3 h-3" />
+                                          <span>Mark Paid</span>
+                                        </button>
+                                      </>
+                                    )}
+                                    <button
+                                      onClick={() => setSelectedPoForBill(po)}
+                                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-100 text-slate-800 font-semibold border border-slate-200 hover:bg-slate-200 transition shadow-2xs"
+                                    >
+                                      <FileText className="w-3 h-3" />
+                                      <span>View PO Slip</span>
+                                    </button>
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  </>
                 )}
 
                 {(data.stockReturns || []).filter((r) => r.returnType === "purchase_return").length > 0 && (
@@ -9854,6 +10412,7 @@ function DashboardContent() {
         selectedCustomerForPay={selectedCustomerForPay}
         handleReceiveCustomerPayment={handleReceiveCustomerPayment}
         handleQuickAddProduct={handleQuickAddProduct}
+        onOpenMobileMenu={() => setMobileMenuOpen(true)}
       />
 
       <PayuBillingModal

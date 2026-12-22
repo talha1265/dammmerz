@@ -1,30 +1,43 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import {
   Building2,
-  HardHat,
   Smartphone,
   Bot,
   Sparkles,
   CheckCircle2,
   ArrowRight,
-  TrendingUp,
   Package,
   Users,
   FileSpreadsheet,
   PhoneCall,
   Video,
   ShieldCheck,
-  Zap,
   Globe2,
   ChevronRight,
 } from "lucide-react";
-import { SUBSCRIPTION_PLANS } from "@/lib/payu/plans";
+import { SUBSCRIPTION_PLANS, SubscriptionTier } from "@/lib/payu/plans";
 
 export default function LandingPage() {
   const [activeTab, setActiveTab] = useState<"operations" | "whatsapp" | "approval" | "agents">("operations");
+  const [plans, setPlans] = useState<SubscriptionTier[]>(SUBSCRIPTION_PLANS);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/payu/plans", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json) => {
+        if (!cancelled && json?.success && Array.isArray(json.plans) && json.plans.length > 0) {
+          setPlans(json.plans);
+        }
+      })
+      .catch(() => { });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   return (
     <div className="min-h-screen bg-[#FBFBFC] text-slate-900 font-sans">
@@ -376,7 +389,7 @@ export default function LandingPage() {
                   Synthesizes contact dossiers with requirement specs.
                 </p>
                 <div className="text-[11px] font-semibold text-slate-700 bg-white p-2.5 rounded border border-slate-200">
-                  Included in all plans (₹{SUBSCRIPTION_PLANS[0].priceInr.toLocaleString("en-IN")}+)
+                  Included in all plans (₹{plans[0].priceInr.toLocaleString("en-IN")}+)
                 </div>
               </div>
 
@@ -391,7 +404,7 @@ export default function LandingPage() {
                   conducts calls, logs transcripts, and classifies buyer interest.
                 </p>
                 <div className="text-[11px] font-semibold text-emerald-800 bg-emerald-100/60 p-2.5 rounded border border-emerald-200">
-                  Included in Growth (₹{SUBSCRIPTION_PLANS[1].priceInr.toLocaleString("en-IN")}+)
+                  Included in Growth (₹{plans[1].priceInr.toLocaleString("en-IN")}+)
                 </div>
               </div>
 
@@ -406,7 +419,7 @@ export default function LandingPage() {
                   and targets Indian builders and investors on Instagram.
                 </p>
                 <div className="text-[11px] font-semibold text-purple-800 bg-purple-100/60 p-2.5 rounded border border-purple-200">
-                  Included in Enterprise (₹{SUBSCRIPTION_PLANS[2].priceInr.toLocaleString("en-IN")})
+                  Included in Enterprise (₹{plans[2].priceInr.toLocaleString("en-IN")})
                 </div>
               </div>
             </div>
@@ -428,7 +441,7 @@ export default function LandingPage() {
           </div>
 
           <div className="grid md:grid-cols-3 gap-8 max-w-6xl mx-auto items-stretch">
-            {SUBSCRIPTION_PLANS.map((plan) => {
+            {plans.map((plan) => {
               const isPopular = plan.badge === "Most Popular";
               return (
                 <div

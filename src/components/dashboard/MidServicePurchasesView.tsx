@@ -3,13 +3,11 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
   Building2,
-  CheckCircle2,
   ChevronDown,
   ChevronUp,
   ClipboardCheck,
   Copy,
   Download,
-  FileText,
   HardHat,
   Phone,
   Plus,
@@ -19,7 +17,6 @@ import {
   Send,
   ShoppingCart,
   Trash2,
-  Truck,
   Wallet,
   X,
 } from "lucide-react";

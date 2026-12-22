@@ -2,7 +2,6 @@
 
 import React, { useState } from "react";
 import {
-  ArrowRight,
   BarChart3,
   Bot,
   CheckCircle2,

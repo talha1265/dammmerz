@@ -13,6 +13,7 @@ interface OwnerWhatsAppIntent {
     | "add_inventory"
     | "add_sale"
     | "add_purchase"
+    | "add_expense"
     | "mark_attendance"
     | "query_summary"
     | "general_command";
@@ -24,6 +25,8 @@ interface OwnerWhatsAppIntent {
   partyName?: string;
   amount?: number;
   itemsSummary?: string;
+  category?: string;
+  description?: string;
   staffName?: string;
   attendanceStatus?: "present" | "half_day" | "absent";
   replyText?: string;
@@ -31,7 +34,7 @@ interface OwnerWhatsAppIntent {
 }
 
 interface EmployeeWhatsAppIntent {
-  entityType?: "inventory_log" | "attendance" | "daily_progress" | "purchase_order" | "sales";
+  entityType?: "inventory_log" | "attendance" | "daily_progress" | "purchase_order" | "sales" | "site_expense";
   summary?: string;
   extractedDetails?: Record<string, unknown>;
   confidence?: number;
@@ -128,11 +131,12 @@ Classify "action" as ONE of:
 - "approve_all": confirm all pending requests
 - "approve_id": approve specific #ID (set targetId)
 - "reject_id": reject specific #ID (set targetId)
-- "add_inventory": owner wants to add/receive stock (set itemName, quantity, unit, unitCost)
+- "add_inventory": owner wants to add/receive stock OR deduct/issue used stock (positive quantity for inward, negative quantity for outward/used/deduct; set itemName, quantity, unit, unitCost)
 - "add_sale": owner wants to log/add a sale/bill (set partyName, amount, itemsSummary)
-- "add_purchase": owner wants to log/add a purchase/expense (set partyName, amount, itemsSummary)
-- "mark_attendance": owner wants to mark staff present/half_day/absent (set staffName, attendanceStatus)
-- "query_summary" or "general_command": owner is asking a question or greeting
+- "add_purchase": owner wants to log/add a purchase (set partyName, amount, itemsSummary)
+- "add_expense": owner wants to log an expense (set category, amount, description)
+- "mark_attendance": owner wants to mark staff present/half_day/absent (set staffName or "ALL", attendanceStatus)
+- "query_summary" or "general_command": owner is asking a question, Hinglish/English business summary, attendance summary, stock check, or greeting
 
 Provide a crisp, friendly WhatsApp "replyText" using real numbers from Live CRM Data.`
       );
@@ -171,19 +175,39 @@ Provide a crisp, friendly WhatsApp "replyText" using real numbers from Live CRM 
         const qty = Number(ownerIntent.quantity) || 1;
         const unitStr = ownerIntent.unit || "Units";
         const itemLower = ownerIntent.itemName.toLowerCase();
-        const existingIdx = state.inventory.findIndex((i) => i.name.toLowerCase().includes(itemLower));
+        const itemTokens = itemLower
+          .split(/\s+/)
+          .filter(
+            (t) =>
+              t.length > 2 &&
+              !["bags", "tons", "inward", "outward", "received", "units", "pcs", "boxes", "stock"].includes(t)
+          );
+        let existingIdx = -1;
+        let bestScore = 0;
+        state.inventory.forEach((i, iIdx) => {
+          const nLower = i.name.toLowerCase();
+          let sc = nLower === itemLower || nLower.includes(itemLower) ? 100 : 0;
+          for (const tok of itemTokens) {
+            if (nLower.includes(tok)) sc += 10;
+          }
+          if (sc > bestScore) {
+            bestScore = sc;
+            existingIdx = iIdx;
+          }
+        });
         const nextInventory = [...state.inventory];
-        let newTotal = qty;
+        let newTotal = Math.max(0, qty);
         if (existingIdx >= 0) {
           const target = nextInventory[existingIdx];
-          newTotal = target.currentStock + qty;
+          newTotal = Math.max(0, target.currentStock + qty);
           nextInventory[existingIdx] = {
             ...target,
             currentStock: newTotal,
             status: computeStockStatus(newTotal, target.minThreshold),
           };
         } else {
-          const minThr = Math.max(10, Math.round(qty * 0.2));
+          const absQty = Math.max(0, qty);
+          const minThr = Math.max(10, Math.round(absQty * 0.2));
           nextInventory.unshift({
             id: Date.now(),
             siteId: loc.id,
@@ -191,14 +215,15 @@ Provide a crisp, friendly WhatsApp "replyText" using real numbers from Live CRM 
             name: ownerIntent.itemName,
             category: itemLower.includes("steel") ? "Steel" : itemLower.includes("cement") ? "Cement" : "General Store",
             unit: unitStr,
-            currentStock: qty,
+            currentStock: absQty,
             minThreshold: minThr,
             unitCost: Number(ownerIntent.unitCost) || 400,
-            status: computeStockStatus(qty, minThr),
+            status: computeStockStatus(absQty, minThr),
           });
         }
         await saveWorkspaceState(workspaceId, { ...state, inventory: nextInventory });
-        replyMessage = `📦 *Stock Updated!*\n+${qty} ${unitStr} of *${ownerIntent.itemName}* added at ${loc.name}.\nNew Stock: *${newTotal} ${unitStr}*`;
+        const deltaLabel = qty < 0 ? `${qty}` : `+${qty}`;
+        replyMessage = `📦 *Stock Updated!*\n${deltaLabel} ${unitStr} of *${ownerIntent.itemName}* at ${loc.name}.\nNew Stock: *${newTotal} ${unitStr}*`;
       } else if (ownerIntent.action === "add_sale" && (ownerIntent.amount || ownerIntent.itemsSummary)) {
         const totalAmt = Number(ownerIntent.amount) || 0;
         const gstAmt = isSimpleMode ? 0 : Math.round(totalAmt * (18 / 118));
@@ -235,25 +260,82 @@ Provide a crisp, friendly WhatsApp "replyText" using real numbers from Live CRM 
         };
         await saveWorkspaceState(workspaceId, { ...state, purchases: [newPurchase, ...state.purchases] });
         replyMessage = `🛒 *Purchase Logged!*\nPO: *${poNum}*\nVendor: ${newPurchase.vendorName}\nAmount: *₹${totalAmt.toLocaleString("en-IN")}*\nSynced to Dammerz CRM!`;
+      } else if (ownerIntent.action === "add_expense" && ownerIntent.amount) {
+        const amountNum = Number(ownerIntent.amount) || 0;
+        if (amountNum > 0) {
+          const synthId = Date.now() + 97;
+          const synthItem = {
+            id: synthId,
+            entityType: "site_expense" as const,
+            siteId: loc.id,
+            siteName: loc.name,
+            submitterName: "Owner",
+            submitterRole: "Owner",
+            rawAiInput: text,
+            summary: `${ownerIntent.category || "Other Petty Expense"}: ₹${amountNum.toLocaleString("en-IN")}`,
+            details: {
+              category: ownerIntent.category || "Other Petty Expense",
+              amount: amountNum,
+              description: ownerIntent.description || ownerIntent.itemsSummary || text,
+            },
+            aiConfidence: 0.96,
+            status: "approved" as const,
+            timestamp: "Just now",
+          };
+          const nextState = applyApprovalToState(
+            { ...state, approvalQueue: [synthItem, ...state.approvalQueue] },
+            synthId,
+            "approve"
+          );
+          await saveWorkspaceState(workspaceId, nextState);
+          replyMessage = `🧾 *Expense Logged!*\n₹${amountNum.toLocaleString("en-IN")} saved at ${loc.name}.`;
+        }
       } else if (ownerIntent.action === "mark_attendance" && ownerIntent.staffName) {
         const todayKey = new Date().toISOString().split("T")[0];
         const status = ownerIntent.attendanceStatus || "present";
-        const targetLower = ownerIntent.staffName.toLowerCase();
-        const matched = state.staff.find((s) => s.name.toLowerCase().includes(targetLower));
-        if (matched) {
-          const updatedStaff = state.staff.map((s) =>
-            s.id === matched.id
-              ? {
-                  ...s,
-                  attendanceToday: status,
-                  attendanceLog: { ...(s.attendanceLog || {}), [todayKey]: status },
-                }
-              : s
-          );
+        const targetLower = ownerIntent.staffName.trim().toLowerCase();
+        const isAllStaff =
+          targetLower === "all" ||
+          /\b(all\s+staff|all\s+workers|all\s+team|sabhi|everyone)\b/i.test(targetLower);
+        if (isAllStaff && state.staff.length > 0) {
+          const updatedStaff = state.staff.map((s) => ({
+            ...s,
+            attendanceToday: status,
+            attendanceLog: { ...(s.attendanceLog || {}), [todayKey]: status },
+          }));
           await saveWorkspaceState(workspaceId, { ...state, staff: updatedStaff });
-          replyMessage = `👷 *Attendance Marked!*\n*${matched.name}* marked *${status.toUpperCase()}* for today (${todayKey}).`;
+          replyMessage = `👷 *Attendance Marked for All Staff!*\nAll ${state.staff.length} team members marked *${status.toUpperCase()}* for today (${todayKey}).`;
         } else {
-          replyMessage = `⚠️ Could not find staff named "${ownerIntent.staffName}" in your CRM.`;
+          const targetTokens = targetLower
+            .replace(/^(?:er\.|mr\.|ms\.|shri)\s+/i, "")
+            .split(/\s+/)
+            .filter((t) => t.length >= 3);
+          const matched = state.staff.find((s) => {
+            const sLower = s.name.toLowerCase();
+            const sClean = sLower.replace(/^(?:er\.|mr\.|ms\.|shri)\s+/i, "").trim();
+            const sTokens = sClean.split(/\s+/).filter((t) => t.length >= 3);
+            return (
+              sLower.includes(targetLower) ||
+              sClean.includes(targetLower) ||
+              (sClean.length >= 3 && targetLower.includes(sClean)) ||
+              targetTokens.some((tt) => sTokens.some((stTok) => stTok === tt || stTok.includes(tt)))
+            );
+          });
+          if (matched) {
+            const updatedStaff = state.staff.map((s) =>
+              s.id === matched.id
+                ? {
+                    ...s,
+                    attendanceToday: status,
+                    attendanceLog: { ...(s.attendanceLog || {}), [todayKey]: status },
+                  }
+                : s
+            );
+            await saveWorkspaceState(workspaceId, { ...state, staff: updatedStaff });
+            replyMessage = `👷 *Attendance Marked!*\n*${matched.name}* marked *${status.toUpperCase()}* for today (${todayKey}).`;
+          } else {
+            replyMessage = `⚠️ Could not find staff named "${ownerIntent.staffName}" in your CRM.`;
+          }
         }
       }
 
@@ -262,7 +344,9 @@ Provide a crisp, friendly WhatsApp "replyText" using real numbers from Live CRM 
     } else {
       const employeeIntent = await generateGeminiJson<EmployeeWhatsAppIntent>(
         `Analyze this WhatsApp update from an Employee/Site Staff (${contactName}). Input: "${text}".
-Classify entityType as "inventory_log", "attendance", "daily_progress", "purchase_order", or "sales", extract structured details (item, quantity, totalAmount, staffName, dayOfMonth, attendanceStatus), and write a 1-line summary for Owner approval.`
+CatalogItems: "${state.inventory.map((i) => i.name).filter(Boolean).slice(0, 35).join(" | ")}"
+StaffList: "${state.staff.map((s) => s.name).filter(Boolean).slice(0, 35).join(" | ")}"
+Classify entityType as "inventory_log", "attendance", "daily_progress", "purchase_order", "sales", or "site_expense", extract structured details (item, quantity, unit, type, totalAmount, staffName, dayOfMonth, attendanceStatus), and write a 1-line summary for Owner approval.`
       );
 
       const queuedId = Math.floor(1000 + Math.random() * 9000);
@@ -288,13 +372,18 @@ Classify entityType as "inventory_log", "attendance", "daily_progress", "purchas
         approvalQueue: [newQueueItem, ...state.approvalQueue],
       });
 
-      await whatsappService.sendPendingApprovalNotification(
-        queuedId,
-        loc.name,
-        contactName,
-        newQueueItem.summary,
-        state.businessProfile?.phone
-      );
+      await Promise.race([
+        whatsappService
+          .sendPendingApprovalNotification(
+            queuedId,
+            loc.name,
+            contactName,
+            newQueueItem.summary,
+            state.businessProfile?.phone
+          )
+          .catch(() => false),
+        new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 3000)),
+      ]);
 
       const staffReply = `✅ *Dammerz CRM*: Your update has been logged (#${queuedId}: ${newQueueItem.summary}) and sent to the Owner for approval.`;
       await whatsappService.sendWhatsAppText(from, staffReply);

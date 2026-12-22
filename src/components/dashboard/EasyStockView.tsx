@@ -142,7 +142,7 @@ export const EasyStockView: React.FC<EasyStockViewProps> = ({
   const [newProdUnit, setNewProdUnit] = useState(isProductAcc ? "Pcs" : "Bags");
   const [newProdPrice, setNewProdPrice] = useState("");
   const [newProdStock, setNewProdStock] = useState("");
-  const [newProdMin, setNewProdMin] = useState("10");
+  const DEFAULT_MIN_ALERT = 10;
 
   const handleSubmitInlineProduct = (e: React.FormEvent) => {
     e.preventDefault();
@@ -158,7 +158,7 @@ export const EasyStockView: React.FC<EasyStockViewProps> = ({
         unit: newProdUnit.trim() || "Pcs",
         unitCost: Math.max(0, Number(newProdPrice) || 0),
         currentStock: Math.max(0, Number(newProdStock) || 0),
-        minThreshold: Math.max(1, Number(newProdMin) || 10),
+        minThreshold: DEFAULT_MIN_ALERT,
       });
       setNewProdName("");
       setNewProdPrice("");
@@ -1111,7 +1111,91 @@ export const EasyStockView: React.FC<EasyStockViewProps> = ({
         </div>
       ) : viewMode === "list" ? (
         /* Quick Tally Table View */
-        <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto shadow-xs">
+        <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
+          {/* Mobile Quick Tally Cards */}
+          <div className="md:hidden divide-y divide-slate-100">
+            {easyItems.map((item) => {
+              const isOut = item.currentStock <= 0;
+              const isLow = !isOut && (item.currentStock <= item.minThreshold || item.status === "low_stock");
+              return (
+                <div
+                  key={item.id}
+                  className={`p-3.5 space-y-2.5 ${isOut ? "bg-red-50/30" : isLow ? "bg-amber-50/30" : ""}`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="font-bold text-sm text-slate-950 truncate">{item.name}</div>
+                      <div className="flex items-center gap-1.5 flex-wrap mt-0.5">
+                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">
+                          {item.category}
+                        </span>
+                        <span className="text-[11px] text-slate-500 truncate">{item.warehouseName || item.siteName}</span>
+                      </div>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <div className={`text-sm font-extrabold tabular-nums ${isOut ? "text-red-600" : isLow ? "text-amber-700" : "text-slate-950"}`}>
+                        {item.currentStock} {item.unit}
+                      </div>
+                      <div className="text-[10px] text-slate-500">
+                        ₹{item.unitCost.toLocaleString("en-IN")} / {item.unit}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between gap-1.5">
+                    {isProductAcc && onQuickBillProduct && (
+                      <button
+                        type="button"
+                        onClick={() => onQuickBillProduct(item)}
+                        className="inline-flex items-center gap-1 px-2.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold"
+                      >
+                        <Receipt className="w-3.5 h-3.5" />
+                        <span>Bill</span>
+                      </button>
+                    )}
+                    <div className="flex items-center gap-1.5 ml-auto">
+                      <button
+                        type="button"
+                        onClick={() => handleQuickAdjustStock(item.id, -1)}
+                        className="px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-bold"
+                      >
+                        -1
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleQuickAdjustStock(item.id, 1)}
+                        className="px-3 py-2 rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-700 text-xs font-bold"
+                      >
+                        +1
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleQuickAdjustStock(item.id, 10)}
+                        className="px-3 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold"
+                      >
+                        +10
+                      </button>
+                      {userRole === "owner" && (
+                        <button
+                          type="button"
+                          onClick={() => startInlineEdit(item)}
+                          title="Edit item"
+                          className="p-2 rounded-xl text-slate-500 bg-slate-100"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  {editingId === item.id && (
+                    <div className="pt-2">{renderInlineEditPanel(item)}</div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Desktop Table */}
+          <div className="hidden md:block overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase font-semibold">
               <tr>
@@ -1212,6 +1296,7 @@ export const EasyStockView: React.FC<EasyStockViewProps> = ({
               })}
             </tbody>
           </table>
+          </div>
         </div>
       ) : (
         /* Easy Stock Touch Cards Grid */

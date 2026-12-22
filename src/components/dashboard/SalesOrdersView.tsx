@@ -805,7 +805,129 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
               </button>
             </div>
           ) : (
-            <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto shadow-sm">
+            <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-sm">
+              {/* Mobile App Invoice Cards */}
+              <div className="md:hidden divide-y divide-slate-100">
+                {data.sales.map((sale) => {
+                  const netCollectibleDue = getSaleCollectibleDue(sale);
+                  const billTypeBadge =
+                    sale.billType === "ra_bill"
+                      ? "RA BILL"
+                      : sale.billType === "milestone"
+                        ? "MILESTONE"
+                        : sale.billType === "amc"
+                          ? "AMC"
+                          : null;
+                  return (
+                    <div key={sale.id} className="p-3.5 space-y-2.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="font-mono text-xs font-extrabold text-slate-900">{sale.invoiceNumber}</span>
+                            {billTypeBadge && (
+                              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200">
+                                {billTypeBadge}
+                              </span>
+                            )}
+                          </div>
+                          <div className="font-bold text-sm text-slate-950 truncate mt-0.5">
+                            {sale.clientBusinessName || sale.clientName}
+                          </div>
+                          <div className="text-[11px] text-slate-500 truncate">
+                            {sale.clientBusinessName ? `${sale.clientName} • ` : ""}
+                            {sale.siteName}
+                          </div>
+                        </div>
+                        <div className="text-right shrink-0">
+                          <div className="text-sm font-extrabold text-slate-950 tabular-nums">
+                            ₹{sale.totalAmount.toLocaleString("en-IN")}
+                          </div>
+                          <span
+                            className={`inline-block mt-0.5 px-2 py-0.5 rounded-full text-[10px] font-bold capitalize border ${
+                              sale.paymentStatus === "paid"
+                                ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                : "bg-amber-50 text-amber-700 border-amber-200"
+                            }`}
+                          >
+                            {sale.paymentStatus}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="flex items-center justify-between text-[11px] text-slate-600 bg-slate-50 rounded-xl px-3 py-1.5">
+                        <span>Base: ₹{sale.amount.toLocaleString("en-IN")}</span>
+                        <span>GST: ₹{sale.taxGst.toLocaleString("en-IN")}</span>
+                      </div>
+                      {sale.paymentStatus !== "paid" && ((sale.paidAmount || 0) > 0 || (sale.retentionHeld || 0) > 0 || (sale.tdsDeducted || 0) > 0) && (
+                        <div className="text-[11px] font-semibold text-emerald-700">
+                          {(sale.paidAmount || 0) > 0 ? `Paid ₹${(sale.paidAmount || 0).toLocaleString("en-IN")} • ` : ""}
+                          Net Due ₹{netCollectibleDue.toLocaleString("en-IN")}
+                        </div>
+                      )}
+                      <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
+                        {sale.paymentStatus !== "paid" && (
+                          <>
+                            {onOpenReceiveCustomerPayment && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onOpenReceiveCustomerPayment({
+                                    name: sale.clientName,
+                                    dueAmount: netCollectibleDue,
+                                  })
+                                }
+                                className="flex-1 min-w-[90px] inline-flex items-center justify-center gap-1 px-2.5 py-2 rounded-xl bg-amber-600 text-white text-xs font-bold hover:bg-amber-700 transition"
+                              >
+                                <span>{isSimpleMode ? "Jama" : "Receive Pay"}</span>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => handleMarkSalePaid(sale.id)}
+                              className="flex-1 min-w-[90px] inline-flex items-center justify-center gap-1 px-2.5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 transition"
+                            >
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              <span>Mark Paid</span>
+                            </button>
+                            <a
+                              href={`https://wa.me/?text=${encodeURIComponent(
+                                isSimpleMode
+                                  ? `Namaste ${sale.clientName} Ji, aapka ₹${netCollectibleDue.toLocaleString("en-IN")} ka baki hisab (${sale.invoiceNumber}) ${data.businessProfile?.companyName || "Dammerz"} par pending hai. Kripya payment kar dein. Shukriya!`
+                                  : `Hello ${sale.clientName}, this is a gentle reminder for ${billTypeBadge || "Invoice"} ${sale.invoiceNumber} (Net Due: ₹${netCollectibleDue.toLocaleString("en-IN")}) pending with ${data.businessProfile?.companyName || "Dammerz"}. Thank you!`
+                              )}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center justify-center gap-1 px-2.5 py-2 rounded-xl bg-amber-50 text-amber-800 text-xs font-bold border border-amber-200 hover:bg-amber-100 transition"
+                            >
+                              <Smartphone className="w-3.5 h-3.5" />
+                              <span>Remind</span>
+                            </a>
+                          </>
+                        )}
+                        {(sale.retentionHeld || 0) > 0 && !sale.retentionReleased && handleReleaseRetention && (
+                          <button
+                            type="button"
+                            onClick={() => handleReleaseRetention(sale.id)}
+                            className="inline-flex items-center justify-center gap-1 px-2.5 py-2 rounded-xl bg-indigo-50 text-indigo-800 text-xs font-bold border border-indigo-200 hover:bg-indigo-100 transition"
+                          >
+                            <span>Release Ret</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setSelectedInvoiceForBill(sale)}
+                          className="inline-flex items-center justify-center gap-1 px-3 py-2 rounded-xl bg-blue-50 text-blue-700 text-xs font-bold border border-blue-200 hover:bg-blue-100 transition"
+                        >
+                          <Printer className="w-3.5 h-3.5" />
+                          <span>Bill</span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Desktop Table */}
+              <div className="hidden md:block overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase tracking-wider font-semibold">
                   <tr>
@@ -958,6 +1080,7 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
                   })}
                 </tbody>
               </table>
+              </div>
             </div>
           )}
         </div>
@@ -996,7 +1119,64 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
               </p>
             </div>
           ) : (
-            <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto shadow-sm">
+            <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-sm">
+              {/* Mobile POS Receipt Cards */}
+              <div className="md:hidden divide-y divide-slate-100">
+                {filteredPosBills.map((s) => (
+                  <div key={s.id} className="p-3.5 space-y-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-mono text-xs font-extrabold text-slate-900">{s.billNumber}</span>
+                          <span className="text-[10px] text-slate-500">{s.date}</span>
+                        </div>
+                        <div className="font-bold text-sm text-slate-950 truncate mt-0.5">
+                          {s.customerBusinessName || s.customerName}
+                        </div>
+                        <div className="text-[11px] text-slate-500 truncate">{s.shopName} • {s.customerPhone}</div>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <div className={`text-sm font-extrabold tabular-nums ${s.paymentMode === "CREDIT" ? "text-amber-700" : "text-emerald-700"}`}>
+                          ₹{s.totalAmount.toLocaleString("en-IN")}
+                        </div>
+                        <span
+                          className={`inline-block mt-0.5 px-2 py-0.5 rounded font-mono font-bold text-[10px] ${
+                            s.paymentMode === "CREDIT"
+                              ? "bg-amber-100 text-amber-900 border border-amber-200"
+                              : "bg-slate-100 text-slate-800"
+                          }`}
+                        >
+                          {s.paymentMode === "CREDIT" ? (isSimpleMode ? "CREDIT (Udhar)" : "CREDIT (Due)") : s.paymentMode}
+                        </span>
+                      </div>
+                    </div>
+                    <p className="text-xs text-slate-600 line-clamp-2">{s.itemsSummary}</p>
+                    <div className="flex items-center gap-1.5 pt-0.5">
+                      {s.paymentMode === "CREDIT" && handleMarkShopSalePaid && (
+                        <button
+                          type="button"
+                          onClick={() => handleMarkShopSalePaid(s.id)}
+                          className="flex-1 inline-flex items-center justify-center gap-1 px-2.5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 transition"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <span>Mark Paid</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setSelectedShopBillForPrint(s)}
+                        className="flex-1 inline-flex items-center justify-center gap-1 px-3 py-2 rounded-xl bg-emerald-50 text-emerald-700 text-xs font-bold border border-emerald-200 hover:bg-emerald-100 transition"
+                      >
+                        <Printer className="w-3.5 h-3.5" />
+                        <span>View Slip</span>
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {/* Desktop Table */}
+              <div className="hidden md:block overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase font-semibold">
                   <tr>
@@ -1085,6 +1265,7 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
                   ))}
                 </tbody>
               </table>
+              </div>
             </div>
           )}
         </div>

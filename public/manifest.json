@@ -1,0 +1,36 @@
+{
+  "name": "DAMMERZ CRM",
+  "short_name": "Dammerz",
+  "description": "AI-Powered Business, Stock, Billing, Attendance & Site CRM for India",
+  "start_url": "/dashboard",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#fbfbfc",
+  "theme_color": "#0f172a",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Dashboard Home",
+      "short_name": "Home",
+      "url": "/dashboard"
+    },
+    {
+      "name": "Sales & Billing",
+      "short_name": "Sales",
+      "url": "/dashboard?view=sales"
+    },
+    {
+      "name": "AI Assistant",
+      "short_name": "AI Chat",
+      "url": "/dashboard?view=ai_chat"
+    }
+  ]
+}

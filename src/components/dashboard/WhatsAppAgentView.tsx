@@ -254,8 +254,47 @@ export const WhatsAppAgentView: React.FC<WhatsAppAgentViewProps> = ({
         </div>
       )}
 
-      <div className="grid md:grid-cols-12 gap-6 items-start">
-        <div className="md:col-span-8 bg-[#EFEAE2] rounded-2xl border border-slate-300 shadow-md flex flex-col h-[calc(100dvh-260px)] min-h-[400px] max-h-[560px]">
+      {/* Mobile Quick Prompts Horizontal Strip */}
+      <div className="md:hidden flex gap-2 overflow-x-auto no-scrollbar pb-1">
+        <button
+          type="button"
+          onClick={() => setWhatsappInput("Aaj ke saare business updates, attendance aur stock ka summary Hinglish mein batao")}
+          className="shrink-0 px-3 py-2 rounded-xl border border-indigo-200 bg-indigo-50 text-xs font-bold text-indigo-900"
+        >
+          🗣️ Hinglish Summary
+        </button>
+        <button
+          type="button"
+          onClick={() => setWhatsappInput("Give me today's sales, purchases & profit summary")}
+          className="shrink-0 px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-800"
+        >
+          📊 Sales Summary
+        </button>
+        <button
+          type="button"
+          onClick={() => setWhatsappInput("Which stock items are running low right now?")}
+          className="shrink-0 px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-800"
+        >
+          📦 Low Stock
+        </button>
+        <button
+          type="button"
+          onClick={() => setWhatsappInput("What requests are waiting for my approval?")}
+          className="shrink-0 px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-800"
+        >
+          🔔 Approvals
+        </button>
+        <button
+          type="button"
+          onClick={() => setWhatsappInput("APPROVE ALL")}
+          className="shrink-0 px-3 py-2 rounded-xl border border-emerald-200 bg-emerald-50 text-xs font-bold text-emerald-900"
+        >
+          ✅ Approve All
+        </button>
+      </div>
+
+      <div className="grid md:grid-cols-12 gap-4 sm:gap-6 items-start">
+        <div className="md:col-span-8 bg-[#EFEAE2] rounded-2xl border border-slate-300 shadow-md flex flex-col h-[calc(100dvh-250px)] md:h-[calc(100dvh-260px)] min-h-[370px] max-h-[560px]">
           <div className="bg-[#075E54] text-white p-3.5 rounded-t-2xl flex items-center justify-between">
             <div className="flex items-center gap-3 min-w-0">
               <div className="w-9 h-9 rounded-full bg-white/20 flex items-center justify-center font-bold text-xs shrink-0">
@@ -320,7 +359,7 @@ export const WhatsAppAgentView: React.FC<WhatsAppAgentViewProps> = ({
           </form>
         </div>
 
-        <div className="md:col-span-4 bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
+        <div className="hidden md:block md:col-span-4 bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
           <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider">Quick WhatsApp Agent Prompts</h3>
           <div className="space-y-2">
             <button

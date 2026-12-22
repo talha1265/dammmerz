@@ -42,7 +42,7 @@ export const DashboardPrintModals: React.FC<DashboardPrintModalsProps> = ({
     <>
       {/* 1. PRINTABLE GST TAX INVOICE BILL MODAL */}
       {selectedInvoiceForBill && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm crm-modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto">
           <div className="bg-white rounded-2xl max-w-3xl w-full p-5 sm:p-8 shadow-2xl border border-slate-200 text-slate-900 my-8">
             <div className="flex items-center justify-between pb-4 border-b border-slate-200 print:hidden">
               <div className="flex items-center gap-2">
@@ -401,7 +401,7 @@ export const DashboardPrintModals: React.FC<DashboardPrintModalsProps> = ({
 
       {/* 2. PRINTABLE PURCHASE ORDER (PO) SLIP MODAL */}
       {selectedPoForBill && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm crm-modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto">
           <div className="bg-white rounded-2xl max-w-2xl w-full p-8 shadow-2xl border border-slate-200 text-slate-900 my-8">
             <div className="flex items-center justify-between pb-4 border-b border-slate-200 print:hidden">
               <div className="flex items-center gap-2">
@@ -497,7 +497,7 @@ export const DashboardPrintModals: React.FC<DashboardPrintModalsProps> = ({
 
       {/* 2B. PRINTABLE LABOR WAGE BILL / SALARY SLIP MODAL */}
       {selectedStaffForPayslip && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm crm-modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto">
           <div className="bg-white rounded-2xl max-w-2xl w-full p-8 shadow-2xl border border-slate-200 text-slate-900 my-8">
             <div className="flex items-center justify-between pb-4 border-b border-slate-200 print:hidden">
               <div className="flex items-center gap-2">
@@ -705,7 +705,7 @@ export const DashboardPrintModals: React.FC<DashboardPrintModalsProps> = ({
 
       {/* 2C. INDIAN CONSTRUCTION VOICE NOTE DICTATION DRAWER / MODAL */}
       {isVoiceModalOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm crm-modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4">
           <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 text-slate-900">
             <div className="flex items-center justify-between pb-3 border-b border-slate-200">
               <div className="flex items-center gap-2">

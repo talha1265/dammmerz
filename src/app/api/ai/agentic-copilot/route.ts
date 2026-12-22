@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { generateGeminiJson } from "@/lib/gemini";
+import { getSessionFromRequest } from "@/lib/auth";
+import { sql } from "@/lib/db";
 
 export interface AgenticActionItem {
   id: string;
@@ -21,6 +23,11 @@ export interface AgenticCopilotPlan {
 
 export async function POST(req: NextRequest) {
   try {
+    const session = getSessionFromRequest(req);
+    if (sql && !session) {
+      return NextResponse.json({ success: false, error: "Unauthorized. Please log in." }, { status: 401 });
+    }
+
     const body = await req.json();
     const { accountType, goal, snapshot } = body as {
       accountType: "product_based" | "service_based";

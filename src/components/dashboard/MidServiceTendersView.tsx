@@ -2,14 +2,11 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import {
-  AlertTriangle,
   Building2,
-  Calendar,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
   Copy,
-  FileCheck,
   FileText,
   Landmark,
   Pencil,
@@ -17,8 +14,6 @@ import {
   Printer,
   Receipt,
   Search,
-  Send,
-  ShieldCheck,
   Trash2,
   X,
 } from "lucide-react";
@@ -650,7 +645,63 @@ export const MidServiceTendersView: React.FC<MidServiceTendersViewProps> = ({
               No contract or RA bills logged yet. Convert an awarded tender or click &ldquo;+ New Contract / RA Bill&rdquo;.
             </div>
           ) : (
-            <div className="overflow-x-auto">
+            <>
+            {/* Mobile Contract Billing Cards */}
+            <div className="md:hidden divide-y divide-slate-100">
+              {contractBillingList.map((sale) => {
+                const due = getSaleCollectibleDue(sale);
+                return (
+                  <div key={sale.id} className="p-3.5 space-y-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="font-mono text-xs font-extrabold text-slate-950">{sale.invoiceNumber}</span>
+                          {sale.billType && (
+                            <span className="text-[10px] uppercase font-bold text-indigo-700">{sale.billType.replace("_", " ")}</span>
+                          )}
+                        </div>
+                        <div className="font-bold text-sm text-slate-900 truncate mt-0.5">{sale.clientName}</div>
+                        <div className="text-[11px] text-slate-500 truncate">{sale.siteName}</div>
+                      </div>
+                      <span
+                        className={`shrink-0 px-2 py-0.5 rounded-full text-[10px] font-bold capitalize border ${
+                          sale.paymentStatus === "paid"
+                            ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                            : "bg-amber-50 text-amber-800 border-amber-200"
+                        }`}
+                      >
+                        {sale.paymentStatus}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between text-xs bg-slate-50 rounded-xl px-3 py-1.5">
+                      <span className="text-slate-600">Gross: <b className="text-slate-900 tabular-nums">₹{sale.totalAmount.toLocaleString("en-IN")}</b></span>
+                      <span className="text-slate-600">Due: <b className={`tabular-nums ${due > 0 ? "text-amber-700" : "text-emerald-700"}`}>₹{due.toLocaleString("en-IN")}</b></span>
+                    </div>
+                    <div className="flex items-center gap-1.5 pt-0.5">
+                      {due > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenCustomerPayment({ name: sale.clientName, dueAmount: due })}
+                          className="flex-1 px-3 py-2 rounded-xl bg-emerald-600 text-white font-bold text-xs"
+                        >
+                          Collect
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setSelectedInvoiceForBill(sale)}
+                        className="inline-flex items-center justify-center gap-1 px-3 py-2 rounded-xl bg-blue-50 text-blue-700 border border-blue-200 text-xs font-bold"
+                      >
+                        <Printer className="w-3.5 h-3.5" />
+                        <span>Invoice</span>
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="hidden md:block overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase font-semibold text-[11px]">
                   <tr>
@@ -723,6 +774,7 @@ export const MidServiceTendersView: React.FC<MidServiceTendersViewProps> = ({
                 </tbody>
               </table>
             </div>
+            </>
           )}
         </div>
       )}
@@ -744,6 +796,38 @@ export const MidServiceTendersView: React.FC<MidServiceTendersViewProps> = ({
           {filteredTenders.length === 0 ? (
             <div className="p-10 text-center text-xs text-slate-400">No tender EMD entries to display.</div>
           ) : (
+            <>
+            {/* Mobile EMD Cards */}
+            <div className="md:hidden divide-y divide-slate-100">
+              {filteredTenders.map((t) => (
+                <div key={t.id} className="p-3.5 space-y-1.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="font-mono text-xs font-bold text-slate-900">{t.tenderNumber}</div>
+                      <div className="font-bold text-sm text-slate-950 truncate">{t.authority}</div>
+                      <div className="text-[11px] text-slate-500 truncate">{t.title}</div>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <div className="text-sm font-extrabold text-slate-950 tabular-nums">
+                        ₹{t.emdAmount.toLocaleString("en-IN")}
+                      </div>
+                      <span className={`inline-block mt-0.5 px-2 py-0.5 rounded-full text-[10px] font-bold border ${TENDER_STAGE_META[t.status].cls}`}>
+                        {TENDER_STAGE_META[t.status].label}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="text-[11px] font-semibold text-slate-600">
+                    {t.status === "rejected"
+                      ? "Eligible for Refund Release"
+                      : t.status === "awarded"
+                        ? "Convert to Performance BG"
+                        : "Held Under Bid Evaluation"}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase font-semibold text-[11px]">
                 <tr>
@@ -781,6 +865,8 @@ export const MidServiceTendersView: React.FC<MidServiceTendersViewProps> = ({
                 ))}
               </tbody>
             </table>
+            </div>
+            </>
           )}
         </div>
       )}
