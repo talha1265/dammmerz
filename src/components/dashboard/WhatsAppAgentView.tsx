@@ -191,7 +191,7 @@ export const WhatsAppAgentView: React.FC<WhatsAppAgentViewProps> = ({
                     } else if (json.mode === "sandbox") {
                       setWhatsappSetupFeedback({
                         type: "success",
-                        text: `Number connected (${json.savedPhone})! Your WhatsApp AI Agent just sent your live CRM snapshot below — start chatting & managing CRM data right now.`,
+                        text: `Number connected (${json.savedPhone})! Your WhatsApp AI Agent just sent your live Business Management Application snapshot below — start chatting & managing business data right now.`,
                       });
                       triggerMotionConfirm("saved", "AGENT READY", `Connected ${json.savedPhone}`);
                     } else {
@@ -335,7 +335,7 @@ export const WhatsAppAgentView: React.FC<WhatsAppAgentViewProps> = ({
               <div className="flex items-start">
                 <div className="bg-white text-slate-600 px-3.5 py-2.5 rounded-xl rounded-tl-none shadow-sm text-xs flex items-center gap-2">
                   <Sparkles className="w-3.5 h-3.5 text-emerald-600 animate-spin" />
-                  <span>WhatsApp AI Agent is checking live CRM data...</span>
+                  <span>WhatsApp AI Agent is checking live business data...</span>
                 </div>
               </div>
             )}

@@ -2,17 +2,31 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "DAMMERZ CRM | India's AI-Powered Construction & Enterprise CRM",
-  description: "Advanced Indian Construction & Project CRM with Multi-Site Inventory, Labor Attendance, WhatsApp Executive Access, Staged AI Approvals, and Autonomous Multi-Agent Workspace.",
+  title: "DAMMERZ | AI-Powered Business Management Application",
+  description:
+    "AI-Powered Business Operations & ERP/CRM — Business Management Application for Indian product, manufacturing, retail, and project-based enterprises with GST billing, multi-warehouse inventory, workforce payroll, daily site reporting, and WhatsApp executive control.",
   manifest: "/manifest.json",
   icons: {
     icon: "/icon.svg",
     apple: "/icon.svg",
   },
+  openGraph: {
+    title: "DAMMERZ — AI-Powered Business Management Application",
+    description:
+      "AI-Powered Business Operations & ERP/CRM. Business Management Application unifying GST invoicing, multi-branch inventory, workforce attendance & payroll, daily site reporting, and WhatsApp executive approvals.",
+    siteName: "DAMMERZ",
+    type: "website",
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "DAMMERZ — AI-Powered Business Management Application",
+    description:
+      "AI-Powered Business Operations & ERP/CRM — Business Management Application for Indian product, retail, manufacturing & project enterprises.",
+  },
   appleWebApp: {
     capable: true,
     statusBarStyle: "default",
-    title: "DAMMERZ CRM",
+    title: "DAMMERZ",
   },
 };
 

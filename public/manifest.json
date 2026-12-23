@@ -1,7 +1,7 @@
 {
-  "name": "DAMMERZ CRM",
+  "name": "DAMMERZ Business Management Application",
   "short_name": "Dammerz",
-  "description": "AI-Powered Business, Stock, Billing, Attendance & Site CRM for India",
+  "description": "AI-Powered Business Operations & ERP/CRM — Business Management Application for India (Billing, Stock, Staff Payroll & Projects)",
   "start_url": "/dashboard",
   "scope": "/",
   "display": "standalone",

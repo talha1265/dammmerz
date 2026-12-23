@@ -115,10 +115,10 @@ export async function POST(req: NextRequest) {
       const posSalesSum = (state.shopSales || []).reduce((a, s) => a + s.totalAmount, 0);
 
       const ownerIntent = await generateGeminiJson<OwnerWhatsAppIntent>(
-        `You are the Dammerz WhatsApp AI Agent talking directly to the Business Owner (${state.businessProfile?.companyName || "Dammerz CRM"}).
+        `You are the Dammerz WhatsApp AI Agent talking directly to the Business Owner (${state.businessProfile?.companyName || "Dammerz Business Management Application"}).
 Owner Message: "${text}"
 
-Live CRM Data:
+Live Business Data:
 - Sales & POS: ₹${(invoiceSalesSum + posSalesSum).toLocaleString("en-IN")} (${state.sales.length} invoices, ${(state.shopSales || []).length} POS bills)
 - Active Orders: ${(state.customerOrders || []).filter((o) => o.orderStatus !== "cancelled").length}
 - Purchases: ₹${state.purchases.reduce((a, p) => a + p.totalAmount, 0).toLocaleString("en-IN")} (${state.purchases.length} POs)
@@ -138,10 +138,10 @@ Classify "action" as ONE of:
 - "mark_attendance": owner wants to mark staff present/half_day/absent (set staffName or "ALL", attendanceStatus)
 - "query_summary" or "general_command": owner is asking a question, Hinglish/English business summary, attendance summary, stock check, or greeting
 
-Provide a crisp, friendly WhatsApp "replyText" using real numbers from Live CRM Data.`
+Provide a crisp, friendly WhatsApp "replyText" using real numbers from Live Business Data.`
       );
 
-      let replyMessage = ownerIntent.replyText || ownerIntent.replyMessage || "Command processed by Dammerz CRM.";
+      let replyMessage = ownerIntent.replyText || ownerIntent.replyMessage || "Command processed by Dammerz Business Management Application.";
       const loc = state.sites[0] || state.shops[0] || { id: 1, name: state.businessProfile?.companyName || "Main Location" };
       const isSimpleMode = state.businessProfile?.businessSize === "small_local";
 
@@ -150,7 +150,7 @@ Provide a crisp, friendly WhatsApp "replyText" using real numbers from Live CRM 
         if (exists) {
           const nextState = applyApprovalToState(state, ownerIntent.targetId, "approve");
           await saveWorkspaceState(workspaceId, nextState);
-          replyMessage = `✅ Request #${ownerIntent.targetId} APPROVED & committed to Dammerz CRM!`;
+          replyMessage = `✅ Request #${ownerIntent.targetId} APPROVED & committed to Dammerz Business Management Application!`;
         } else {
           replyMessage = `⚠️ Request #${ownerIntent.targetId} was not found in your approval queue.`;
         }
@@ -242,7 +242,7 @@ Provide a crisp, friendly WhatsApp "replyText" using real numbers from Live CRM 
           dueDate: new Date().toISOString().split("T")[0],
         };
         await saveWorkspaceState(workspaceId, { ...state, sales: [newSale, ...state.sales] });
-        replyMessage = `💰 *Sale Logged!*\nInvoice: *${invNum}*\nCustomer: ${newSale.clientName}\nAmount: *₹${totalAmt.toLocaleString("en-IN")}*\nSynced to Dammerz CRM!`;
+        replyMessage = `💰 *Sale Logged!*\nInvoice: *${invNum}*\nCustomer: ${newSale.clientName}\nAmount: *₹${totalAmt.toLocaleString("en-IN")}*\nSynced to Dammerz Business Management Application!`;
       } else if (ownerIntent.action === "add_purchase" && (ownerIntent.amount || ownerIntent.itemsSummary)) {
         const totalAmt = Number(ownerIntent.amount) || 0;
         const poNum = `PO-${String(Date.now()).slice(-4)}`;
@@ -259,7 +259,7 @@ Provide a crisp, friendly WhatsApp "replyText" using real numbers from Live CRM 
           deliveryStatus: "delivered" as const,
         };
         await saveWorkspaceState(workspaceId, { ...state, purchases: [newPurchase, ...state.purchases] });
-        replyMessage = `🛒 *Purchase Logged!*\nPO: *${poNum}*\nVendor: ${newPurchase.vendorName}\nAmount: *₹${totalAmt.toLocaleString("en-IN")}*\nSynced to Dammerz CRM!`;
+        replyMessage = `🛒 *Purchase Logged!*\nPO: *${poNum}*\nVendor: ${newPurchase.vendorName}\nAmount: *₹${totalAmt.toLocaleString("en-IN")}*\nSynced to Dammerz Business Management Application!`;
       } else if (ownerIntent.action === "add_expense" && ownerIntent.amount) {
         const amountNum = Number(ownerIntent.amount) || 0;
         if (amountNum > 0) {
@@ -334,7 +334,7 @@ Provide a crisp, friendly WhatsApp "replyText" using real numbers from Live CRM 
             await saveWorkspaceState(workspaceId, { ...state, staff: updatedStaff });
             replyMessage = `👷 *Attendance Marked!*\n*${matched.name}* marked *${status.toUpperCase()}* for today (${todayKey}).`;
           } else {
-            replyMessage = `⚠️ Could not find staff named "${ownerIntent.staffName}" in your CRM.`;
+            replyMessage = `⚠️ Could not find staff named "${ownerIntent.staffName}" in your Business Management Application.`;
           }
         }
       }
@@ -385,7 +385,7 @@ Classify entityType as "inventory_log", "attendance", "daily_progress", "purchas
         new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 3000)),
       ]);
 
-      const staffReply = `✅ *Dammerz CRM*: Your update has been logged (#${queuedId}: ${newQueueItem.summary}) and sent to the Owner for approval.`;
+      const staffReply = `✅ *Dammerz*: Your update has been logged (#${queuedId}: ${newQueueItem.summary}) and sent to the Owner for approval.`;
       await whatsappService.sendWhatsAppText(from, staffReply);
       return NextResponse.json({ success: true, sender: "employee", employeeIntent, queuedId });
     }

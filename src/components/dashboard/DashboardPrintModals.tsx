@@ -54,7 +54,7 @@ export const DashboardPrintModals: React.FC<DashboardPrintModalsProps> = ({
               <div className="flex flex-wrap items-center gap-2">
                 <a
                   href={`https://wa.me/?text=${encodeURIComponent(
-                    `*${data.businessProfile?.companyName || "DAMMERZ CRM"} — ${
+                    `*${data.businessProfile?.companyName || "DAMMERZ Business Management Application"} — ${
                       selectedInvoiceForBill.taxGst > 0 ? "GST Tax Invoice" : "Bill / Invoice"
                     }*\nInvoice No: ${selectedInvoiceForBill.invoiceNumber}${
                       selectedInvoiceForBill.clientBusinessName
@@ -109,7 +109,7 @@ export const DashboardPrintModals: React.FC<DashboardPrintModalsProps> = ({
                       <Building2 className="w-4 h-4" />
                     </div>
                     <span className="font-extrabold text-xl tracking-tight text-slate-950 uppercase">
-                      {data.businessProfile?.companyName || "Dammerz CRM"}
+                      {data.businessProfile?.companyName || "Dammerz Business Management Application"}
                     </span>
                   </div>
                   <p className="text-xs text-slate-600 mt-2 font-medium">
@@ -294,7 +294,7 @@ export const DashboardPrintModals: React.FC<DashboardPrintModalsProps> = ({
                         <p className="font-bold text-slate-800 mb-1">Business Contact &amp; Remittance:</p>
                         <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 text-[11px] text-slate-700 space-y-1">
                           <p>
-                            Beneficiary: <b>{data.businessProfile?.companyName || "Dammerz CRM"}</b>
+                            Beneficiary: <b>{data.businessProfile?.companyName || "Dammerz Business Management Application"}</b>
                           </p>
                           {data.businessProfile?.ownerName && (
                             <p>
@@ -431,7 +431,7 @@ export const DashboardPrintModals: React.FC<DashboardPrintModalsProps> = ({
               <div className="flex flex-col sm:flex-row justify-between items-start gap-3 pb-4 border-b border-slate-200">
                 <div>
                   <h3 className="font-bold text-base text-slate-950 uppercase">
-                    {data.businessProfile?.companyName || "Dammerz CRM"}
+                    {data.businessProfile?.companyName || "Dammerz Business Management Application"}
                   </h3>
                   <p className="text-slate-500">Procurement &amp; Material Dispatch Slip</p>
                   {data.businessProfile?.gstin && (
@@ -564,7 +564,7 @@ export const DashboardPrintModals: React.FC<DashboardPrintModalsProps> = ({
                   <div className="flex items-center gap-2">
                     <Building2 className="w-5 h-5 text-slate-900" />
                     <span className="font-extrabold text-lg text-slate-950 uppercase">
-                      {data.businessProfile?.companyName || "Dammerz CRM"}
+                      {data.businessProfile?.companyName || "Dammerz Business Management Application"}
                     </span>
                   </div>
                   <p className="text-slate-600 mt-1">Labor &amp; Staff Payroll Voucher (India Region)</p>

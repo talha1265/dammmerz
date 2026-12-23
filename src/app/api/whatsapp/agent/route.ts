@@ -61,7 +61,7 @@ export async function POST(req: NextRequest) {
       .map((p) => `#${p.id} [${p.entityType}]: ${p.summary}`)
       .join("\n");
 
-    const prompt = `You are the Dammerz WhatsApp AI Agent assisting the Business Owner (${crmContext?.companyName || "Dammerz CRM"}).
+    const prompt = `You are the Dammerz WhatsApp AI Agent assisting the Business Owner (${crmContext?.companyName || "Dammerz Business Management Application"}).
 Live Business Context:
 - Total Billed Sales: ₹${(crmContext?.totalSalesInr || 0).toLocaleString("en-IN")}
 - Total Purchases: ₹${(crmContext?.totalPurchasesInr || 0).toLocaleString("en-IN")}
@@ -76,7 +76,7 @@ ${pendingList || "None"}
 
 Owner Message: "${message}"
 
-If the Owner asks to perform a CRM operation, classify "action":
+If the Owner asks to perform a Business Management Application operation, classify "action":
 - "add_inventory" (fill itemName, quantity [positive for inward, negative for outward/used/deduct], unit, unitCost)
 - "add_sale" (fill partyName, amount, itemsSummary)
 - "add_purchase" (fill partyName, amount, itemsSummary)

@@ -73,7 +73,7 @@ export async function POST(req: NextRequest) {
     const billing = calculatePlanBilling(plan.priceInr);
     const amount = billing.formattedAmount;
     const productinfo =
-      CLEAN_PRODUCT_INFO[plan.tierKey] || "Dammerz CRM Subscription";
+      CLEAN_PRODUCT_INFO[plan.tierKey] || "Dammerz Business Management Application Subscription";
 
     // PayU enforces txnid <= 25 alphanumeric characters
     const txnid = `TXN${Date.now()}${crypto.randomInt(100, 999)}`;

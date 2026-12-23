@@ -48,20 +48,20 @@ export async function POST(req: NextRequest) {
 
     const prompt = `You are an Autonomous Agentic AI Operations Director for an Indian ${
       mode === "product_based"
-        ? "Product-Based Retail, POS & Warehouse Distribution CRM"
-        : "Service-Based Construction, Civil Contracting & Project CRM"
+        ? "Product-Based Retail, POS & Warehouse Distribution Business Management Application"
+        : "Service-Based Construction, Civil Contracting & Project Business Management Application"
     }.
 
 Company: "${snapshot?.companyName || "Dammerz Enterprise"}"
 Owner Goal / Focus: "${goal || (mode === "product_based" ? "Maximize inventory velocity, prevent stockouts, and collect pending receivables" : "Protect project margins, prevent material delays, and optimize labor utilization")}"
 
-Live CRM Telemetry (Perceive Phase):
+Live Business Telemetry (Perceive Phase):
 ${JSON.stringify(snapshot || {}, null, 2)}
 
 Think & Plan Phase:
 1. Calculate an operational healthScore (0-100).
 2. Write a sharp 2-sentence executiveDiagnosis tailored strictly to ${mode === "product_based" ? "retail/POS/warehouse operations" : "project/site/labor/BOQ operations"}.
-3. Generate 3 concrete, high-ROI proactiveActions that the CRM can stage for Human-in-the-Loop (Owner) execution:
+3. Generate 3 concrete, high-ROI proactiveActions that the Business Management Application can stage for Human-in-the-Loop (Owner) execution:
    - For product_based: prioritize restock POs for low-stock SKUs, payment follow-ups on unpaid wholesale invoices, and POS margin promos.
    - For service_based: prioritize budget overrun guards, site material restock POs, labor/DPR audits, and client milestone billing follow-ups.
    - Each action must include: id, title, category ("restock_po" | "payment_followup" | "labor_rebalance" | "pos_promo" | "budget_guard"), urgency ("critical" | "high" | "medium"), reasoning, estimatedImpactInr (number), entityType ("purchase_order" | "sales" | "inventory_log" | "daily_progress"), and suggestedPayload (with fields like vendorName, clientName, item, quantity, totalAmount).

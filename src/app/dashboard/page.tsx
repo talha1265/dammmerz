@@ -1266,7 +1266,7 @@ function DashboardContent() {
     },
     {
       from: "DAMMERZ WHATSAPP AGENT",
-      text: "📊 Connect your WhatsApp number above to receive your live CRM welcome message & manage sales, stock, attendance, and approvals from WhatsApp.",
+      text: "📊 Connect your WhatsApp number above to receive your live Business Management Application welcome message & manage sales, stock, attendance, and approvals from WhatsApp.",
       time: "10:15 AM",
       isOwner: false,
     },
@@ -2996,7 +2996,7 @@ function DashboardContent() {
     setModalOpen("none");
     showToast(
       createdUser
-        ? `${newStaff.name} onboarded + CRM login (${createdUser.username}) created!`
+        ? `${newStaff.name} onboarded + Application login (${createdUser.username}) created!`
         : `${newStaff.name} (${newStaff.employeeCode}) registered! Mark today's attendance when ready.`
     );
   };
@@ -4520,7 +4520,7 @@ function DashboardContent() {
       <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4 antialiased">
         <div className="flex flex-col items-center gap-3 text-slate-600">
           <div className="w-8 h-8 border-2 border-slate-900 border-t-transparent rounded-full animate-spin" />
-          <p className="text-xs font-semibold tracking-wide uppercase">Loading Dammerz CRM...</p>
+          <p className="text-xs font-semibold tracking-wide uppercase">Loading Dammerz Business Management Application...</p>
         </div>
       </div>
     );
@@ -4535,7 +4535,7 @@ function DashboardContent() {
             <div className="w-12 h-12 rounded-2xl bg-slate-900 text-white flex items-center justify-center mx-auto shadow-md">
               <Building2 className="w-6 h-6" />
             </div>
-            <h1 className="text-2xl font-extrabold tracking-tight text-slate-950">DAMMERZ CRM</h1>
+            <h1 className="text-2xl font-extrabold tracking-tight text-slate-950">DAMMERZ</h1><p className="text-[11px] font-semibold text-indigo-700 uppercase tracking-wider">Business Management Application</p>
             <p className="text-xs text-slate-500">
               {authTab === "login"
                 ? "Sign in with your Owner, Manager, Site Engineer, or Supervisor credentials."
@@ -5008,7 +5008,7 @@ function DashboardContent() {
               </div>
               <div className="min-w-0">
                 <span className="font-extrabold tracking-tight text-slate-950 text-sm sm:text-base whitespace-nowrap block leading-tight">
-                  DAMMERZ<span className="hidden xs:inline sm:inline"> CRM</span>
+                  DAMMERZ<span className="hidden sm:inline text-xs font-bold text-slate-500 ml-1.5">Business Management Application</span>
                 </span>
                 <span className="sm:hidden text-[10px] font-semibold text-slate-500 block leading-none truncate max-w-[140px] capitalize">
                   {activeView === "overview" ? (data.businessProfile?.companyName || (data.businessProfile?.accountType === "product_based" ? "Retail & Stock" : "Service & Sites")) : activeView.replace(/_/g, " ")}
@@ -5134,7 +5134,7 @@ function DashboardContent() {
               </div>
               <button
                 onClick={() => setModalOpen("help_guide")}
-                title="How to use Dammerz CRM"
+                title="How to use Dammerz Business Management Application"
                 className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:text-slate-950 hover:bg-slate-100 border border-slate-200 transition"
               >
                 <HelpCircle className="w-3.5 h-3.5" />
@@ -5249,7 +5249,7 @@ function DashboardContent() {
                     {currentUser?.name || "User"}
                   </p>
                   <p className="text-[11px] font-medium text-slate-500 truncate capitalize">
-                    {userRole.replace("_", " ")} • {data.businessProfile?.companyName || "Dammerz CRM"}
+                    {userRole.replace("_", " ")} • {data.businessProfile?.companyName || "Dammerz Business Management Application"}
                   </p>
                 </div>
               </div>
@@ -5758,7 +5758,7 @@ function DashboardContent() {
                   </div>
                   <p className="text-[11px] text-slate-500 mt-1">
                     ₹{activeTier.priceInr.toLocaleString("en-IN")}/mo •{" "}
-                    {data.businessProfile?.paymentStatus === "pending" ? "Awaiting PayU payment" : "CRM Unlocked"}
+                    {data.businessProfile?.paymentStatus === "pending" ? "Awaiting PayU payment" : "Application Unlocked"}
                   </p>
                   <div className="flex items-center justify-between gap-2 mt-1.5">
                     <Link
@@ -6460,7 +6460,7 @@ function DashboardContent() {
                           </span>
                         </div>
                         <h2 className="text-lg font-extrabold tracking-tight">
-                          Proactive CRM Operations Agent (Perceive → Reason → Act)
+                          Proactive Business Operations Agent (Perceive → Reason → Act)
                         </h2>
                         <p className="text-xs text-slate-300">
                           Autonomously scans {data.businessProfile?.accountType === "product_based" ? "low-stock SKUs, POS velocity & unpaid invoices" : "site budget burn, material stockouts & pending DPRs"} and stages ready-to-execute actions for Owner approval.
@@ -6485,7 +6485,7 @@ function DashboardContent() {
                           className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-indigo-500 hover:bg-indigo-400 text-white text-xs font-bold shadow-sm transition disabled:opacity-60 whitespace-nowrap"
                         >
                           <Sparkles className={`w-3.5 h-3.5 ${isAgenticLoading ? "animate-spin" : ""}`} />
-                          <span>{isAgenticLoading ? "Analyzing CRM..." : "Run Agentic Scan"}</span>
+                          <span>{isAgenticLoading ? "Analyzing Business..." : "Run Agentic Scan"}</span>
                         </button>
                       </div>
                     </div>

@@ -234,8 +234,8 @@ export const TeamLoginsView: React.FC<TeamLoginsViewProps> = ({
         ? "Password: (Set by Admin — ask Owner if reset needed)"
         : `Password: ${u.password}`;
     return (
-      `Welcome to *${data.businessProfile?.companyName || "Dammerz CRM"}*, ${u.name}!\n` +
-      `Your CRM onboarding is complete.\n` +
+      `Welcome to *${data.businessProfile?.companyName || "Dammerz Business Management Application"}*, ${u.name}!\n` +
+      `Your team portal onboarding is complete.\n` +
       `Portal URL: ${origin}/login\n` +
       `Username: ${u.username}\n` +
       `${passLine}\n` +
@@ -251,7 +251,7 @@ export const TeamLoginsView: React.FC<TeamLoginsViewProps> = ({
           <Lock className="w-10 h-10 text-red-500 mx-auto mb-3" />
           <h3 className="font-bold text-slate-950 text-lg">Access Denied — Owner Only</h3>
           <p className="text-xs text-slate-500 mt-1 max-w-md mx-auto">
-            Only the Owner login can onboard employees with KYC/Bank records or create and manage CRM portal logins.
+            Only the Owner login can onboard employees with KYC/Bank records or create and manage portal logins.
           </p>
         </div>
       ) : (
@@ -267,7 +267,7 @@ export const TeamLoginsView: React.FC<TeamLoginsViewProps> = ({
                 Employee Onboarding &amp; Team Logins
               </h1>
               <p className="text-xs text-slate-500 mt-1">
-                Onboard employees with ID/KYC, bank details &amp; induction checklists, grant restricted CRM logins, and send welcome kits.
+                Onboard employees with ID/KYC, bank details &amp; induction checklists, grant restricted portal logins, and send welcome kits.
               </p>
             </div>
 
@@ -286,7 +286,7 @@ export const TeamLoginsView: React.FC<TeamLoginsViewProps> = ({
                 className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-800 text-xs font-bold hover:bg-indigo-100 cursor-pointer"
               >
                 <KeyRound className="w-3.5 h-3.5" />
-                <span>+ Create CRM Login</span>
+                <span>+ Create Portal Login</span>
               </button>
               <button
                 type="button"
@@ -410,7 +410,7 @@ export const TeamLoginsView: React.FC<TeamLoginsViewProps> = ({
               onClick={() => setSubTab("logins")}
               className="text-left bg-white p-4 rounded-2xl border border-indigo-200/90 shadow-xs space-y-1 hover:border-indigo-400 cursor-pointer"
             >
-              <span className="text-[11px] font-semibold text-indigo-800">Active CRM Logins</span>
+              <span className="text-[11px] font-semibold text-indigo-800">Active Application Logins</span>
               <p className="text-xl font-extrabold text-indigo-700 tabular-nums">{onboardingStats.activeLogins}</p>
               <p className="text-[11px] text-indigo-700/80">{usersList.length} total portal accounts</p>
             </button>
@@ -436,7 +436,7 @@ export const TeamLoginsView: React.FC<TeamLoginsViewProps> = ({
                     subTab === "logins" ? "bg-slate-900 text-white shadow-xs" : "bg-slate-100 text-slate-600 hover:bg-slate-200"
                   }`}
                 >
-                  2. CRM Logins &amp; Welcome Kits ({usersList.length})
+                  2. Portal Logins &amp; Welcome Kits ({usersList.length})
                 </button>
               </div>
 
@@ -916,7 +916,7 @@ export const TeamLoginsView: React.FC<TeamLoginsViewProps> = ({
                     ["bankKycAdded", "Bank Account / IFSC / PAN Added for Payouts"],
                     ["siteInductionDone", "Site Rules & Role Induction Completed"],
                     ["safetyGearIssued", "Safety PPE / Toolkit Issued"],
-                    ["crmLoginGranted", "CRM Portal Access Granted"],
+                    ["crmLoginGranted", "Application Portal Access Granted"],
                   ] as const
                 ).map(([key, label]) => (
                   <label key={key} className="flex items-center gap-2 text-slate-700 font-semibold cursor-pointer">
@@ -1069,7 +1069,7 @@ export const TeamLoginsView: React.FC<TeamLoginsViewProps> = ({
                     }}
                     className="px-3 py-2 rounded-xl bg-indigo-50 text-indigo-800 border border-indigo-200 font-bold hover:bg-indigo-100 cursor-pointer"
                   >
-                    + Grant CRM Login
+                    + Grant Application Login
                   </button>
                 ) : (
                   <span />
@@ -1252,7 +1252,7 @@ export const SiteAiChatView: React.FC<SiteAiChatViewProps> = ({
             <div>
               <p className="text-sm font-bold text-slate-900">DAMMERZ AI Site &amp; Staff Agent</p>
               <p className="text-[11px] text-slate-500">
-                Smart CRM Parser • Logged in: {currentUser?.name} ({userRole.replace("_", " ").toUpperCase()})
+                Smart AI Parser • Logged in: {currentUser?.name} ({userRole.replace("_", " ").toUpperCase()})
               </p>
             </div>
           </div>

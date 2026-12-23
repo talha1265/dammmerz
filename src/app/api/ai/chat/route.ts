@@ -139,7 +139,7 @@ export async function POST(req: NextRequest) {
         .join(" | ") ||
       "None";
 
-    const prompt = `You are an AI Site & Shop Operations Assistant for an Indian Business CRM.
+    const prompt = `You are an AI Site & Shop Operations Assistant for an Indian Business Management Application.
 Submitter: "${submitterName}" (${submitterRole})
 Location: "${siteName}" (ID: ${siteId})
 Input: "${message}"

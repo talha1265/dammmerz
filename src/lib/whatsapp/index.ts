@@ -60,7 +60,7 @@ export class WhatsAppService {
       };
     }
 
-    const prompt = `You are the WhatsApp Executive Assistant for an Indian Construction & Business CRM.
+    const prompt = `You are the WhatsApp Executive Assistant for an Indian Construction & Business Management Application.
 Sender: ${ownerFlag ? "Company Owner / Director (Authorized for live updates & financials)" : "Site Staff"}
 Message: "${text}"
 
@@ -79,7 +79,7 @@ Return JSON:
 
     return {
       recipient: msg.from,
-      message: parsed.replyMessage || parsed.replyText || "Your request has been received by Dammerz CRM.",
+      message: parsed.replyMessage || parsed.replyText || "Your request has been received by Dammerz Business Management Application.",
       actionTaken: parsed.actionIdentified || "GENERAL",
     };
   }
@@ -106,11 +106,11 @@ Return JSON:
       const components =
         bodyParams.length > 0
           ? [
-              {
-                type: "body",
-                parameters: bodyParams.map((text) => ({ type: "text", text })),
-              },
-            ]
+            {
+              type: "body",
+              parameters: bodyParams.map((text) => ({ type: "text", text })),
+            },
+          ]
           : undefined;
 
       const res = await fetch(`https://graph.facebook.com/v20.0/${this.phoneId}/messages`, {
@@ -205,7 +205,7 @@ Return JSON:
     const templateLang = (process.env.WHATSAPP_WELCOME_TEMPLATE_LANG || "en").trim();
 
     if (templateName) {
-      const tplParams = templateName === "hello_world" ? [] : [companyName || "Dammerz CRM"];
+      const tplParams = templateName === "hello_world" ? [] : [companyName || "Dammerz Business Management Application"];
       const tplRes = await this.sendWhatsAppTemplate(
         toNumber,
         templateName,
@@ -213,7 +213,7 @@ Return JSON:
         tplParams
       );
       if (tplRes.sent) {
-        await this.sendWhatsAppText(toNumber, freeformWelcome).catch(() => {});
+        await this.sendWhatsAppText(toNumber, freeformWelcome).catch(() => { });
       }
       return { sent: tplRes.sent, mode: tplRes.mode, usedTemplate: true, error: tplRes.error };
     }

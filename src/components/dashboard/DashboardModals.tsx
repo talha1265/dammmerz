@@ -2205,7 +2205,7 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                     ? "Step 1 of 3 — Role, Assignment & Compensation"
                     : staffStep === 2
                       ? "Step 2 of 3 — Contact, KYC, Bank & Readiness Checklist"
-                      : "Step 3 of 3 — CRM Portal Access & Welcome Credentials"}
+                      : "Step 3 of 3 — Business Management Application Access & Welcome Credentials"}
                 </p>
               </div>
               <button onClick={() => setModalOpen("none")} className="text-slate-400 hover:text-slate-700">
@@ -2688,14 +2688,14 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                 <div className="space-y-3">
                   {userRole !== "owner" ? (
                     <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs">
-                      Only the workspace <b>Owner</b> can grant CRM portal logins. You can still save the employee&apos;s onboarding record now, and the Owner can enable portal access anytime from <b>Team Logins</b>.
+                      Only the workspace <b>Owner</b> can grant portal logins. You can still save the employee&apos;s onboarding record now, and the Owner can enable portal access anytime from <b>Team Logins</b>.
                     </div>
                   ) : (
                     <>
                       <label className="flex items-center justify-between p-3.5 rounded-xl bg-indigo-50/70 border border-indigo-200 cursor-pointer">
                         <div>
                           <span className="font-bold text-indigo-950 block">
-                            Also create CRM Login for {staffForm.name || "this employee"}
+                            Also create Portal Login for {staffForm.name || "this employee"}
                           </span>
                           <span className="text-[11px] text-indigo-700">
                             Lets engineers, managers, or supervisors sign in to submit DPRs, attendance &amp; site updates.
@@ -2713,7 +2713,7 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                         <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
                           <div className="grid grid-cols-2 gap-3">
                             <div>
-                              <label className="block font-semibold text-slate-700 mb-1">CRM Portal Role</label>
+                              <label className="block font-semibold text-slate-700 mb-1">Portal Role</label>
                               <ModernSelect
                                 value={empLoginRole}
                                 onChange={(e) => setEmpLoginRole(e.target.value as UserRole)}
@@ -5174,7 +5174,7 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <h3 className="font-bold text-slate-950 text-base flex items-center gap-2">
                 <HelpCircle className="w-4 h-4 text-blue-600" />
-                <span>Dammerz CRM — Complete Hinglish User Guide</span>
+                <span>Dammerz Business Management Application — Complete Hinglish User Guide</span>
               </h3>
               <button onClick={() => setModalOpen("none")} className="p-1 text-slate-400 hover:text-slate-700">
                 <X className="w-5 h-5" />

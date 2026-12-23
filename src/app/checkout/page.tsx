@@ -711,7 +711,7 @@ function CheckoutContent() {
               {/* Business Account Type Selection */}
               <div className="pt-2">
                 <label className="block text-xs font-semibold text-slate-700 mb-2">
-                  Select Business CRM Account Type *
+                  Select Business Account Type *
                 </label>
                 <div className="grid sm:grid-cols-2 gap-3">
                   <button

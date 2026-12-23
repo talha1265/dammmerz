@@ -51,7 +51,7 @@ export default function LandingPage() {
             <div className="flex items-center gap-1.5 min-w-0">
               <span className="text-lg sm:text-xl font-bold tracking-tight text-slate-900">DAMMERZ</span>
               <span className="hidden sm:inline-flex text-xs px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 font-medium border border-blue-200 whitespace-nowrap">
-                AI CRM INDIA
+                BUSINESS MANAGEMENT APPLICATION
               </span>
             </div>
           </div>
@@ -75,7 +75,7 @@ export default function LandingPage() {
               href="/dashboard"
               className="inline-flex items-center gap-1.5 sm:gap-2 px-3.5 sm:px-4 py-2 rounded-xl bg-slate-900 text-white text-xs sm:text-sm font-semibold hover:bg-slate-800 active:scale-95 transition shadow-sm whitespace-nowrap"
             >
-              <span>Open CRM</span>
+              <span>Open Application</span>
               <ArrowRight className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
             </Link>
           </div>
@@ -91,7 +91,7 @@ export default function LandingPage() {
           </div>
 
           <h1 className="text-3xl sm:text-5xl lg:text-6xl font-extrabold tracking-tight text-slate-950 max-w-4xl mx-auto leading-[1.15]">
-            Complete Business CRM with{" "}
+            Complete Business Management Application with{" "}
             <span className="bg-gradient-to-r from-blue-700 via-indigo-600 to-slate-900 bg-clip-text text-transparent">
               Two-Way WhatsApp &amp; Autonomous AI Agents
             </span>
@@ -115,7 +115,7 @@ export default function LandingPage() {
               className="w-full sm:w-auto px-7 py-3.5 rounded-xl bg-white text-slate-800 text-sm sm:text-base font-semibold border border-slate-300 hover:bg-slate-50 active:scale-[0.98] transition shadow-sm flex items-center justify-center gap-2"
             >
               <Bot className="w-5 h-5 text-indigo-600" />
-              Open Interactive CRM
+              Open Interactive Application
             </Link>
           </div>
 
@@ -352,7 +352,7 @@ export default function LandingPage() {
                     DM
                   </div>
                   <div>
-                    <p className="text-xs font-bold">DAMMERZ CRM Assistant</p>
+                    <p className="text-xs font-bold">DAMMERZ Business Management Assistant</p>
                     <p className="text-[10px] text-emerald-200">Online • Live Sync</p>
                   </div>
                 </div>
@@ -517,12 +517,12 @@ export default function LandingPage() {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col md:flex-row items-center justify-between gap-6 text-sm text-slate-500">
           <div className="flex items-center gap-2">
             <Building2 className="w-5 h-5 text-slate-900" />
-            <span className="font-bold text-slate-900">DAMMERZ CRM</span>
-            <span>— India&apos;s Next-Gen AI Construction Platform</span>
+            <span className="font-bold text-slate-900">DAMMERZ</span>
+            <span>— Business Management Application</span>
           </div>
 
           <div className="flex items-center gap-6">
-            <Link href="/dashboard" className="hover:text-slate-900 transition">Interactive CRM</Link>
+            <Link href="/dashboard" className="hover:text-slate-900 transition">Interactive Application</Link>
             <a href="#pricing" className="hover:text-slate-900 transition">Pricing</a>
             <a href="mailto:support@dammerz.in" className="hover:text-slate-900 transition">Support</a>
           </div>

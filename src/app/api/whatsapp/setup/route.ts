@@ -92,7 +92,7 @@ export async function POST(req: NextRequest) {
     await upsertPhoneRoute(formattedPhone, workspaceId, "owner");
 
     const gateway = whatsappService.getGatewayInfo();
-    const bizName = companyName || updatedState.businessProfile?.companyName || "Dammerz CRM";
+    const bizName = companyName || updatedState.businessProfile?.companyName || "Dammerz Business Management Application";
     const salesTotal = crmStats?.salesTotal ?? updatedState.sales.reduce((a, s) => a + s.totalAmount, 0);
     const invCount = crmStats?.inventoryCount ?? updatedState.inventory.length;
     const pendingCount = crmStats?.pendingCount ?? updatedState.approvalQueue.filter((q) => q.status === "pending").length;
@@ -108,7 +108,7 @@ Your number (${formattedPhone}) is now connected.
 • Staff: ${staffCount}
 • Pending Approvals: ${pendingCount}
 
-💬 *Reply anytime to chat or operate CRM:*
+💬 *Reply anytime to chat or operate your Business Management Application:*
 • "Today's sales and low stock?"
 • "Add 50 bags cement to stock"
 • "Log sale of ₹5000 to Sharma Traders"

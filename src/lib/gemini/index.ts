@@ -56,7 +56,7 @@ export async function generateGeminiJson<T>(
         model: candidate,
         systemInstruction:
           systemInstruction ||
-          "You are an expert Indian Business & Construction CRM AI system. Always return valid, clean JSON with no markdown backticks.",
+          "You are an expert Indian Business & Construction Management Application AI system. Always return valid, clean JSON with no markdown backticks.",
         generationConfig: {
           responseMimeType: "application/json",
         },
