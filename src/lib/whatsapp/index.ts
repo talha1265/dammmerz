@@ -255,7 +255,7 @@ Return JSON:
       return false;
     }
 
-    const alertMessage = `🚨 *DAMMERZ CRM: Pending Approval Alert*
+    const alertMessage = `🚨 *DAMMERZ Business Management Application: Pending Approval Alert*
 *Site/Shop:* ${siteName}
 *Submitted By:* ${submitterName}
 *Summary:* ${summary}
