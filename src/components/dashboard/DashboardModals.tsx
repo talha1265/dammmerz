@@ -206,10 +206,13 @@ export interface DashboardModalsProps {
     siteId: string;
     name: string;
     roleType: "monthly_staff" | "daily_labor" | "contractor_team";
+    salaryType: "daily_wage" | "monthly" | "theka";
     trade: string;
     phone: string;
     dailyWage: string;
     monthlySalary: string;
+    thekaTitle: string;
+    thekaAmount: string;
   };
   setStaffForm: React.Dispatch<React.SetStateAction<DashboardModalsProps["staffForm"]>>;
   handleCreateStaff: (e: React.FormEvent, onboardingOpts?: StaffOnboardingSubmitOpts) => void;
@@ -2296,9 +2299,16 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                       value={staffForm.roleType}
                       onChange={(e) => {
                         const nextRole = e.target.value as "monthly_staff" | "daily_labor" | "contractor_team";
+                        const nextSalaryType =
+                          isSimpleMode && staffForm.salaryType === "theka"
+                            ? "theka"
+                            : nextRole === "monthly_staff"
+                              ? "monthly"
+                              : "daily_wage";
                         setStaffForm({
                           ...staffForm,
                           roleType: nextRole,
+                          salaryType: nextSalaryType,
                           dailyWage: nextRole === "monthly_staff" ? "" : staffForm.dailyWage,
                           monthlySalary: nextRole === "monthly_staff" ? staffForm.monthlySalary : "",
                         });
@@ -2353,8 +2363,127 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                     </div>
                   </div>
 
-                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/90 space-y-2">
-                    {staffForm.roleType === "monthly_staff" ? (
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/90 space-y-2.5">
+                    {isSimpleMode && (
+                      <div>
+                        <label className="block text-[11px] font-bold text-slate-600 uppercase tracking-wider mb-1.5">
+                          Salary Type (Tankhwah Ka Tarika)
+                        </label>
+                        <div className="grid grid-cols-3 gap-1.5 bg-white p-1 rounded-xl border border-slate-200 text-[11px] font-bold">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setStaffForm({
+                                ...staffForm,
+                                salaryType: "daily_wage",
+                                roleType: staffForm.roleType === "monthly_staff" ? "daily_labor" : staffForm.roleType,
+                                monthlySalary: "",
+                              })
+                            }
+                            className={`py-1.5 px-2 rounded-lg transition cursor-pointer ${
+                              staffForm.salaryType === "daily_wage"
+                                ? "bg-slate-900 text-white shadow-2xs"
+                                : "text-slate-600 hover:bg-slate-50"
+                            }`}
+                          >
+                            Daily (Dihadi)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setStaffForm({
+                                ...staffForm,
+                                salaryType: "monthly",
+                                roleType: "monthly_staff",
+                                dailyWage: "",
+                              })
+                            }
+                            className={`py-1.5 px-2 rounded-lg transition cursor-pointer ${
+                              staffForm.salaryType === "monthly"
+                                ? "bg-slate-900 text-white shadow-2xs"
+                                : "text-slate-600 hover:bg-slate-50"
+                            }`}
+                          >
+                            Monthly (Mahina)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setStaffForm({
+                                ...staffForm,
+                                salaryType: "theka",
+                                roleType: "contractor_team",
+                                dailyWage: "",
+                                monthlySalary: "",
+                              })
+                            }
+                            className={`py-1.5 px-2 rounded-lg transition cursor-pointer ${
+                              staffForm.salaryType === "theka"
+                                ? "bg-indigo-600 text-white shadow-2xs"
+                                : "text-indigo-700 hover:bg-indigo-50"
+                            }`}
+                          >
+                            Theka (Custom ₹)
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {isSimpleMode && staffForm.salaryType === "theka" ? (
+                      <div className="space-y-2.5">
+                        <div>
+                          <label className="block font-semibold text-slate-700 mb-1">
+                            {isSimpleMode
+                              ? "Work / Theka Name (Jaise: 5 Sofe ka Theka)"
+                              : "Project / Contract Work Description"}
+                          </label>
+                          <input
+                            type="text"
+                            placeholder={
+                              isSimpleMode
+                                ? "e.g. 5 Sofe ka Theka, Gate Painting"
+                                : "e.g. Lobby False Ceiling Contract, 5 Sofas"
+                            }
+                            value={staffForm.thekaTitle}
+                            onChange={(e) => setStaffForm({ ...staffForm, thekaTitle: e.target.value })}
+                            className="w-full px-3.5 py-2.5 rounded-xl border border-indigo-200 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-600"
+                          />
+                        </div>
+                        <div>
+                          <div className="flex items-center justify-between gap-2 mb-1">
+                            <label className="font-semibold text-slate-700">
+                              {isSimpleMode ? "Custom Theka Amount (₹) *" : "Custom Project Payout (INR) *"}
+                            </label>
+                            {Number(staffForm.thekaAmount) > 0 && (
+                              <span className="text-[11px] font-bold text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded-md border border-indigo-200">
+                                Fixed ₹{Number(staffForm.thekaAmount).toLocaleString("en-IN")} · No Auto-PF
+                              </span>
+                            )}
+                          </div>
+                          <input
+                            type="number"
+                            min="1"
+                            required
+                            placeholder="e.g. 12000"
+                            value={staffForm.thekaAmount}
+                            onChange={(e) =>
+                              setStaffForm({
+                                ...staffForm,
+                                thekaAmount: e.target.value,
+                                dailyWage: "",
+                                monthlySalary: "",
+                              })
+                            }
+                            className="w-full px-3.5 py-2.5 rounded-xl border border-indigo-200 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-600"
+                          />
+                          <p className="text-[10.5px] text-slate-500 mt-1">
+                            {isSimpleMode
+                              ? "Aap baad mein bhi kabhi bhi naya Theka ya custom rakam jod sakte hain."
+                              : "You can add additional project payouts or advances anytime from the attendance panel."}
+                          </p>
+                        </div>
+                      </div>
+                    ) : (isSimpleMode ? staffForm.salaryType === "monthly" : staffForm.roleType === "monthly_staff") ? (
                       <div>
                         <div className="flex items-center justify-between gap-2 mb-1.5">
                           <label className="font-semibold text-slate-700">Monthly Salary (INR) *</label>

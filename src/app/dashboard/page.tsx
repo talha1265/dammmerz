@@ -653,6 +653,9 @@ function DashboardContent() {
   const [staffAdvOpenId, setStaffAdvOpenId] = useState<number | null>(null);
   const [staffAdvInput, setStaffAdvInput] = useState("");
   const [staffOtOpenId, setStaffOtOpenId] = useState<number | null>(null);
+  const [staffThekaOpenId, setStaffThekaOpenId] = useState<number | null>(null);
+  const [staffThekaDescInput, setStaffThekaDescInput] = useState("");
+  const [staffThekaAmtInput, setStaffThekaAmtInput] = useState("");
   const [staffOtInput, setStaffOtInput] = useState("");
   const [varSiteId, setVarSiteId] = useState("");
   const [varKind, setVarKind] = useState<"extra_work" | "snag_task">("extra_work");
@@ -801,12 +804,16 @@ function DashboardContent() {
       else if (status === "absent") absent += 1;
     }
     const effectiveDays = present + half * 0.5;
-    const baseEarned = st.dailyWage
-      ? Math.round(effectiveDays * st.dailyWage)
-      : Math.round(((st.monthlySalary || 0) / daysInMonth) * effectiveDays);
+    const isTheka = isSimpleMode && st.salaryType === "theka";
+    const thekaEntriesTotal = (st.thekaEntries || []).reduce((acc, entry) => acc + (entry.amount || 0), 0);
+    const baseEarned = isTheka
+      ? (st.thekaAmount || 0) + thekaEntriesTotal
+      : st.dailyWage
+        ? Math.round(effectiveDays * st.dailyWage)
+        : Math.round(((st.monthlySalary || 0) / daysInMonth) * effectiveDays);
     const overtimePay = st.overtimePay || 0;
     const earnedSalary = baseEarned + overtimePay;
-    const pfDeduction = st.dailyWage ? 0 : Math.round(earnedSalary * 0.5 * 0.12);
+    const pfDeduction = isTheka || st.dailyWage ? 0 : Math.round(earnedSalary * 0.5 * 0.12);
     const advancePaid = st.advancePaid || 0;
     const netPayable = Math.max(0, earnedSalary - pfDeduction - advancePaid);
     return {
@@ -1192,10 +1199,13 @@ function DashboardContent() {
     siteId: "",
     name: "",
     roleType: "daily_labor" as "monthly_staff" | "daily_labor" | "contractor_team",
+    salaryType: "daily_wage" as "daily_wage" | "monthly" | "theka",
     trade: "Mason",
     phone: "",
     dailyWage: "",
     monthlySalary: "",
+    thekaTitle: "",
+    thekaAmount: "",
   });
 
   const [vendorForm, setVendorForm] = useState({
@@ -2954,8 +2964,15 @@ function DashboardContent() {
       onboardingChecklist: cl,
       onboardingStatus: isComplete ? "completed" : "in_progress",
       ...(createdUser ? { linkedUserId: createdUser.id } : {}),
-      dailyWage: staffForm.dailyWage ? Number(staffForm.dailyWage) : undefined,
-      monthlySalary: staffForm.monthlySalary ? Number(staffForm.monthlySalary) : undefined,
+      salaryType: isSimpleMode ? staffForm.salaryType : (staffForm.roleType === "monthly_staff" ? "monthly" : "daily_wage"),
+      ...(isSimpleMode && staffForm.salaryType === "theka"
+        ? {
+            thekaTitle: staffForm.thekaTitle.trim() || "Custom Theka / Project Work",
+            thekaAmount: Number(staffForm.thekaAmount) || 0,
+          }
+        : {}),
+      dailyWage: (isSimpleMode ? staffForm.salaryType === "daily_wage" : staffForm.roleType !== "monthly_staff") && staffForm.dailyWage ? Number(staffForm.dailyWage) : undefined,
+      monthlySalary: (isSimpleMode ? staffForm.salaryType === "monthly" : staffForm.roleType === "monthly_staff") && staffForm.monthlySalary ? Number(staffForm.monthlySalary) : undefined,
       attendanceToday: "unmarked" as const,
       attendanceLog: {},
     };
@@ -2968,10 +2985,13 @@ function DashboardContent() {
       siteId: "",
       name: "",
       roleType: "daily_labor",
+      salaryType: "daily_wage",
       trade: isProductAcc ? "Counter / Helper" : "Mason",
       phone: "",
       dailyWage: "",
       monthlySalary: "",
+      thekaTitle: "",
+      thekaAmount: "",
     });
     setModalOpen("none");
     showToast(
@@ -3161,6 +3181,37 @@ function DashboardContent() {
         : isSimpleMode
           ? `Added +₹${Math.abs(delta).toLocaleString("en-IN")} Overtime / Bhatta.`
           : `Added +₹${Math.abs(delta).toLocaleString("en-IN")} overtime pay.`
+    );
+  };
+
+  const handleAddStaffTheka = (staffId: number, description: string, amount: number, reset = false) => {
+    if (!isSimpleMode) return;
+    updateStateAndPersist((prev) => ({
+      ...prev,
+      staff: prev.staff.map((st) => {
+        if (st.id !== staffId) return st;
+        if (reset) {
+          return { ...st, thekaAmount: 0, thekaEntries: [], thekaTitle: undefined };
+        }
+        const entry = {
+          id: Date.now(),
+          date: todayIsoDate,
+          description: description.trim() || "Custom Theka / Project Work",
+          amount: Math.abs(amount),
+        };
+        return {
+          ...st,
+          salaryType: "theka" as const,
+          thekaEntries: [...(st.thekaEntries || []), entry],
+        };
+      }),
+    }));
+    showToast(
+      reset
+        ? "Theka entries cleared."
+        : isSimpleMode
+          ? `Theka joda gaya: ${description || "Custom Kaam"} (₹${Math.abs(amount).toLocaleString("en-IN")})`
+          : `Added project/theka payout ₹${Math.abs(amount).toLocaleString("en-IN")} (${description}).`
     );
   };
 
@@ -8498,14 +8549,24 @@ function DashboardContent() {
                                     <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-semibold capitalize">
                                       {st.roleType.replace("_", " ")}
                                     </span>
+                                    {isSimpleMode && st.salaryType === "theka" && (
+                                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 font-bold">
+                                        {isSimpleMode ? "THEKA" : "PROJECT"}
+                                      </span>
+                                    )}
                                   </div>
                                   <p className="text-[11px] text-slate-500 mt-0.5 truncate">
                                     {st.trade} • {st.siteName}
+                                    {isSimpleMode && st.salaryType === "theka" && st.thekaTitle ? ` • ${st.thekaTitle}` : ""}
                                   </p>
                                 </div>
                                 <div className="text-right shrink-0">
                                   <p className="text-xs font-extrabold text-slate-950">
-                                    {st.dailyWage ? `₹${st.dailyWage}/day` : `₹${st.monthlySalary?.toLocaleString("en-IN")}/mo`}
+                                    {isSimpleMode && st.salaryType === "theka"
+                                      ? `Theka ₹${summary.baseEarned.toLocaleString("en-IN")}`
+                                      : st.dailyWage
+                                        ? `₹${st.dailyWage}/day`
+                                        : `₹${(st.monthlySalary || 0).toLocaleString("en-IN")}/mo`}
                                   </p>
                                   <button
                                     type="button"
@@ -8587,15 +8648,31 @@ function DashboardContent() {
                                     )}
                                   </div>
                                 </div>
-                                <div className="flex items-center gap-1.5 shrink-0">
+                                <div className="flex items-center gap-1 shrink-0 flex-wrap justify-end">
+                                  {isSimpleMode && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setStaffThekaOpenId(staffThekaOpenId === st.id ? null : st.id);
+                                      setStaffOtOpenId(null);
+                                      setStaffAdvOpenId(null);
+                                      setStaffThekaDescInput("");
+                                      setStaffThekaAmtInput("");
+                                    }}
+                                    className="px-2 py-1.5 rounded-lg bg-indigo-50 text-indigo-800 border border-indigo-200 text-[11px] font-bold"
+                                  >
+                                    + Theka
+                                  </button>
+                                  )}
                                   <button
                                     type="button"
                                     onClick={() => {
                                       setStaffOtOpenId(staffOtOpenId === st.id ? null : st.id);
                                       setStaffAdvOpenId(null);
+                                      setStaffThekaOpenId(null);
                                       setStaffOtInput("");
                                     }}
-                                    className="px-2.5 py-1.5 rounded-lg bg-blue-50 text-blue-800 border border-blue-200 text-[11px] font-bold"
+                                    className="px-2 py-1.5 rounded-lg bg-blue-50 text-blue-800 border border-blue-200 text-[11px] font-bold"
                                   >
                                     + OT
                                   </button>
@@ -8604,15 +8681,50 @@ function DashboardContent() {
                                     onClick={() => {
                                       setStaffAdvOpenId(staffAdvOpenId === st.id ? null : st.id);
                                       setStaffOtOpenId(null);
+                                      setStaffThekaOpenId(null);
                                       setStaffAdvInput("");
                                     }}
-                                    className="px-2.5 py-1.5 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 text-[11px] font-bold"
+                                    className="px-2 py-1.5 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 text-[11px] font-bold"
                                   >
                                     {isSimpleMode ? "+ Kharchi" : "+ Adv"}
                                   </button>
                                 </div>
                               </div>
 
+                              {staffThekaOpenId === st.id && (
+                                <div className="p-2.5 rounded-xl bg-indigo-50/70 border border-indigo-200 space-y-2">
+                                  <input
+                                    type="text"
+                                    placeholder={isSimpleMode ? "Kaam (Jaise: 5 Sofe ka Theka)" : "Project / Work description"}
+                                    value={staffThekaDescInput}
+                                    onChange={(e) => setStaffThekaDescInput(e.target.value)}
+                                    className="w-full px-3 py-2 rounded-xl border border-indigo-200 bg-white text-xs font-semibold"
+                                  />
+                                  <div className="flex items-center gap-1.5">
+                                    <input
+                                      type="number"
+                                      min="1"
+                                      placeholder="₹ Theka Amount"
+                                      value={staffThekaAmtInput}
+                                      onChange={(e) => setStaffThekaAmtInput(e.target.value)}
+                                      className="flex-1 min-w-0 px-3 py-2 rounded-xl border border-indigo-200 bg-white text-xs font-bold"
+                                    />
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const amt = Math.abs(Number(staffThekaAmtInput) || 0);
+                                        if (amt > 0) handleAddStaffTheka(st.id, staffThekaDescInput, amt);
+                                        setStaffThekaOpenId(null);
+                                        setStaffThekaDescInput("");
+                                        setStaffThekaAmtInput("");
+                                      }}
+                                      className="px-3.5 py-2 rounded-xl bg-indigo-600 text-white text-xs font-bold"
+                                    >
+                                      Add
+                                    </button>
+                                  </div>
+                                </div>
+                              )}
                               {staffOtOpenId === st.id && (
                                 <div className="flex items-center gap-1.5">
                                   <input
@@ -8721,16 +8833,30 @@ function DashboardContent() {
                                 <tr key={st.id} className="hover:bg-slate-50/70 transition">
                                   <td className="px-5 py-4">
                                     <div className="font-bold text-slate-950">{st.name}</div>
-                                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-medium capitalize">
-                                      {st.roleType.replace("_", " ")}
-                                    </span>
+                                    <div className="flex items-center gap-1 flex-wrap mt-0.5">
+                                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-medium capitalize">
+                                        {st.roleType.replace("_", " ")}
+                                      </span>
+                                      {isSimpleMode && st.salaryType === "theka" && (
+                                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 font-bold">
+                                          {isSimpleMode ? "THEKA" : "PROJECT"}
+                                        </span>
+                                      )}
+                                    </div>
                                   </td>
                                   <td className="px-5 py-4">
                                     <div className="font-medium text-slate-800">{st.trade}</div>
                                     <div className="text-[11px] text-slate-500">{st.siteName}</div>
+                                    {isSimpleMode && st.salaryType === "theka" && st.thekaTitle && (
+                                      <div className="text-[10px] text-indigo-700 font-semibold mt-0.5">{st.thekaTitle}</div>
+                                    )}
                                   </td>
                                   <td className="px-5 py-4 font-semibold text-slate-900">
-                                    {st.dailyWage ? `₹${st.dailyWage}/day` : `₹${st.monthlySalary?.toLocaleString("en-IN")}/mo`}
+                                    {isSimpleMode && st.salaryType === "theka"
+                                      ? `Theka ₹${summary.baseEarned.toLocaleString("en-IN")}`
+                                      : st.dailyWage
+                                        ? `₹${st.dailyWage}/day`
+                                        : `₹${(st.monthlySalary || 0).toLocaleString("en-IN")}/mo`}
                                   </td>
                                   <td className="px-5 py-4">
                                     <div className="flex flex-wrap items-center gap-1.5">
@@ -8854,6 +8980,38 @@ function DashboardContent() {
                                         )}
                                       </div>
                                     )}
+                                    {staffThekaOpenId === st.id && (
+                                      <div className="mt-1.5 flex items-center gap-1 flex-wrap">
+                                        <input
+                                          type="text"
+                                          placeholder="Kaam e.g. 5 Sofe"
+                                          value={staffThekaDescInput}
+                                          onChange={(e) => setStaffThekaDescInput(e.target.value)}
+                                          className="w-28 px-2 py-1 rounded-lg border border-indigo-300 text-[11px] font-semibold"
+                                        />
+                                        <input
+                                          type="number"
+                                          min="1"
+                                          placeholder="₹ Amt"
+                                          value={staffThekaAmtInput}
+                                          onChange={(e) => setStaffThekaAmtInput(e.target.value)}
+                                          className="w-20 px-2 py-1 rounded-lg border border-indigo-300 text-[11px] font-bold"
+                                        />
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            const amt = Math.abs(Number(staffThekaAmtInput) || 0);
+                                            if (amt > 0) handleAddStaffTheka(st.id, staffThekaDescInput, amt);
+                                            setStaffThekaOpenId(null);
+                                            setStaffThekaDescInput("");
+                                            setStaffThekaAmtInput("");
+                                          }}
+                                          className="px-2 py-1 rounded-lg bg-indigo-600 text-white text-[10px] font-bold"
+                                        >
+                                          Add
+                                        </button>
+                                      </div>
+                                    )}
                                     {staffAdvOpenId === st.id && (
                                       <div className="mt-1.5 flex items-center gap-1">
                                         <input
@@ -8893,11 +9051,27 @@ function DashboardContent() {
                                   </td>
                                   <td className="px-5 py-4 text-right">
                                     <div className="inline-flex items-center justify-end gap-1.5 flex-wrap">
+                                      {isSimpleMode && (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setStaffThekaOpenId(staffThekaOpenId === st.id ? null : st.id);
+                                          setStaffOtOpenId(null);
+                                          setStaffAdvOpenId(null);
+                                          setStaffThekaDescInput("");
+                                          setStaffThekaAmtInput("");
+                                        }}
+                                        className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-indigo-50 text-indigo-800 font-semibold border border-indigo-200 hover:bg-indigo-100 transition shadow-2xs"
+                                      >
+                                        <span>+ Theka</span>
+                                      </button>
+                                      )}
                                       <button
                                         type="button"
                                         onClick={() => {
                                           setStaffOtOpenId(staffOtOpenId === st.id ? null : st.id);
                                           setStaffAdvOpenId(null);
+                                          setStaffThekaOpenId(null);
                                           setStaffOtInput("");
                                         }}
                                         className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-blue-50 text-blue-800 font-semibold border border-blue-200 hover:bg-blue-100 transition shadow-2xs"

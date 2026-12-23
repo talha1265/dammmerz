@@ -229,3 +229,21 @@ select optgroup {
     transform: scale(0.975);
   }
 }
+
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 10mm;
+  }
+
+  body.crm-printing-dpr > :not(#crm-dpr-print-portal) {
+    display: none !important;
+  }
+
+  body.crm-printing-dpr #crm-dpr-print-portal {
+    display: block !important;
+    width: 100% !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+  }
+}

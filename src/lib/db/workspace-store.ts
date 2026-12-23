@@ -1,10 +1,43 @@
+import fs from "fs";
+import os from "os";
+import path from "path";
 import { sql } from "./index";
 import type { MockState } from "@/lib/data/mock-db";
 
 let tableInitialized = false;
+let lastNeonFailAt = 0;
+const NEON_FAIL_COOLDOWN_MS = 30_000;
+const IS_DEV = process.env.NODE_ENV !== "production";
+const DEV_STORE_PATH = path.join(os.tmpdir(), "dammerz-dev-workspaces.json");
+
+function readDevWorkspaces(): Record<string, MockState> {
+  if (!IS_DEV) return {};
+  try {
+    if (!fs.existsSync(DEV_STORE_PATH)) return {};
+    return JSON.parse(fs.readFileSync(DEV_STORE_PATH, "utf8")) as Record<string, MockState>;
+  } catch {
+    return {};
+  }
+}
+
+function writeDevWorkspace(workspaceId: string, state: MockState): boolean {
+  if (!IS_DEV) return false;
+  try {
+    const all = readDevWorkspaces();
+    all[workspaceId] = state;
+    fs.writeFileSync(DEV_STORE_PATH, JSON.stringify(all), "utf8");
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function shouldSkipNeonTemporarily(): boolean {
+  return IS_DEV && lastNeonFailAt > 0 && Date.now() - lastNeonFailAt < NEON_FAIL_COOLDOWN_MS;
+}
 
 export async function ensureWorkspaceTable(): Promise<boolean> {
-  if (!sql) return false;
+  if (!sql || shouldSkipNeonTemporarily()) return false;
   if (tableInitialized) return true;
   try {
     await sql`
@@ -25,6 +58,7 @@ export async function ensureWorkspaceTable(): Promise<boolean> {
     tableInitialized = true;
     return true;
   } catch (err) {
+    lastNeonFailAt = Date.now();
     console.warn("Could not ensure crm_workspaces / whatsapp_phone_routes tables:", err);
     return false;
   }
@@ -79,38 +113,52 @@ export async function syncWorkspacePhoneRoutes(workspaceId: string, state: MockS
 
 export async function loadWorkspaceState(workspaceId = "default"): Promise<MockState | null> {
   const ready = await ensureWorkspaceTable();
-  if (!ready || !sql) return null;
-  try {
-    const rows = await sql`
-      SELECT state_json FROM crm_workspaces WHERE workspace_id = ${workspaceId} LIMIT 1
-    `;
-    if (rows && rows.length > 0 && rows[0].state_json) {
-      return rows[0].state_json as MockState;
+  if (ready && sql) {
+    try {
+      const rows = await sql`
+        SELECT state_json FROM crm_workspaces WHERE workspace_id = ${workspaceId} LIMIT 1
+      `;
+      if (rows && rows.length > 0 && rows[0].state_json) {
+        return rows[0].state_json as MockState;
+      }
+    } catch (err) {
+      lastNeonFailAt = Date.now();
+      console.warn("Failed to load workspace state from Neon DB:", err);
     }
-    return null;
-  } catch (err) {
-    console.warn("Failed to load workspace state from Neon DB:", err);
-    return null;
   }
+  if (IS_DEV) {
+    const devAll = readDevWorkspaces();
+    if (devAll[workspaceId]) return devAll[workspaceId];
+  }
+  return null;
 }
 
 export async function saveWorkspaceState(workspaceId = "default", state: MockState): Promise<boolean> {
   const ready = await ensureWorkspaceTable();
-  if (!ready || !sql) return false;
-  try {
-    const jsonPayload = JSON.stringify(state);
-    await sql`
-      INSERT INTO crm_workspaces (workspace_id, state_json, updated_at)
-      VALUES (${workspaceId}, ${jsonPayload}::jsonb, NOW())
-      ON CONFLICT (workspace_id)
-      DO UPDATE SET state_json = EXCLUDED.state_json, updated_at = NOW()
-    `;
-    await syncWorkspacePhoneRoutes(workspaceId, state);
-    return true;
-  } catch (err) {
-    console.warn("Failed to save workspace state to Neon DB:", err);
-    return false;
+  if (ready && sql) {
+    try {
+      const jsonPayload = JSON.stringify(state);
+      await sql`
+        INSERT INTO crm_workspaces (workspace_id, state_json, updated_at)
+        VALUES (${workspaceId}, ${jsonPayload}::jsonb, NOW())
+        ON CONFLICT (workspace_id)
+        DO UPDATE SET state_json = EXCLUDED.state_json, updated_at = NOW()
+      `;
+      await syncWorkspacePhoneRoutes(workspaceId, state);
+      return true;
+    } catch (err) {
+      lastNeonFailAt = Date.now();
+      console.warn("Failed to save workspace state to Neon DB:", err);
+    }
   }
+  if (IS_DEV) {
+    const ok = writeDevWorkspace(workspaceId, state);
+    if (ok) {
+      console.warn(`[DEV FALLBACK] Saved workspace '${workspaceId}' locally while Neon DB is unreachable.`);
+      return true;
+    }
+  }
+  return false;
 }
 
 function phoneMatches(a?: string, b?: string): boolean {
@@ -186,26 +234,36 @@ export async function findWorkspaceByPhone(
 export async function findWorkspaceByEmail(
   emailOrUsername: string
 ): Promise<{ workspaceId: string; state: MockState } | null> {
-  const ready = await ensureWorkspaceTable();
-  if (!ready || !sql) return null;
   const target = emailOrUsername.trim().toLowerCase();
   if (!target) return null;
-  try {
-    const rows = await sql`
-      SELECT workspace_id, state_json FROM crm_workspaces
-      WHERE state_json::text ILIKE ${`%${target}%`}
-      ORDER BY updated_at DESC LIMIT 1000
-    `;
-    if (!rows || rows.length === 0) return null;
-    for (const row of rows) {
-      const st = row.state_json as MockState;
+  const ready = await ensureWorkspaceTable();
+  if (ready && sql) {
+    try {
+      const rows = await sql`
+        SELECT workspace_id, state_json FROM crm_workspaces
+        WHERE state_json::text ILIKE ${`%${target}%`}
+        ORDER BY updated_at DESC LIMIT 1000
+      `;
+      if (rows && rows.length > 0) {
+        for (const row of rows) {
+          const st = row.state_json as MockState;
+          if ((st.users || []).some((u) => u.username.trim().toLowerCase() === target)) {
+            return { workspaceId: String(row.workspace_id), state: st };
+          }
+        }
+      }
+    } catch (err) {
+      lastNeonFailAt = Date.now();
+      console.warn("Failed to lookup workspace by email:", err);
+    }
+  }
+  if (IS_DEV) {
+    const devAll = readDevWorkspaces();
+    for (const [wsId, st] of Object.entries(devAll)) {
       if ((st.users || []).some((u) => u.username.trim().toLowerCase() === target)) {
-        return { workspaceId: String(row.workspace_id), state: st };
+        return { workspaceId: wsId, state: st };
       }
     }
-    return null;
-  } catch (err) {
-    console.warn("Failed to lookup workspace by email:", err);
-    return null;
   }
+  return null;
 }

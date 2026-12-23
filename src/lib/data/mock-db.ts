@@ -261,6 +261,10 @@ export interface MockState {
     };
     onboardingStatus?: "in_progress" | "completed";
     linkedUserId?: number;
+    salaryType?: "daily_wage" | "monthly" | "theka";
+    thekaTitle?: string;
+    thekaAmount?: number;
+    thekaEntries?: Array<{ id: number; date: string; description: string; amount: number }>;
     dailyWage?: number;
     monthlySalary?: number;
     advancePaid?: number;

@@ -502,7 +502,11 @@ export const DashboardPrintModals: React.FC<DashboardPrintModalsProps> = ({
             <div className="flex items-center justify-between pb-4 border-b border-slate-200 print:hidden">
               <div className="flex items-center gap-2">
                 <span className="text-xs font-bold px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 uppercase">
-                  {selectedStaffForPayslip.dailyWage ? "Daily Labor Wage Bill" : "Monthly Salary Payslip"}
+                  {isSimpleMode && selectedStaffForPayslip.salaryType === "theka"
+                    ? "Project / Theka Payout Slip"
+                    : selectedStaffForPayslip.dailyWage
+                      ? "Daily Labor Wage Bill"
+                      : "Monthly Salary Payslip"}
                 </span>
                 <span className="text-xs text-slate-500">ID #{selectedStaffForPayslip.id}</span>
               </div>
@@ -570,7 +574,11 @@ export const DashboardPrintModals: React.FC<DashboardPrintModalsProps> = ({
                 </div>
                 <div className="text-right">
                   <h3 className="text-base font-bold text-slate-900">
-                    {selectedStaffForPayslip.dailyWage ? "LABOR WAGE DISBURSEMENT" : "SALARY PAYSLIP"}
+                    {isSimpleMode && selectedStaffForPayslip.salaryType === "theka"
+                      ? "PROJECT / THEKA PAYOUT VOUCHER"
+                      : selectedStaffForPayslip.dailyWage
+                        ? "LABOR WAGE DISBURSEMENT"
+                        : "SALARY PAYSLIP"}
                   </h3>
                   <p className="text-slate-500 mt-0.5">Pay Period: {new Date().toLocaleString("en-IN", { month: "long", year: "numeric" })}</p>
                   <p className="font-mono text-slate-700 mt-0.5">Date: {new Date().toLocaleDateString("en-IN")}</p>
@@ -617,7 +625,32 @@ export const DashboardPrintModals: React.FC<DashboardPrintModalsProps> = ({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-slate-800">
-                    {selectedStaffForPayslip.dailyWage ? (
+                    {isSimpleMode && selectedStaffForPayslip.salaryType === "theka" ? (
+                      <>
+                        {(selectedStaffForPayslip.thekaAmount || 0) > 0 && (
+                          <tr>
+                            <td className="py-2.5 font-medium">
+                              Project / Theka Contract: {selectedStaffForPayslip.thekaTitle || "Custom Work"}
+                            </td>
+                            <td className="py-2.5 text-center text-slate-500">Fixed Contract</td>
+                            <td className="py-2.5 text-right font-semibold">
+                              ₹{(selectedStaffForPayslip.thekaAmount || 0).toLocaleString("en-IN")}
+                            </td>
+                          </tr>
+                        )}
+                        {(selectedStaffForPayslip.thekaEntries || []).map((entry) => (
+                          <tr key={entry.id}>
+                            <td className="py-2 font-medium">
+                              {entry.description} <span className="text-[10px] text-slate-400">({entry.date})</span>
+                            </td>
+                            <td className="py-2 text-center text-slate-500">Custom Theka</td>
+                            <td className="py-2 text-right font-semibold">
+                              ₹{entry.amount.toLocaleString("en-IN")}
+                            </td>
+                          </tr>
+                        ))}
+                      </>
+                    ) : selectedStaffForPayslip.dailyWage ? (
                       <tr>
                         <td className="py-2.5 font-medium">Present Working Days (Calendar)</td>
                         <td className="py-2.5 text-center">

@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   AlertTriangle,
   Bot,
@@ -1030,14 +1031,236 @@ export const MidServiceDprView: React.FC<MidServiceDprViewProps> = ({
       {/* SLIDE-OVER DPR INSPECTOR, EDITOR & PRINTABLE REPORT DRAWER (z-[45]) */}
       {drawerReport && (() => {
         const matchedSite = data.sites.find((s) => s.id === drawerReport.siteId || s.name === drawerReport.siteName);
+        const siteIssuesForDate = (data.materialIssues || []).filter(
+          (iss) =>
+            (iss.location === drawerReport.siteName ||
+              (matchedSite?.location && iss.location === matchedSite.location)) &&
+            iss.date === drawerReport.date
+        );
+        const siteRosterForPrint = data.staff.filter(
+          (st) => st.siteId === drawerReport.siteId || st.siteName === drawerReport.siteName
+        );
         const waText = formatDprWhatsAppText(drawerReport, data.businessProfile?.companyName);
+        const blockerActive = hasActiveBlocker(drawerReport.blockers);
+
+        const handlePrintDprSheet = () => {
+          document.body.classList.add("crm-printing-dpr");
+          const cleanup = () => {
+            document.body.classList.remove("crm-printing-dpr");
+            window.removeEventListener("afterprint", cleanup);
+          };
+          window.addEventListener("afterprint", cleanup);
+          setTimeout(() => {
+            window.print();
+            setTimeout(cleanup, 1000);
+          }, 60);
+        };
+
+        const renderFormattedDprSheet = (isPrintPortal = false) => (
+          <div
+            className={
+              isPrintPortal
+                ? "bg-white text-slate-900 font-sans text-[11px] space-y-4"
+                : "bg-white rounded-2xl border border-slate-200 shadow-xs p-4 sm:p-5 space-y-4 text-xs"
+            }
+          >
+            {/* Company Letterhead Header */}
+            <div className="flex items-start justify-between gap-3 pb-3.5 border-b-2 border-slate-900">
+              <div className="min-w-0 space-y-0.5">
+                <div className="font-extrabold text-slate-950 text-base tracking-tight uppercase">
+                  {data.businessProfile?.companyName || "Dammerz Projects & Engineering"}
+                </div>
+                <div className="text-[11px] text-slate-600">
+                  {[data.businessProfile?.city, data.businessProfile?.state].filter(Boolean).join(", ") || "India"}
+                  {data.businessProfile?.phone ? ` · Ph: ${data.businessProfile.phone}` : ""}
+                  {data.businessProfile?.gstin ? ` · GSTIN: ${data.businessProfile.gstin}` : ""}
+                </div>
+                <div className="text-[10px] font-bold uppercase tracking-wider text-blue-700 pt-0.5">
+                  Daily Site Progress &amp; Execution Sheet (DPR)
+                </div>
+              </div>
+              <div className="text-right shrink-0 space-y-1">
+                <div className="inline-block px-2.5 py-1 rounded-lg bg-slate-900 text-white font-mono text-[10px] font-extrabold">
+                  {matchedSite?.code ? `${matchedSite.code}-DPR-${drawerReport.id}` : `DPR-#${drawerReport.id}`}
+                </div>
+                <div className="font-mono text-[11px] font-bold text-slate-900">{drawerReport.date}</div>
+                <div
+                  className={`inline-block px-2 py-0.5 rounded-full text-[9.5px] font-bold border ${
+                    drawerReport.approvalStatus === "approved"
+                      ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                      : "bg-amber-50 text-amber-800 border-amber-200"
+                  }`}
+                >
+                  {drawerReport.approvalStatus === "approved" ? "VERIFIED BY PROJECT HEAD ✓" : "PENDING OWNER VERIFICATION"}
+                </div>
+              </div>
+            </div>
+
+            {/* Structured Project Metadata Grid */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 bg-slate-50 border border-slate-200 rounded-xl p-3">
+              <div>
+                <div className="text-[9.5px] font-bold uppercase text-slate-500">Project / Site</div>
+                <div className="font-extrabold text-slate-950 text-xs mt-0.5">{drawerReport.siteName}</div>
+                {matchedSite?.location && (
+                  <div className="text-[10px] text-slate-500 truncate">{matchedSite.location}</div>
+                )}
+              </div>
+              <div>
+                <div className="text-[9.5px] font-bold uppercase text-slate-500">Client / Authority</div>
+                <div className="font-bold text-slate-900 text-xs mt-0.5">
+                  {matchedSite?.clientName || "Internal / Client Site"}
+                </div>
+                {matchedSite && (
+                  <div className="text-[10px] text-emerald-700 font-semibold">
+                    Progress: {matchedSite.progressPercent}% ({matchedSite.status})
+                  </div>
+                )}
+              </div>
+              <div>
+                <div className="text-[9.5px] font-bold uppercase text-slate-500">Site Lead / Engineer</div>
+                <div className="font-bold text-slate-900 text-xs mt-0.5">{drawerReport.engineerName}</div>
+                <div className="text-[10px] text-slate-500">Weather: {drawerReport.weather}</div>
+              </div>
+              <div>
+                <div className="text-[9.5px] font-bold uppercase text-slate-500">Manpower Deployed</div>
+                <div className="font-extrabold text-slate-950 text-sm mt-0.5">{drawerReport.laborCount} Workers</div>
+                <div className="text-[10px] text-slate-500">
+                  {siteRosterForPrint.length > 0 ? `${siteRosterForPrint.length} Staff on Roster` : "Daily Labor Deployment"}
+                </div>
+              </div>
+            </div>
+
+            {/* Work Accomplished Table */}
+            <div className="border border-slate-200 rounded-xl overflow-hidden">
+              <div className="px-3.5 py-2 bg-slate-900 text-white text-[10px] font-bold uppercase tracking-wider flex items-center justify-between">
+                <span>1. Work Executed &amp; Milestone Summary</span>
+                {matchedSite && <span>Overall Site Completion: {matchedSite.progressPercent}%</span>}
+              </div>
+              <div className="p-3.5 space-y-2 bg-white">
+                <p className="text-slate-800 leading-relaxed whitespace-pre-line font-medium">
+                  {drawerReport.workCompleted}
+                </p>
+                {matchedSite && (
+                  <div className="pt-1">
+                    <div className="w-full h-2 rounded-full bg-slate-100 overflow-hidden">
+                      <div
+                        className="h-full bg-emerald-600 rounded-full"
+                        style={{ width: `${Math.min(100, Math.max(0, matchedSite.progressPercent || 0))}%` }}
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Machinery & Store Materials Split */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="border border-slate-200 rounded-xl overflow-hidden">
+                <div className="px-3 py-1.5 bg-slate-100 border-b border-slate-200 text-[10px] font-bold uppercase tracking-wider text-slate-800">
+                  2. Machinery, Plant &amp; Tools Active
+                </div>
+                <div className="p-3 text-slate-700 leading-relaxed">
+                  {drawerReport.machineryActive && drawerReport.machineryActive !== "None"
+                    ? drawerReport.machineryActive
+                    : "Standard hand tools only (no heavy plant deployed)."}
+                </div>
+              </div>
+
+              <div className="border border-slate-200 rounded-xl overflow-hidden">
+                <div className="px-3 py-1.5 bg-slate-100 border-b border-slate-200 text-[10px] font-bold uppercase tracking-wider text-slate-800">
+                  3. Store Materials Issued ({drawerReport.date})
+                </div>
+                <div className="p-3 text-slate-700">
+                  {siteIssuesForDate.length === 0 ? (
+                    <span className="text-slate-500">No new store material issues recorded for this date.</span>
+                  ) : (
+                    <ul className="space-y-1">
+                      {siteIssuesForDate.map((iss) => (
+                        <li key={iss.id} className="flex items-center justify-between gap-2 text-[11px]">
+                          <span className="font-semibold text-slate-800 truncate">{iss.itemName}</span>
+                          <span className="font-mono font-bold text-slate-900 shrink-0">
+                            {iss.quantity} {iss.unit}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Blockers / Hindrance & Safety / QA Box */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div
+                className={`p-3 rounded-xl border space-y-1 ${
+                  blockerActive ? "bg-amber-50 border-amber-300" : "bg-emerald-50/60 border-emerald-200"
+                }`}
+              >
+                <div className="font-bold uppercase tracking-wider text-[10px] text-slate-900">
+                  4. Site Blockers / Client Action Required
+                </div>
+                <p className="text-slate-800 font-medium">
+                  {blockerActive ? drawerReport.blockers : "Clear — No material, drawing, or access hindrances reported."}
+                </p>
+              </div>
+
+              <div className="p-3 rounded-xl border border-slate-200 bg-slate-50/70 space-y-1.5">
+                <div className="font-bold uppercase tracking-wider text-[10px] text-slate-900">
+                  5. QA / QC &amp; Site Safety Checks
+                </div>
+                <div className="grid grid-cols-2 gap-1 text-[10.5px] text-slate-700 font-semibold">
+                  <span>[✓] PPE &amp; Helmet Compliance</span>
+                  <span>[✓] Work Area Housekeeping</span>
+                  <span>[✓] BOQ / Drawing Verified</span>
+                  <span>[✓] Material Quality Checked</span>
+                </div>
+              </div>
+            </div>
+
+            {/* Formal 3-Party Sign-Off Strip */}
+            <div className="grid grid-cols-3 gap-3 pt-4 border-t border-slate-300 text-center">
+              <div className="p-2.5 rounded-lg border border-dashed border-slate-300 bg-slate-50/40">
+                <div className="h-8" />
+                <div className="border-t border-slate-400 pt-1 text-[10px] font-bold text-slate-900">
+                  {drawerReport.engineerName}
+                </div>
+                <div className="text-[9.5px] text-slate-500 uppercase">Prepared By (Site Engineer)</div>
+              </div>
+              <div className="p-2.5 rounded-lg border border-dashed border-slate-300 bg-slate-50/40">
+                <div className="h-8 flex items-center justify-center text-[10px] font-bold text-emerald-700">
+                  {drawerReport.approvalStatus === "approved" ? "DIGITALLY VERIFIED ✓" : ""}
+                </div>
+                <div className="border-t border-slate-400 pt-1 text-[10px] font-bold text-slate-900">
+                  {data.businessProfile?.ownerName || "Project Head"}
+                </div>
+                <div className="text-[9.5px] text-slate-500 uppercase">Checked By (Project Manager)</div>
+              </div>
+              <div className="p-2.5 rounded-lg border border-dashed border-slate-300 bg-slate-50/40">
+                <div className="h-8" />
+                <div className="border-t border-slate-400 pt-1 text-[10px] font-bold text-slate-900">
+                  {matchedSite?.clientName || "Client Representative"}
+                </div>
+                <div className="text-[9.5px] text-slate-500 uppercase">Client / PMC Sign &amp; Stamp</div>
+              </div>
+            </div>
+          </div>
+        );
 
         return (
-          <div className="fixed inset-0 z-[45] flex justify-end bg-slate-950/45 backdrop-blur-[1px]">
+          <>
+            {typeof document !== "undefined" &&
+              createPortal(
+                <div id="crm-dpr-print-portal" className="hidden print:block">
+                  {renderFormattedDprSheet(true)}
+                </div>,
+                document.body
+              )}
+
+          <div className="fixed inset-0 z-[45] flex justify-end bg-slate-950/45 backdrop-blur-[1px] print:hidden">
             <div className="fixed inset-0" aria-hidden="true" onClick={() => setDrawerReportId(null)} />
             <aside
               aria-label={`Daily Progress Report for ${drawerReport.siteName}`}
-              className="relative z-10 w-full max-w-xl bg-white h-full shadow-2xl border-l border-slate-200 flex flex-col"
+              className="relative z-10 w-full max-w-2xl bg-white h-full shadow-2xl border-l border-slate-200 flex flex-col"
             >
               {/* Drawer Header */}
               <div className="p-4 sm:p-5 border-b border-slate-200 bg-slate-50/80 space-y-3 shrink-0 print:hidden">
@@ -1072,7 +1295,7 @@ export const MidServiceDprView: React.FC<MidServiceDprViewProps> = ({
                   </button>
                 </div>
 
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
                   <div className="inline-flex rounded-xl bg-slate-200/70 p-0.5 text-[11px] font-bold">
                     <button
                       type="button"
@@ -1106,11 +1329,11 @@ export const MidServiceDprView: React.FC<MidServiceDprViewProps> = ({
                     </a>
                     <button
                       type="button"
-                      onClick={() => window.print()}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-900 text-white hover:bg-slate-800 cursor-pointer"
+                      onClick={handlePrintDprSheet}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-slate-900 text-white hover:bg-slate-800 cursor-pointer"
                     >
                       <Printer className="w-3 h-3" />
-                      <span>Print</span>
+                      <span>Print A4 Sheet</span>
                     </button>
                   </div>
                 </div>
@@ -1119,68 +1342,7 @@ export const MidServiceDprView: React.FC<MidServiceDprViewProps> = ({
               {/* Drawer Body */}
               <div className="flex-1 overflow-y-auto p-4 sm:p-5 text-xs space-y-4">
                 {drawerMode === "view" ? (
-                  <div className="space-y-4">
-                    <div className="p-4 rounded-2xl border border-slate-200 bg-slate-50/70 space-y-2">
-                      <div className="flex items-center justify-between border-b border-slate-200 pb-2">
-                        <div>
-                          <div className="font-extrabold text-slate-950 text-sm uppercase">
-                            {data.businessProfile?.companyName || "Dammerz Projects"}
-                          </div>
-                          <div className="text-[11px] text-slate-500">Daily Site Progress &amp; Deployment Report</div>
-                        </div>
-                        <div className="text-right font-mono text-[11px]">
-                          <div className="font-bold text-slate-900">{drawerReport.date}</div>
-                          <div className="text-slate-500">{drawerReport.weather}</div>
-                        </div>
-                      </div>
-
-                      <div className="grid grid-cols-2 gap-3 pt-1">
-                        <div>
-                          <div className="text-slate-500 text-[10px] uppercase font-bold">Project / Site</div>
-                          <div className="font-bold text-slate-950">{drawerReport.siteName}</div>
-                          {matchedSite && (
-                            <div className="text-[11px] text-slate-500">Client: {matchedSite.clientName}</div>
-                          )}
-                        </div>
-                        <div>
-                          <div className="text-slate-500 text-[10px] uppercase font-bold">Deployment &amp; Lead</div>
-                          <div className="font-bold text-slate-950">{drawerReport.laborCount} Active Workers</div>
-                          <div className="text-[11px] text-slate-500">Engineer: {drawerReport.engineerName}</div>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="p-4 rounded-2xl border border-slate-200 bg-white space-y-1.5">
-                      <div className="font-bold text-slate-900 uppercase tracking-wider text-[10px]">
-                        Work Accomplished Today
-                      </div>
-                      <p className="text-slate-800 leading-relaxed whitespace-pre-line">{drawerReport.workCompleted}</p>
-                    </div>
-
-                    <div className="p-4 rounded-2xl border border-slate-200 bg-white space-y-1.5">
-                      <div className="font-bold text-slate-900 uppercase tracking-wider text-[10px]">
-                        Machinery &amp; Plant Active
-                      </div>
-                      <p className="text-slate-700">{drawerReport.machineryActive || "None logged"}</p>
-                    </div>
-
-                    <div
-                      className={`p-4 rounded-2xl border space-y-1.5 ${
-                        hasActiveBlocker(drawerReport.blockers)
-                          ? "bg-amber-50 border-amber-200"
-                          : "bg-emerald-50/70 border-emerald-200"
-                      }`}
-                    >
-                      <div className="font-bold uppercase tracking-wider text-[10px] text-slate-900">
-                        Site Blockers / Client Action Required
-                      </div>
-                      <p className="text-slate-800">
-                        {hasActiveBlocker(drawerReport.blockers)
-                          ? drawerReport.blockers
-                          : "No blockers or delays reported."}
-                      </p>
-                    </div>
-                  </div>
+                  renderFormattedDprSheet(false)
                 ) : (
                   editDraft && (
                     <form
@@ -1339,6 +1501,7 @@ export const MidServiceDprView: React.FC<MidServiceDprViewProps> = ({
               </div>
             </aside>
           </div>
+          </>
         );
       })()}
     </div>
