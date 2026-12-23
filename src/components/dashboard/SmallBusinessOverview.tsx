@@ -359,13 +359,13 @@ export const SmallBusinessOverview: React.FC<SmallBusinessOverviewProps> = ({
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
+        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 shrink-0 w-full sm:w-auto">
           <button
             type="button"
             onClick={handleListenSummary}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold transition"
+            className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold transition active:scale-95"
           >
-            <Volume2 className="w-4 h-4 text-blue-600" />
+            <Volume2 className="w-4 h-4 text-blue-600 shrink-0" />
             <span>Listen (Suno)</span>
           </button>
 
@@ -373,58 +373,59 @@ export const SmallBusinessOverview: React.FC<SmallBusinessOverviewProps> = ({
             type="button"
             onClick={toggleSoundbox}
             title={soundboxOn ? "Mute voice confirmation" : "Turn on voice confirmation"}
-            className={`p-2.5 rounded-xl border transition ${
+            className={`inline-flex items-center justify-center gap-1.5 p-2.5 rounded-xl border text-xs font-bold transition active:scale-95 ${
               soundboxOn
                 ? "bg-emerald-50 border-emerald-200 text-emerald-700"
                 : "bg-slate-50 border-slate-200 text-slate-400"
             }`}
           >
-            {soundboxOn ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
+            {soundboxOn ? <Volume2 className="w-4 h-4 shrink-0" /> : <VolumeX className="w-4 h-4 shrink-0" />}
+            <span className="sm:hidden">{soundboxOn ? "Sound On" : "Muted"}</span>
           </button>
 
           <a
             href={waDailySummaryHref}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-bold transition"
+            className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-bold transition active:scale-95"
           >
-            <Smartphone className="w-4 h-4 text-emerald-600" />
+            <Smartphone className="w-4 h-4 text-emerald-600 shrink-0" />
             <span>Share Hisab</span>
           </a>
 
           <button
             type="button"
             onClick={() => setModalOpen(isProductAccount ? "pos_bill" : "sale")}
-            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs transition"
+            className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs transition active:scale-95"
           >
-            <Plus className="w-4 h-4" />
-            <span>Make Bill (Bill Banao)</span>
+            <Plus className="w-4 h-4 shrink-0" />
+            <span className="truncate">Make Bill</span>
           </button>
         </div>
       </div>
 
-      {/* 2. TODAY'S SIMPLE REMINDERS (ONLY SHOWN WHEN NEEDED) */}
+      {/* 2. TODAY'S SIMPLE REMINDERS (SWIPEABLE ON MOBILE) */}
       {hasAlerts && (
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-xs font-bold text-slate-500 mr-1">To Check Today:</span>
+        <div className="flex overflow-x-auto no-scrollbar sm:flex-wrap items-center gap-2 pb-0.5 sm:pb-0">
+          <span className="hidden sm:inline text-xs font-bold text-slate-500 mr-1">To Check Today:</span>
           {lowItems.length > 0 && (
             <button
               type="button"
               onClick={() => setActiveView("inventory")}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-xs font-bold transition"
+              className="shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-xs font-bold transition active:scale-95"
             >
-              <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
-              <span>{lowItems.length} Low Stock (Maal Kam) →</span>
+              <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+              <span>{lowItems.length} Low Stock →</span>
             </button>
           )}
           {pendingQueue.length > 0 && (
             <button
               type="button"
               onClick={() => setActiveView("approvals")}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-900 border border-blue-200 text-xs font-bold transition"
+              className="shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-900 border border-blue-200 text-xs font-bold transition active:scale-95"
             >
-              <ShieldAlert className="w-3.5 h-3.5 text-blue-600" />
-              <span>{pendingQueue.length} Staff Updates (Check Karein) →</span>
+              <ShieldAlert className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+              <span>{pendingQueue.length} Staff Updates →</span>
             </button>
           )}
           {totalReceivableInr > 0 && (
@@ -434,28 +435,28 @@ export const SmallBusinessOverview: React.FC<SmallBusinessOverviewProps> = ({
                 setSalesTab("customers");
                 setActiveView("sales");
               }}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-800 border border-slate-200 text-xs font-bold transition tabular-nums"
+              className="shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-800 border border-slate-200 text-xs font-bold transition tabular-nums active:scale-95"
             >
-              <Users className="w-3.5 h-3.5 text-amber-600" />
-              <span>₹{totalReceivableInr.toLocaleString("en-IN")} Pending Credit (Udhar) →</span>
+              <Users className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+              <span>₹{totalReceivableInr.toLocaleString("en-IN")} Udhar →</span>
             </button>
           )}
         </div>
       )}
 
       {/* 3. FOUR BIG CLEAR NUMBER CARDS */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
         <div
           onClick={() => setActiveView("sales")}
-          className="bg-white p-5 rounded-2xl border border-slate-200 border-t-4 border-t-emerald-500 hover:border-emerald-300 hover:-translate-y-0.5 hover:shadow-md shadow-xs cursor-pointer transition-all space-y-2"
+          className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 border-t-4 border-t-emerald-500 hover:border-emerald-300 hover:-translate-y-0.5 hover:shadow-md active:scale-[0.98] shadow-xs cursor-pointer transition-all space-y-1.5 sm:space-y-2"
         >
-          <p className="text-xs font-semibold text-slate-500">Total Sales (Bikri)</p>
-          <p className="text-2xl sm:text-3xl font-extrabold text-slate-950 tracking-tight tabular-nums truncate">
+          <p className="text-[11px] sm:text-xs font-semibold text-slate-500 truncate">Total Sales (Bikri)</p>
+          <p className="text-lg sm:text-3xl font-extrabold text-slate-950 tracking-tight tabular-nums truncate">
             ₹{totalKamaiInr.toLocaleString("en-IN")}
           </p>
-          <p className="text-xs text-emerald-700 font-semibold flex items-center justify-between">
-            <span>{totalBillsCount} Bills ({collectionPct}% Jama)</span>
-            <ArrowRight className="w-3.5 h-3.5" />
+          <p className="text-[10.5px] sm:text-xs text-emerald-700 font-semibold flex items-center justify-between gap-1">
+            <span className="truncate">{totalBillsCount} Bills ({collectionPct}%)</span>
+            <ArrowRight className="w-3.5 h-3.5 shrink-0" />
           </p>
         </div>
 
@@ -464,15 +465,15 @@ export const SmallBusinessOverview: React.FC<SmallBusinessOverviewProps> = ({
             setSalesTab("customers");
             setActiveView("sales");
           }}
-          className="bg-white p-5 rounded-2xl border border-slate-200 border-t-4 border-t-amber-500 hover:border-amber-300 hover:-translate-y-0.5 hover:shadow-md shadow-xs cursor-pointer transition-all space-y-2"
+          className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 border-t-4 border-t-amber-500 hover:border-amber-300 hover:-translate-y-0.5 hover:shadow-md active:scale-[0.98] shadow-xs cursor-pointer transition-all space-y-1.5 sm:space-y-2"
         >
-          <p className="text-xs font-semibold text-slate-500">To Collect (Udhar Lena)</p>
-          <p className="text-2xl sm:text-3xl font-extrabold text-amber-700 tracking-tight tabular-nums truncate">
+          <p className="text-[11px] sm:text-xs font-semibold text-slate-500 truncate">To Collect (Udhar)</p>
+          <p className="text-lg sm:text-3xl font-extrabold text-amber-700 tracking-tight tabular-nums truncate">
             ₹{totalReceivableInr.toLocaleString("en-IN")}
           </p>
-          <div className="flex items-center justify-between gap-2">
-            <p className="text-xs text-slate-500 font-medium truncate tabular-nums">
-              To Pay (Dena): ₹{totalCreditorsPayablesInr.toLocaleString("en-IN")}
+          <div className="flex items-center justify-between gap-1">
+            <p className="text-[10.5px] sm:text-xs text-slate-500 font-medium truncate tabular-nums">
+              Pay: ₹{totalCreditorsPayablesInr.toLocaleString("en-IN")}
             </p>
             {totalReceivableInr > 0 && onOpenReceiveCustomerPayment && (
               <button
@@ -481,9 +482,9 @@ export const SmallBusinessOverview: React.FC<SmallBusinessOverviewProps> = ({
                   e.stopPropagation();
                   onOpenReceiveCustomerPayment();
                 }}
-                className="shrink-0 px-2 py-0.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-700 text-[10px] font-extrabold transition"
+                className="shrink-0 px-1.5 sm:px-2 py-0.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-700 text-[10px] font-extrabold transition"
               >
-                + Collect
+                + Jama
               </button>
             )}
           </div>
@@ -491,70 +492,68 @@ export const SmallBusinessOverview: React.FC<SmallBusinessOverviewProps> = ({
 
         <div
           onClick={() => setActiveView("inventory")}
-          className="bg-white p-5 rounded-2xl border border-slate-200 border-t-4 border-t-blue-500 hover:border-blue-300 hover:-translate-y-0.5 hover:shadow-md shadow-xs cursor-pointer transition-all space-y-2"
+          className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 border-t-4 border-t-blue-500 hover:border-blue-300 hover:-translate-y-0.5 hover:shadow-md active:scale-[0.98] shadow-xs cursor-pointer transition-all space-y-1.5 sm:space-y-2"
         >
-          <p className="text-xs font-semibold text-slate-500">
-            {isProductAccount ? "Stock Value (Godown Maal)" : "Site Materials Stock"}
+          <p className="text-[11px] sm:text-xs font-semibold text-slate-500 truncate">
+            {isProductAccount ? "Stock Value (Maal)" : "Site Stock Value"}
           </p>
-          <p className="text-2xl sm:text-3xl font-extrabold text-slate-950 tracking-tight tabular-nums truncate">
+          <p className="text-lg sm:text-3xl font-extrabold text-slate-950 tracking-tight tabular-nums truncate">
             ₹{totalInventoryValuationInr.toLocaleString("en-IN")}
           </p>
-          <p className={`text-xs font-semibold truncate ${outItems.length > 0 ? "text-red-600" : "text-slate-500"}`}>
-            {isProductAccount
-              ? `${data.inventory.length} Products Listed • ${lowItems.length} Low`
-              : `${data.inventory.length} Materials • ${lowItems.length} Low`}
+          <p className={`text-[10.5px] sm:text-xs font-semibold truncate ${outItems.length > 0 ? "text-red-600" : "text-slate-500"}`}>
+            {data.inventory.length} Items • {lowItems.length} Low
           </p>
         </div>
 
         <div
           onClick={() => setActiveView(pendingApprovalsCount > 0 ? "approvals" : "reports")}
-          className="bg-white p-5 rounded-2xl border border-slate-200 border-t-4 border-t-slate-800 hover:border-slate-300 hover:-translate-y-0.5 hover:shadow-md shadow-xs cursor-pointer transition-all space-y-2"
+          className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 border-t-4 border-t-slate-800 hover:border-slate-300 hover:-translate-y-0.5 hover:shadow-md active:scale-[0.98] shadow-xs cursor-pointer transition-all space-y-1.5 sm:space-y-2"
         >
-          <p className="text-xs font-semibold text-slate-500">Net Profit (Shudh Bachat)</p>
+          <p className="text-[11px] sm:text-xs font-semibold text-slate-500 truncate">Net Profit (Bachat)</p>
           <p
-            className={`text-2xl sm:text-3xl font-extrabold tracking-tight tabular-nums truncate ${
+            className={`text-lg sm:text-3xl font-extrabold tracking-tight tabular-nums truncate ${
               netSurplusInr >= 0 ? "text-emerald-700" : "text-rose-700"
             }`}
           >
             ₹{netSurplusInr.toLocaleString("en-IN")}
           </p>
-          <p className="text-xs text-slate-500 font-medium truncate">
+          <p className="text-[10.5px] sm:text-xs text-slate-500 font-medium truncate">
             {totalExpensesInr > 0
               ? `After ₹${totalExpensesInr.toLocaleString("en-IN")} Kharch`
               : staffTotal > 0
-                ? `${staffPresentCount}/${staffTotal} Staff Present (Hajri)`
-                : "Open Hisab Report →"}
+                ? `${staffPresentCount}/${staffTotal} Present`
+                : "Open Hisab →"}
           </p>
         </div>
       </div>
 
       {/* 4. FIVE CLEAN ACTION BUTTONS (SOFT ICONS, PLAIN LABELS) */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5 sm:gap-3">
         <button
           type="button"
           onClick={() => setModalOpen(isProductAccount ? "pos_bill" : "sale")}
-          className="p-4 rounded-2xl bg-white border border-slate-200 hover:border-emerald-300 hover:bg-emerald-50/30 transition text-left flex items-center gap-3.5 shadow-xs"
+          className="p-3 sm:p-4 rounded-2xl bg-white border border-slate-200 hover:border-emerald-300 hover:bg-emerald-50/30 active:scale-95 transition text-left flex items-center gap-2.5 sm:gap-3.5 shadow-xs"
         >
-          <div className="w-11 h-11 rounded-2xl bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
-            <Receipt className="w-5 h-5" />
+          <div className="w-9 h-9 sm:w-11 sm:h-11 rounded-xl sm:rounded-2xl bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
+            <Receipt className="w-4 h-4 sm:w-5 sm:h-5" />
           </div>
           <div className="min-w-0">
-            <p className="font-bold text-slate-900 text-sm truncate">Make Bill</p>
-            <p className="text-xs text-slate-500 truncate">Bill Banao</p>
+            <p className="font-bold text-slate-900 text-xs sm:text-sm truncate">Make Bill</p>
+            <p className="text-[10.5px] sm:text-xs text-slate-500 truncate">Bill Banao</p>
           </div>
         </button>
 
         <button
           type="button"
           onClick={() => setModalOpen("sale")}
-          className="p-4 rounded-2xl bg-white border border-slate-200 hover:border-amber-300 hover:bg-amber-50/30 transition text-left flex items-center gap-3.5 shadow-xs"
+          className="p-3 sm:p-4 rounded-2xl bg-white border border-slate-200 hover:border-amber-300 hover:bg-amber-50/30 active:scale-95 transition text-left flex items-center gap-2.5 sm:gap-3.5 shadow-xs"
         >
-          <div className="w-11 h-11 rounded-2xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
-            <Users className="w-5 h-5" />
+          <div className="w-9 h-9 sm:w-11 sm:h-11 rounded-xl sm:rounded-2xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+            <Users className="w-4 h-4 sm:w-5 sm:h-5" />
           </div>
           <div className="min-w-0">
-            <p className="font-bold text-slate-900 text-sm truncate">Add Credit</p>
-            <p className="text-xs text-slate-500 truncate">Udhar Likho</p>
+            <p className="font-bold text-slate-900 text-xs sm:text-sm truncate">Add Credit</p>
+            <p className="text-[10.5px] sm:text-xs text-slate-500 truncate">Udhar Likho</p>
           </div>
         </button>
 

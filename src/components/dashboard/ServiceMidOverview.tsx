@@ -205,7 +205,7 @@ export const ServiceMidOverview: React.FC<ServiceMidOverviewProps> = ({
   }
 
   return (
-    <div className="space-y-6 max-w-7xl mx-auto">
+    <div className="space-y-4 sm:space-y-6 max-w-7xl mx-auto">
       {/* First-Time Empty Workspace Quick Start */}
       {userRole === "owner" &&
         data.inventory.length === 0 &&
@@ -255,28 +255,28 @@ export const ServiceMidOverview: React.FC<ServiceMidOverviewProps> = ({
         </div>
       )}
 
-      {/* 1. CALM WELCOME HEADER & OBVIOUS PRIMARY ACTIONS */}
-      <div className="bg-white rounded-2xl border border-slate-200/90 p-5 sm:p-6 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div className="space-y-1">
-          <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-bold">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+      {/* 1. WELCOME HEADER & THUMB-FRIENDLY PRIMARY ACTIONS */}
+      <div className="bg-gradient-to-br from-slate-950 via-slate-900 to-slate-800 sm:bg-none sm:bg-white rounded-2xl border border-slate-800 sm:border-slate-200/90 p-4 sm:p-6 shadow-md sm:shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-3.5 sm:gap-4">
+        <div className="space-y-1.5 sm:space-y-1">
+          <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-emerald-500/20 border border-emerald-400/30 text-emerald-200 sm:bg-emerald-50 sm:border-emerald-200 sm:text-emerald-800 text-[10.5px] sm:text-[11px] font-bold">
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 sm:bg-emerald-500 animate-pulse" />
             <span>
-              {activeSites.length} Active {activeSites.length === 1 ? "Project" : "Projects"} • {presentTodayCount}/{data.staff.length} Team Present Today
+              {activeSites.length} Active {activeSites.length === 1 ? "Project" : "Projects"} • {presentTodayCount}/{data.staff.length} Present
             </span>
           </div>
-          <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-slate-950">
+          <h1 className="text-lg sm:text-2xl font-extrabold tracking-tight text-white sm:text-slate-950 leading-tight">
             {data.businessProfile?.companyName || "Your Business Home"}
           </h1>
-          <p className="text-xs sm:text-sm text-slate-500">
-            See project progress, money coming in and going out, and what needs your attention today.
+          <p className="text-[11.5px] sm:text-sm text-slate-300 sm:text-slate-500 leading-snug">
+            Track project progress, cash flow, and daily priorities in one tap.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={() => setModalOpen("site")}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-bold shadow-xs hover:bg-slate-800 active:scale-95 transition"
+            className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-white text-slate-950 sm:bg-slate-900 sm:text-white text-xs font-bold shadow-xs hover:bg-slate-100 sm:hover:bg-slate-800 active:scale-95 transition"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>Add Project</span>
@@ -284,54 +284,171 @@ export const ServiceMidOverview: React.FC<ServiceMidOverviewProps> = ({
           <button
             type="button"
             onClick={() => setModalOpen("sale")}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-bold shadow-xs hover:bg-emerald-700 active:scale-95 transition"
+            className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-emerald-500 sm:bg-emerald-600 text-white text-xs font-bold shadow-xs hover:bg-emerald-400 sm:hover:bg-emerald-700 active:scale-95 transition"
           >
             <Receipt className="w-3.5 h-3.5" />
-            <span>Bill a Client</span>
+            <span>Bill Client</span>
           </button>
           <button
             type="button"
             onClick={() => onOpenDprModal(sitesMissingDpr[0]?.id)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-blue-50 border border-blue-200 text-blue-900 text-xs font-bold hover:bg-blue-100 active:scale-95 transition"
+            className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-white/10 border border-white/15 text-white sm:bg-blue-50 sm:border-blue-200 sm:text-blue-900 text-xs font-bold hover:bg-white/20 sm:hover:bg-blue-100 active:scale-95 transition"
           >
-            <ClipboardList className="w-3.5 h-3.5 text-blue-600" />
-            <span>Update Daily Work</span>
+            <ClipboardList className="w-3.5 h-3.5 text-sky-300 sm:text-blue-600" />
+            <span>Update Work</span>
           </button>
           <button
             type="button"
             onClick={() => setModalOpen("purchase")}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-white border border-slate-200 text-slate-700 text-xs font-semibold hover:bg-slate-50 active:scale-95 transition"
+            className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-white/10 border border-white/15 text-slate-100 sm:bg-white sm:border-slate-200 sm:text-slate-700 text-xs font-semibold hover:bg-white/20 sm:hover:bg-slate-50 active:scale-95 transition"
           >
-            <ShoppingCart className="w-3.5 h-3.5 text-slate-500" />
-            <span>Record Purchase</span>
+            <ShoppingCart className="w-3.5 h-3.5 text-slate-300 sm:text-slate-500" />
+            <span>Purchase</span>
           </button>
         </div>
       </div>
 
-      {/* 2. TODAY'S SIMPLE CHECKLIST (ONLY WHAT NEEDS ATTENTION) */}
-      <div className="bg-white rounded-2xl border border-slate-200/90 p-4 sm:p-5 shadow-xs space-y-3">
+      {/* 2. FOUR KEY NUMBERS — 2×2 COMPACT GRID ON MOBILE */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
+        <div
+          onClick={() => {
+            setSalesTab("invoices");
+            setActiveView("sales");
+          }}
+          className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200/90 shadow-xs cursor-pointer hover:border-emerald-300 hover:shadow-md active:scale-[0.98] transition space-y-1.5 sm:space-y-2.5"
+        >
+          <div className="flex items-center justify-between gap-1">
+            <span className="text-[11px] sm:text-xs font-semibold text-slate-500 truncate">
+              <span className="sm:hidden">Billed</span>
+              <span className="hidden sm:inline">Money Billed to Clients</span>
+            </span>
+            <span className="text-[10px] sm:text-[11px] font-bold text-emerald-700 bg-emerald-50 px-1.5 sm:px-2 py-0.5 rounded-full shrink-0">
+              {collectionPct}%
+              <span className="hidden sm:inline"> Collected</span>
+            </span>
+          </div>
+          <p className="text-lg sm:text-2xl font-extrabold text-slate-950 tabular-nums leading-tight">
+            <span className="sm:hidden">{formatCompact(totalSalesInr)}</span>
+            <span className="hidden sm:inline">₹{totalSalesInr.toLocaleString("en-IN")}</span>
+          </p>
+          <p className="text-[10.5px] sm:text-xs text-slate-500 truncate">
+            Due: <b className="text-amber-700">{formatCompact(totalDebtorsReceivablesInr)}</b>
+            {unreleasedRetentionInr > 0 ? (
+              <span className="hidden sm:inline"> • Holdback: {formatCompact(unreleasedRetentionInr)}</span>
+            ) : null}
+          </p>
+        </div>
+
+        <div
+          onClick={() => setActiveView("purchases")}
+          className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200/90 shadow-xs cursor-pointer hover:border-blue-300 hover:shadow-md active:scale-[0.98] transition space-y-1.5 sm:space-y-2.5"
+        >
+          <div className="flex items-center justify-between gap-1">
+            <span className="text-[11px] sm:text-xs font-semibold text-slate-500 truncate">
+              <span className="sm:hidden">Spent</span>
+              <span className="hidden sm:inline">Total Spent &amp; Purchases</span>
+            </span>
+            <div className="w-6 h-6 sm:w-auto sm:h-auto rounded-lg bg-blue-50 sm:bg-transparent flex items-center justify-center shrink-0">
+              <ShoppingCart className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-blue-600" />
+            </div>
+          </div>
+          <p className="text-lg sm:text-2xl font-extrabold text-slate-950 tabular-nums leading-tight">
+            <span className="sm:hidden">{formatCompact(totalPurchasesInr + totalExpensesInr)}</span>
+            <span className="hidden sm:inline">₹{(totalPurchasesInr + totalExpensesInr).toLocaleString("en-IN")}</span>
+          </p>
+          <p className="text-[10.5px] sm:text-xs text-slate-500 truncate">
+            Payable: <b className="text-slate-800">{formatCompact(totalCreditorsPayablesInr)}</b>
+          </p>
+        </div>
+
+        <div
+          onClick={() => setActiveView("reports")}
+          className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200/90 shadow-xs cursor-pointer hover:border-slate-300 hover:shadow-md active:scale-[0.98] transition space-y-1.5 sm:space-y-2.5"
+        >
+          <div className="flex items-center justify-between gap-1">
+            <span className="text-[11px] sm:text-xs font-semibold text-slate-500 truncate">
+              <span className="sm:hidden">Net Profit</span>
+              <span className="hidden sm:inline">Net Business Profit</span>
+            </span>
+            <div className={`w-6 h-6 sm:w-auto sm:h-auto rounded-lg sm:bg-transparent flex items-center justify-center shrink-0 ${grossProfitInr >= 0 ? "bg-emerald-50" : "bg-red-50"}`}>
+              {grossProfitInr >= 0 ? (
+                <TrendingUp className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-emerald-600" />
+              ) : (
+                <TrendingDown className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-red-600" />
+              )}
+            </div>
+          </div>
+          <p
+            className={`text-lg sm:text-2xl font-extrabold tabular-nums leading-tight ${
+              grossProfitInr >= 0 ? "text-emerald-700" : "text-red-700"
+            }`}
+          >
+            <span className="sm:hidden">{formatCompact(grossProfitInr)}</span>
+            <span className="hidden sm:inline">
+              {grossProfitInr < 0 ? "-" : ""}₹{Math.abs(grossProfitInr).toLocaleString("en-IN")}
+            </span>
+          </p>
+          <p className="text-[10.5px] sm:text-xs text-slate-500 truncate">
+            <span className="sm:hidden">Billed minus costs</span>
+            <span className="hidden sm:inline">Total billed minus all material bills &amp; expenses</span>
+          </p>
+        </div>
+
+        <div
+          onClick={() => setActiveView("staff")}
+          className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200/90 shadow-xs cursor-pointer hover:border-indigo-300 hover:shadow-md active:scale-[0.98] transition space-y-1.5 sm:space-y-2.5"
+        >
+          <div className="flex items-center justify-between gap-1">
+            <span className="text-[11px] sm:text-xs font-semibold text-slate-500 truncate">
+              <span className="sm:hidden">Team Duty</span>
+              <span className="hidden sm:inline">Team On Duty Today</span>
+            </span>
+            <div className="w-6 h-6 sm:w-auto sm:h-auto rounded-lg bg-indigo-50 sm:bg-transparent flex items-center justify-center shrink-0">
+              <Users className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-indigo-600" />
+            </div>
+          </div>
+          <p className="text-lg sm:text-2xl font-extrabold text-slate-950 tabular-nums leading-tight">
+            {presentTodayCount}{" "}
+            <span className="text-xs sm:text-sm font-semibold text-slate-400">
+              / {data.staff.length}
+              <span className="hidden sm:inline"> people</span>
+            </span>
+          </p>
+          <p className="text-[10.5px] sm:text-xs text-slate-500 truncate">
+            <span className="sm:hidden">Tap for attendance</span>
+            <span className="hidden sm:inline">Tap here to mark daily attendance &amp; salaries</span>
+          </p>
+        </div>
+      </div>
+
+      {/* 3. TODAY'S PRIORITY ALERTS — SWIPEABLE CARDS ON MOBILE */}
+      <div className="bg-white rounded-2xl border border-slate-200/90 p-3.5 sm:p-5 shadow-xs space-y-2.5 sm:space-y-3">
         <div className="flex items-center justify-between gap-2">
-          <h2 className="text-xs font-extrabold text-slate-900 uppercase tracking-wider flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-            <span>What Needs Your Attention Today</span>
+          <h2 className="text-[11px] sm:text-xs font-extrabold text-slate-900 uppercase tracking-wider flex items-center gap-1.5 sm:gap-2">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            <span>
+              <span className="sm:hidden">Today&apos;s Priorities ({attentionItems.length})</span>
+              <span className="hidden sm:inline">What Needs Your Attention Today</span>
+            </span>
           </h2>
           <button
             type="button"
             onClick={() => setActiveView("reports")}
-            className="text-xs font-bold text-slate-600 hover:text-slate-950 inline-flex items-center gap-1"
+            className="text-[11px] sm:text-xs font-bold text-slate-600 hover:text-slate-950 inline-flex items-center gap-1 shrink-0"
           >
             <BarChart3 className="w-3.5 h-3.5 text-emerald-600" />
-            <span>Open Profit &amp; Tax Report →</span>
+            <span className="sm:hidden">Reports →</span>
+            <span className="hidden sm:inline">Open Profit &amp; Tax Report →</span>
           </button>
         </div>
 
         {attentionItems.length === 0 ? (
-          <div className="p-4 rounded-xl bg-emerald-50/70 border border-emerald-200 text-xs text-emerald-900 font-semibold flex items-center gap-2.5">
+          <div className="p-3.5 sm:p-4 rounded-xl bg-emerald-50/70 border border-emerald-200 text-xs text-emerald-900 font-semibold flex items-center gap-2.5">
             <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-            <span>Everything is up to date today! No missing site reports, pending approvals, or urgent collections.</span>
+            <span>All caught up today! No missing site reports, pending approvals, or urgent collections.</span>
           </div>
         ) : (
-          <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="flex overflow-x-auto no-scrollbar snap-x snap-mandatory gap-2.5 pb-1 sm:pb-0 sm:grid sm:grid-cols-2 lg:grid-cols-4 sm:gap-3">
             {attentionItems.map((item) => {
               const badgeStyles =
                 item.tone === "amber"
@@ -352,7 +469,7 @@ export const ServiceMidOverview: React.FC<ServiceMidOverviewProps> = ({
               return (
                 <div
                   key={item.key}
-                  className={`p-3.5 rounded-xl border flex flex-col justify-between gap-2.5 text-xs ${badgeStyles}`}
+                  className={`w-[78vw] max-w-[280px] shrink-0 snap-start sm:w-auto sm:max-w-none p-3.5 rounded-xl border flex flex-col justify-between gap-2.5 text-xs ${badgeStyles}`}
                 >
                   <div>
                     <p className="font-extrabold leading-snug">{item.title}</p>
@@ -361,7 +478,7 @@ export const ServiceMidOverview: React.FC<ServiceMidOverviewProps> = ({
                   <button
                     type="button"
                     onClick={item.onClick}
-                    className={`w-fit px-3 py-1.5 rounded-lg text-[11px] font-bold transition shadow-2xs ${btnStyles}`}
+                    className={`w-fit px-3 py-1.5 rounded-lg text-[11px] font-bold transition shadow-2xs active:scale-95 ${btnStyles}`}
                   >
                     {item.ctaLabel} →
                   </button>
@@ -372,91 +489,10 @@ export const ServiceMidOverview: React.FC<ServiceMidOverviewProps> = ({
         )}
       </div>
 
-      {/* 3. FOUR SIMPLE NUMBERS THAT EXPLAIN YOUR BUSINESS */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div
-          onClick={() => {
-            setSalesTab("invoices");
-            setActiveView("sales");
-          }}
-          className="bg-white p-5 rounded-2xl border border-slate-200/90 shadow-xs cursor-pointer hover:border-emerald-300 hover:shadow-md transition space-y-2.5"
-        >
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-slate-500">Money Billed to Clients</span>
-            <span className="text-[11px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full">
-              {collectionPct}% Collected
-            </span>
-          </div>
-          <p className="text-2xl font-extrabold text-slate-950 tabular-nums">
-            ₹{totalSalesInr.toLocaleString("en-IN")}
-          </p>
-          <p className="text-xs text-slate-500">
-            Waiting to collect: <b className="text-amber-700">₹{totalDebtorsReceivablesInr.toLocaleString("en-IN")}</b>
-            {unreleasedRetentionInr > 0 ? ` • Holdback: ${formatCompact(unreleasedRetentionInr)}` : ""}
-          </p>
-        </div>
-
-        <div
-          onClick={() => setActiveView("purchases")}
-          className="bg-white p-5 rounded-2xl border border-slate-200/90 shadow-xs cursor-pointer hover:border-blue-300 hover:shadow-md transition space-y-2.5"
-        >
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-slate-500">Total Spent &amp; Purchases</span>
-            <ShoppingCart className="w-4 h-4 text-blue-600" />
-          </div>
-          <p className="text-2xl font-extrabold text-slate-950 tabular-nums">
-            ₹{(totalPurchasesInr + totalExpensesInr).toLocaleString("en-IN")}
-          </p>
-          <p className="text-xs text-slate-500">
-            Still to pay suppliers: <b className="text-slate-800">₹{totalCreditorsPayablesInr.toLocaleString("en-IN")}</b>
-          </p>
-        </div>
-
-        <div
-          onClick={() => setActiveView("reports")}
-          className="bg-white p-5 rounded-2xl border border-slate-200/90 shadow-xs cursor-pointer hover:border-slate-300 hover:shadow-md transition space-y-2.5"
-        >
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-slate-500">Net Business Profit</span>
-            {grossProfitInr >= 0 ? (
-              <TrendingUp className="w-4 h-4 text-emerald-600" />
-            ) : (
-              <TrendingDown className="w-4 h-4 text-red-600" />
-            )}
-          </div>
-          <p
-            className={`text-2xl font-extrabold tabular-nums ${
-              grossProfitInr >= 0 ? "text-emerald-700" : "text-red-700"
-            }`}
-          >
-            {grossProfitInr < 0 ? "-" : ""}₹{Math.abs(grossProfitInr).toLocaleString("en-IN")}
-          </p>
-          <p className="text-xs text-slate-500">
-            Total billed minus all material bills &amp; expenses
-          </p>
-        </div>
-
-        <div
-          onClick={() => setActiveView("staff")}
-          className="bg-white p-5 rounded-2xl border border-slate-200/90 shadow-xs cursor-pointer hover:border-indigo-300 hover:shadow-md transition space-y-2.5"
-        >
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-slate-500">Team On Duty Today</span>
-            <Users className="w-4 h-4 text-indigo-600" />
-          </div>
-          <p className="text-2xl font-extrabold text-slate-950 tabular-nums">
-            {presentTodayCount} <span className="text-sm font-semibold text-slate-400">/ {data.staff.length} people</span>
-          </p>
-          <p className="text-xs text-slate-500">
-            Tap here to mark daily attendance &amp; salaries
-          </p>
-        </div>
-      </div>
-
       {/* 4. MAIN WORKSPACE: YOUR PROJECTS (LEFT) + INBOX & WHATSAPP (RIGHT) */}
-      <div className="grid lg:grid-cols-12 gap-5 items-start">
+      <div className="grid lg:grid-cols-12 gap-4 sm:gap-5 items-start">
         {/* LEFT 8 COLS: PROJECTS IN PLAIN LANGUAGE */}
-        <div className="lg:col-span-8 bg-white rounded-2xl border border-slate-200/90 p-5 sm:p-6 shadow-xs space-y-4">
+        <div className="lg:col-span-8 bg-white rounded-2xl border border-slate-200/90 p-3.5 sm:p-6 shadow-xs space-y-3.5 sm:space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-base font-extrabold text-slate-950 flex items-center gap-2">
@@ -573,23 +609,23 @@ export const ServiceMidOverview: React.FC<ServiceMidOverviewProps> = ({
                       </div>
                     </div>
 
-                    <div className="pt-2.5 border-t border-slate-200/70 flex flex-wrap items-center justify-between gap-2 text-xs">
-                      <span className="text-[11px] text-slate-500">
+                    <div className="pt-2.5 border-t border-slate-200/70 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                      <span className="text-[11px] text-slate-500 truncate">
                         Lead: <b className="text-slate-800">{site.managerName}</b>
                         {siteStaffList.length > 0 && ` (${sitePresent}/${siteStaffList.length} today)`}
                       </span>
-                      <div className="flex items-center gap-1.5 font-bold text-[11px]">
+                      <div className="grid grid-cols-3 sm:flex items-center gap-1.5 font-bold text-[11px]">
                         <button
                           type="button"
                           onClick={() => onOpenDprModal(site.id)}
-                          className="px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-slate-800 hover:bg-slate-100 transition"
+                          className="py-2 sm:py-1.5 px-2.5 rounded-xl sm:rounded-lg bg-white border border-slate-200 text-slate-800 hover:bg-slate-100 active:scale-95 transition text-center"
                         >
-                          Update Work
+                          Update
                         </button>
                         <button
                           type="button"
                           onClick={() => onOpenSaleForSite(site)}
-                          className="px-2.5 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 hover:bg-emerald-100 transition"
+                          className="py-2 sm:py-1.5 px-2.5 rounded-xl sm:rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 hover:bg-emerald-100 active:scale-95 transition text-center"
                         >
                           + Bill
                         </button>
@@ -600,7 +636,7 @@ export const ServiceMidOverview: React.FC<ServiceMidOverviewProps> = ({
                             setActiveView("sites");
                             showToast(`Opened "${site.name}"`);
                           }}
-                          className="px-2.5 py-1.5 rounded-lg bg-slate-900 text-white hover:bg-slate-800 transition"
+                          className="py-2 sm:py-1.5 px-2.5 rounded-xl sm:rounded-lg bg-slate-900 text-white hover:bg-slate-800 active:scale-95 transition text-center"
                         >
                           Details →
                         </button>
@@ -616,7 +652,7 @@ export const ServiceMidOverview: React.FC<ServiceMidOverviewProps> = ({
         {/* RIGHT 4 COLS: TEAM APPROVALS, MONEY TO COLLECT & WHATSAPP */}
         <div className="lg:col-span-4 space-y-5">
           {/* Waiting for Your Approval */}
-          <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-xs space-y-3.5">
+          <div className="bg-white rounded-2xl border border-slate-200/90 p-4 sm:p-5 shadow-xs space-y-3">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
                 <ShieldAlert className="w-4 h-4 text-amber-600" />
@@ -687,26 +723,26 @@ export const ServiceMidOverview: React.FC<ServiceMidOverviewProps> = ({
           </div>
 
           {/* Money to Collect / Active Bids */}
-          <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-xs space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1 rounded-xl bg-slate-100 p-1 text-[11px] font-bold">
+          <div className="bg-white rounded-2xl border border-slate-200/90 p-4 sm:p-5 shadow-xs space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1 rounded-xl bg-slate-100 p-1 text-[11px] font-bold flex-1 sm:flex-none">
                 <button
                   type="button"
                   onClick={() => setWatchlistTab("receivables")}
-                  className={`px-2.5 py-1 rounded-lg transition ${
+                  className={`flex-1 sm:flex-none px-2.5 py-1.5 sm:py-1 rounded-lg transition text-center ${
                     watchlistTab === "receivables" ? "bg-white text-slate-950 shadow-2xs" : "text-slate-600"
                   }`}
                 >
-                  Unpaid Bills ({unpaidInvoices.length})
+                  Unpaid ({unpaidInvoices.length})
                 </button>
                 <button
                   type="button"
                   onClick={() => setWatchlistTab("tenders")}
-                  className={`px-2.5 py-1 rounded-lg transition ${
+                  className={`flex-1 sm:flex-none px-2.5 py-1.5 sm:py-1 rounded-lg transition text-center ${
                     watchlistTab === "tenders" ? "bg-white text-slate-950 shadow-2xs" : "text-slate-600"
                   }`}
                 >
-                  Open Bids ({openTenders.length})
+                  Bids ({openTenders.length})
                 </button>
               </div>
               <button
@@ -834,7 +870,7 @@ export const ServiceMidOverview: React.FC<ServiceMidOverviewProps> = ({
       />
 
       {/* 6. OPTIONAL SMART BUSINESS ASSISTANT */}
-      <div className="bg-slate-900 rounded-2xl border border-slate-800 p-5 text-white shadow-sm">
+      <div className="bg-slate-900 rounded-2xl border border-slate-800 p-4 sm:p-5 text-white shadow-sm">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="space-y-1">
             <h2 className="text-sm sm:text-base font-extrabold flex items-center gap-2">
