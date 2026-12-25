@@ -5,7 +5,7 @@ import { getSessionFromRequest } from "@/lib/auth";
 import { sql } from "@/lib/db";
 
 export interface AgentMutation {
-  action: "add_inventory" | "add_sale" | "add_purchase" | "add_expense" | "mark_attendance" | "none";
+  action: "add_inventory" | "add_sale" | "add_purchase" | "add_expense" | "add_staff_payment" | "mark_attendance" | "none";
   itemName?: string;
   quantity?: number;
   unit?: string;
@@ -14,6 +14,9 @@ export interface AgentMutation {
   amount?: number;
   itemsSummary?: string;
   staffName?: string;
+  paymentType?: "salary" | "kharch" | "overtime";
+  paymentMode?: "CASH" | "UPI" | "BANK";
+  paymentDate?: string;
   attendanceStatus?: "present" | "half_day" | "absent";
 }
 
@@ -80,11 +83,12 @@ If the Owner asks to perform a Business Management Application operation, classi
 - "add_inventory" (fill itemName, quantity [positive for inward, negative for outward/used/deduct], unit, unitCost)
 - "add_sale" (fill partyName, amount, itemsSummary)
 - "add_purchase" (fill partyName, amount, itemsSummary)
-- "add_expense" (fill category, amount, description)
+- "add_staff_payment" (when paying employee salary, advance, kharch/kharchi, or overtime; fill staffName, paymentType: "salary"|"kharch"|"overtime", amount, paymentMode: "CASH"|"UPI"|"BANK", paymentDate: "YYYY-MM-DD" if mentioned)
+- "add_expense" (ONLY for non-employee shop/site expenses; fill category, amount, description)
 - "mark_attendance" (fill staffName [or "ALL" for all staff], attendanceStatus: "present"|"half_day"|"absent")
 - "none" (for questions, business summaries, attendance/stock reports, or greetings; if the Owner writes in Hinglish or asks for Hinglish, reply clearly in natural Hinglish with live figures)
 
-Return JSON: { "action": "...", "itemName": "...", "quantity": 0, "unit": "...", "unitCost": 0, "partyName": "...", "amount": 0, "itemsSummary": "...", "staffName": "...", "attendanceStatus": "present", "replyMessage": "..." }`;
+Return JSON: { "action": "...", "itemName": "...", "quantity": 0, "unit": "...", "unitCost": 0, "partyName": "...", "amount": 0, "itemsSummary": "...", "staffName": "...", "paymentType": "salary", "paymentMode": "CASH", "paymentDate": "YYYY-MM-DD", "attendanceStatus": "present", "replyMessage": "..." }`;
 
     const ai = await generateGeminiJson<AgentResponseShape>(prompt);
     const reply = ai.replyMessage || ai.replyText || "Message processed by Dammerz WhatsApp AI Agent.";
@@ -99,6 +103,9 @@ Return JSON: { "action": "...", "itemName": "...", "quantity": 0, "unit": "...",
       amount: ai.amount,
       itemsSummary: ai.itemsSummary,
       staffName: ai.staffName,
+      paymentType: ai.paymentType,
+      paymentMode: ai.paymentMode,
+      paymentDate: ai.paymentDate,
       attendanceStatus: ai.attendanceStatus,
     };
 

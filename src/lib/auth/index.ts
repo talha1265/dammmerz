@@ -7,9 +7,23 @@ const SESSION_SECRET =
   process.env.NEXTAUTH_SECRET ||
   "dammerz_dev_local_hmac_secret_2026";
 
+let warnedMissingAuthSecret = false;
+function assertAuthSecretConfigured() {
+  if (
+    !warnedMissingAuthSecret &&
+    process.env.NODE_ENV === "production" &&
+    !process.env.AUTH_SECRET &&
+    !process.env.NEXTAUTH_SECRET
+  ) {
+    warnedMissingAuthSecret = true;
+    console.error("[SECURITY WARNING] AUTH_SECRET is not set in production environment.");
+  }
+}
+
 export const SESSION_COOKIE_NAME = "dammerz_session";
 
 function signWithDomain(domain: string, dataB64: string): string {
+  assertAuthSecretConfigured();
   return crypto.createHmac("sha256", SESSION_SECRET).update(`${domain}:${dataB64}`).digest("base64url");
 }
 

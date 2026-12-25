@@ -12,7 +12,7 @@ import {
   Volume2,
   X,
 } from "lucide-react";
-import { MockState, getBranchMeta } from "@/lib/data/mock-db";
+import { MockState, getBranchMeta, getShopSaleCreditDue } from "@/lib/data/mock-db";
 import { DashboardAnalyticsCharts } from "@/components/dashboard/DashboardAnalyticsCharts";
 import { MidServiceReportsViewProps } from "@/components/dashboard/MidServiceReportsView";
 import { ModernSelect } from "@/components/ui/select";
@@ -64,7 +64,7 @@ export const SimpleAndProductReportsView: React.FC<SimpleAndProductReportsViewPr
   const productBranches = rawData.shops || [];
   const posTotalInr = (data.shopSales || []).reduce((acc, s) => acc + s.totalAmount, 0);
   const posCreditTotal = isProductAccount
-    ? (data.shopSales || []).filter((b) => b.paymentMode === "CREDIT").reduce((acc, b) => acc + b.totalAmount, 0)
+    ? (data.shopSales || []).reduce((acc, b) => acc + getShopSaleCreditDue(b), 0)
     : 0;
   const combinedReceivablesInr = totalDebtorsReceivablesInr + posCreditTotal;
   const combinedSalesInr = isProductAccount ? totalSalesInr + posTotalInr : totalSalesInr;

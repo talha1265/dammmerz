@@ -21,7 +21,7 @@ import {
   Wallet,
   X,
 } from "lucide-react";
-import { MockState, UserRole } from "@/lib/data/mock-db";
+import { MockState, UserRole, buildStaffPaymentLedger } from "@/lib/data/mock-db";
 import { DashboardModalKey } from "@/components/dashboard/DashboardModals";
 import { ModernSelect } from "@/components/ui/select";
 
@@ -37,6 +37,9 @@ export interface StaffAttendanceSummary {
   pfDeduction: number;
   advancePaid: number;
   netPayable: number;
+  salaryPaid?: number;
+  balanceDue?: number;
+  advanceRecoveryDue?: number;
 }
 
 export interface MidAttendanceViewProps {
@@ -61,6 +64,17 @@ export interface MidAttendanceViewProps {
   handleFillUnmarkedMonthPresent: (staffId: number, yearMonth: string) => void;
   handleAddStaffAdvance: (staffId: number, delta: number, reset?: boolean) => void;
   handleAddStaffOvertime: (staffId: number, delta: number, reset?: boolean) => void;
+  handleRecordStaffPayment?: (
+    staffId: number,
+    payload: {
+      type: "salary" | "kharch" | "overtime";
+      amount: number;
+      paymentMode: "CASH" | "UPI" | "BANK";
+      note?: string;
+      date?: string;
+    }
+  ) => void;
+  handleDeleteStaffPayment?: (staffId: number, paymentId: number) => void;
   handleDeleteStaff: (staffId: number, staffName: string) => void;
   exportStaffCSV: (yearMonth?: string) => void;
   setSelectedStaffForPayslip: React.Dispatch<React.SetStateAction<MockState["staff"][0] | null>>;
@@ -284,6 +298,8 @@ export const MidAttendanceView: React.FC<MidAttendanceViewProps> = ({
   handleFillUnmarkedMonthPresent,
   handleAddStaffAdvance,
   handleAddStaffOvertime,
+  handleRecordStaffPayment,
+  handleDeleteStaffPayment,
   handleDeleteStaff,
   exportStaffCSV,
   setSelectedStaffForPayslip,
@@ -299,6 +315,11 @@ export const MidAttendanceView: React.FC<MidAttendanceViewProps> = ({
   const [drawerStaffId, setDrawerStaffId] = useState<number | null>(null);
   const [otInput, setOtInput] = useState("");
   const [advInput, setAdvInput] = useState("");
+  const [payType, setPayType] = useState<"salary" | "kharch" | "overtime">("salary");
+  const [payMode, setPayMode] = useState<"CASH" | "UPI" | "BANK">("CASH");
+  const [payAmount, setPayAmount] = useState("");
+  const [payNote, setPayNote] = useState("");
+  const [payDate, setPayDate] = useState(todayIsoDate);
 
   const yesterdayIsoDate = useMemo(() => shiftIsoDate(todayIsoDate, -1, todayIsoDate), [todayIsoDate]);
   const selectedDateLabel = useMemo(
@@ -400,6 +421,9 @@ export const MidAttendanceView: React.FC<MidAttendanceViewProps> = ({
     let totalOvertime = 0;
     let totalPf = 0;
     let totalAdv = 0;
+    let totalPaid = 0;
+    let totalDueLeft = 0;
+    let totalAdvRecovery = 0;
     let totalNetPay = 0;
 
     for (const st of staffList) {
@@ -413,11 +437,16 @@ export const MidAttendanceView: React.FC<MidAttendanceViewProps> = ({
       else dailyAndCrewCount += 1;
 
       const s = getStaffAttendanceSummary(st, selectedMonth);
+      const paid = st.salaryPaid || 0;
+      const rawBal = s.earnedSalary - s.pfDeduction - s.advancePaid - paid;
       totalEffectiveDays += s.effectiveDays;
       totalGross += s.earnedSalary;
       totalOvertime += s.overtimePay;
       totalPf += s.pfDeduction;
       totalAdv += s.advancePaid;
+      totalPaid += paid;
+      totalDueLeft += Math.max(0, rawBal);
+      totalAdvRecovery += Math.max(0, -rawBal);
       totalNetPay += s.netPayable;
     }
 
@@ -437,6 +466,9 @@ export const MidAttendanceView: React.FC<MidAttendanceViewProps> = ({
       totalOvertime,
       totalPf,
       totalAdv,
+      totalPaid,
+      totalDueLeft,
+      totalAdvRecovery,
       totalNetPay,
     };
   }, [staffList, selectedDate, selectedMonth, getStaffDayStatusForDate, getStaffAttendanceSummary]);
@@ -461,6 +493,9 @@ export const MidAttendanceView: React.FC<MidAttendanceViewProps> = ({
     setDrawerStaffId(staffId);
     setOtInput("");
     setAdvInput("");
+    setPayAmount("");
+    setPayNote("");
+    setPayDate(todayIsoDate);
   };
 
   const hasActiveFilters =
@@ -491,15 +526,17 @@ export const MidAttendanceView: React.FC<MidAttendanceViewProps> = ({
   }, [viewMode, activeMonthMeta.daysInMonth, selectedMonth, filteredStaff, getStaffDayStatusForDate]);
 
   const matrixTotals = useMemo(() => {
-    if (viewMode !== "matrix") return { days: 0, net: 0 };
+    if (viewMode !== "matrix") return { days: 0, net: 0, advRec: 0 };
     return filteredStaff.reduce(
       (acc, st) => {
         const s = getStaffAttendanceSummary(st, selectedMonth);
+        const rawBal = s.earnedSalary - s.pfDeduction - s.advancePaid - (st.salaryPaid || 0);
         acc.days += s.effectiveDays;
-        acc.net += s.netPayable;
+        acc.net += Math.max(0, rawBal);
+        acc.advRec += Math.max(0, -rawBal);
         return acc;
       },
-      { days: 0, net: 0 }
+      { days: 0, net: 0, advRec: 0 }
     );
   }, [viewMode, filteredStaff, selectedMonth, getStaffAttendanceSummary]);
 
@@ -634,31 +671,45 @@ export const MidAttendanceView: React.FC<MidAttendanceViewProps> = ({
                 </span>
                 <Clock className="w-3.5 h-3.5 text-blue-500" />
               </div>
-              <div className="flex items-baseline gap-3 mt-1 flex-wrap">
+              <div className="flex items-baseline gap-2.5 mt-1 flex-wrap">
                 <span className="text-sm font-extrabold text-blue-700 tabular-nums">
                   +₹{stats.totalOvertime.toLocaleString("en-IN")} <span className="text-[10px] font-semibold">OT</span>
                 </span>
                 <span className="text-sm font-extrabold text-amber-700 tabular-nums">
-                  -₹{stats.totalAdv.toLocaleString("en-IN")} <span className="text-[10px] font-semibold">Adv</span>
+                  -₹{stats.totalAdv.toLocaleString("en-IN")} <span className="text-[10px] font-semibold">Kharch</span>
+                </span>
+                <span className="text-sm font-extrabold text-emerald-700 tabular-nums">
+                  -₹{stats.totalPaid.toLocaleString("en-IN")} <span className="text-[10px] font-semibold">Paid</span>
                 </span>
               </div>
               <p className="text-[11px] text-slate-500 mt-1 truncate">
-                Click any staff member to adjust OT or Advance
+                Click any staff member for date-wise ledger &amp; pay
               </p>
             </div>
 
             <div className="bg-white p-4 rounded-2xl border border-slate-200/90 shadow-xs flex flex-col justify-between">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[11px] font-semibold text-slate-500">
-                  Net Payroll ({selectedMonthLabel})
+                  {stats.totalDueLeft === 0 && stats.totalAdvRecovery > 0
+                    ? `Adv Left (${selectedMonthLabel})`
+                    : `Balance Left (${selectedMonthLabel})`}
                 </span>
                 <Wallet className="w-3.5 h-3.5 text-emerald-600" />
               </div>
-              <p className="text-xl font-extrabold text-emerald-700 mt-1 tabular-nums">
-                ₹{stats.totalNetPay.toLocaleString("en-IN")}
-              </p>
+              {stats.totalDueLeft === 0 && stats.totalAdvRecovery > 0 ? (
+                <p className="text-xl font-extrabold text-amber-700 mt-1 tabular-nums">
+                  ₹{stats.totalAdvRecovery.toLocaleString("en-IN")}
+                </p>
+              ) : (
+                <p className="text-xl font-extrabold text-emerald-700 mt-1 tabular-nums">
+                  ₹{stats.totalDueLeft.toLocaleString("en-IN")}
+                </p>
+              )}
               <p className="text-[11px] text-slate-500 mt-1 truncate">
-                Gross ₹{stats.totalGross.toLocaleString("en-IN")} · PF -₹{stats.totalPf.toLocaleString("en-IN")}
+                Earned ₹{stats.totalGross.toLocaleString("en-IN")} · Minus ₹{(stats.totalPf + stats.totalAdv + stats.totalPaid).toLocaleString("en-IN")}
+                {stats.totalDueLeft > 0 && stats.totalAdvRecovery > 0
+                  ? ` · Adv ₹${stats.totalAdvRecovery.toLocaleString("en-IN")}`
+                  : ""}
               </p>
             </div>
           </div>
@@ -1032,14 +1083,31 @@ export const MidAttendanceView: React.FC<MidAttendanceViewProps> = ({
                             })}
                           </div>
 
-                          <div className="text-right">
-                            <div className="font-extrabold text-slate-950 text-sm tabular-nums">
-                              ₹{summary.netPayable.toLocaleString("en-IN")}
-                            </div>
-                            <div className="text-[10px] text-slate-500">
-                              {summary.effectiveDays}/{summary.daysInMonth}d
-                            </div>
-                          </div>
+                          {(() => {
+                            const rawBal =
+                              summary.earnedSalary -
+                              summary.pfDeduction -
+                              summary.advancePaid -
+                              (st.salaryPaid || 0);
+                            return (
+                              <div className="text-right">
+                                <div
+                                  className={`font-extrabold text-sm tabular-nums ${
+                                    rawBal < 0 ? "text-amber-700" : "text-slate-950"
+                                  }`}
+                                >
+                                  ₹{Math.abs(rawBal).toLocaleString("en-IN")}
+                                  {rawBal < 0 && (
+                                    <span className="text-[9px] font-bold ml-1 uppercase">Adv Due</span>
+                                  )}
+                                </div>
+                                <div className="text-[10px] text-slate-500">
+                                  {summary.effectiveDays}/{summary.daysInMonth}d
+                                  {summary.advancePaid > 0 ? ` · Kharch ₹${summary.advancePaid.toLocaleString("en-IN")}` : ""}
+                                </div>
+                              </div>
+                            );
+                          })()}
                         </div>
 
                         <div className="flex items-center justify-between pt-2 border-t border-slate-100">
@@ -1198,10 +1266,29 @@ export const MidAttendanceView: React.FC<MidAttendanceViewProps> = ({
                             </td>
 
                             <td className="px-5 py-3.5">
-                              <div className="font-extrabold text-slate-950 text-sm tabular-nums">
-                                ₹{summary.netPayable.toLocaleString("en-IN")}
-                                <span className="text-[10px] font-semibold text-emerald-700 ml-1">Net</span>
-                              </div>
+                              {(() => {
+                                const rawBal =
+                                  summary.earnedSalary -
+                                  summary.pfDeduction -
+                                  summary.advancePaid -
+                                  (st.salaryPaid || 0);
+                                return (
+                                  <div
+                                    className={`font-extrabold text-sm tabular-nums ${
+                                      rawBal < 0 ? "text-amber-700" : "text-slate-950"
+                                    }`}
+                                  >
+                                    ₹{Math.abs(rawBal).toLocaleString("en-IN")}
+                                    <span
+                                      className={`text-[10px] font-semibold ml-1 ${
+                                        rawBal < 0 ? "text-amber-700" : "text-emerald-700"
+                                      }`}
+                                    >
+                                      {rawBal < 0 ? "Adv Due" : "Due"}
+                                    </span>
+                                  </div>
+                                );
+                              })()}
                               <div className="text-[11px] text-slate-500 mt-0.5">
                                 Rate:{" "}
                                 <b className="text-slate-700">
@@ -1210,7 +1297,7 @@ export const MidAttendanceView: React.FC<MidAttendanceViewProps> = ({
                                     : `₹${(st.monthlySalary || 0).toLocaleString("en-IN")}/mo`}
                                 </b>
                               </div>
-                              {(summary.overtimePay > 0 || summary.pfDeduction > 0 || summary.advancePaid > 0) && (
+                              {(summary.overtimePay > 0 || summary.pfDeduction > 0 || summary.advancePaid > 0 || (st.salaryPaid || 0) > 0) && (
                                 <div className="flex flex-wrap gap-1 mt-1 text-[10px] font-semibold">
                                   {summary.overtimePay > 0 && (
                                     <span className="px-1.5 py-0.5 rounded bg-blue-50 text-blue-700">
@@ -1224,7 +1311,12 @@ export const MidAttendanceView: React.FC<MidAttendanceViewProps> = ({
                                   )}
                                   {summary.advancePaid > 0 && (
                                     <span className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-800">
-                                      Adv -₹{summary.advancePaid.toLocaleString("en-IN")}
+                                      Kharch -₹{summary.advancePaid.toLocaleString("en-IN")}
+                                    </span>
+                                  )}
+                                  {(st.salaryPaid || 0) > 0 && (
+                                    <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700">
+                                      Paid -₹{(st.salaryPaid || 0).toLocaleString("en-IN")}
                                     </span>
                                   )}
                                 </div>
@@ -1386,9 +1478,24 @@ export const MidAttendanceView: React.FC<MidAttendanceViewProps> = ({
                           <td className="px-3 py-2 text-center font-mono font-bold text-slate-900 border-l border-slate-200">
                             {summary.effectiveDays}
                           </td>
-                          <td className="px-3 py-2 text-right font-extrabold text-emerald-700 tabular-nums whitespace-nowrap">
-                            ₹{summary.netPayable.toLocaleString("en-IN")}
-                          </td>
+                          {(() => {
+                            const rawBal =
+                              summary.earnedSalary -
+                              summary.pfDeduction -
+                              summary.advancePaid -
+                              (st.salaryPaid || 0);
+                            return (
+                              <td
+                                className={`px-3 py-2 text-right font-extrabold tabular-nums whitespace-nowrap ${
+                                  rawBal < 0 ? "text-amber-700" : "text-emerald-700"
+                                }`}
+                              >
+                                {rawBal < 0
+                                  ? `Adv ₹${Math.abs(rawBal).toLocaleString("en-IN")}`
+                                  : `₹${rawBal.toLocaleString("en-IN")}`}
+                              </td>
+                            );
+                          })()}
                           <td className="px-3 py-2 text-right whitespace-nowrap">
                             <div className="inline-flex items-center gap-1">
                               <button
@@ -1426,8 +1533,12 @@ export const MidAttendanceView: React.FC<MidAttendanceViewProps> = ({
                       <td className="px-3 py-2.5 text-center font-mono text-slate-950 border-l border-slate-200">
                         {matrixTotals.days}
                       </td>
-                      <td className="px-3 py-2.5 text-right font-extrabold text-emerald-700 tabular-nums whitespace-nowrap">
-                        ₹{matrixTotals.net.toLocaleString("en-IN")}
+                      <td className="px-3 py-2.5 text-right font-extrabold tabular-nums whitespace-nowrap">
+                        {matrixTotals.net === 0 && matrixTotals.advRec > 0 ? (
+                          <span className="text-amber-700">Adv ₹{matrixTotals.advRec.toLocaleString("en-IN")}</span>
+                        ) : (
+                          <span className="text-emerald-700">₹{matrixTotals.net.toLocaleString("en-IN")}</span>
+                        )}
                       </td>
                       <td />
                     </tr>
@@ -1764,6 +1875,194 @@ export const MidAttendanceView: React.FC<MidAttendanceViewProps> = ({
                   </div>
                 </section>
 
+                {/* Salary Payout & Kharch Quick Entry + History */}
+                {handleRecordStaffPayment && (
+                  <section className="p-4 rounded-2xl border border-emerald-200/80 bg-emerald-50/40 space-y-3 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <span className="font-extrabold text-emerald-950 block">Record Salary / Kharch Payment</span>
+                        {(() => {
+                          const rawBal =
+                            calSummary.earnedSalary -
+                            calSummary.pfDeduction -
+                            calSummary.advancePaid -
+                            (drawerStaff.salaryPaid || 0);
+                          return (
+                            <span className="text-[11px] text-emerald-800">
+                              Paid so far: <b>₹{(drawerStaff.salaryPaid || 0).toLocaleString("en-IN")}</b> ·{" "}
+                              {rawBal < 0 ? (
+                                <span className="text-amber-800 font-bold">
+                                  Advance Due (Recoverable): ₹{Math.abs(rawBal).toLocaleString("en-IN")}
+                                </span>
+                              ) : (
+                                <>
+                                  Balance Due: <b>₹{rawBal.toLocaleString("en-IN")}</b>
+                                </>
+                              )}
+                            </span>
+                          );
+                        })()}
+                      </div>
+                      {Math.max(0, calSummary.netPayable - (drawerStaff.salaryPaid || 0)) > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const rem = Math.max(0, calSummary.netPayable - (drawerStaff.salaryPaid || 0));
+                            setPayType("salary");
+                            setPayAmount(String(rem));
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-[10px] font-bold hover:bg-emerald-700 shrink-0 cursor-pointer"
+                        >
+                          Fill Balance
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-1 bg-white p-1 rounded-xl border border-emerald-200 text-[11px] font-bold">
+                      {(
+                        [
+                          ["salary", "Salary Pay"],
+                          ["kharch", "Kharch / Adv"],
+                          ["overtime", "Overtime"],
+                        ] as const
+                      ).map(([k, lbl]) => (
+                        <button
+                          key={k}
+                          type="button"
+                          onClick={() => setPayType(k)}
+                          className={`py-1.5 rounded-lg transition cursor-pointer ${
+                            payType === k ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-100"
+                          }`}
+                        >
+                          {lbl}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      <input
+                        type="number"
+                        min="1"
+                        placeholder="₹ Amount"
+                        value={payAmount}
+                        onChange={(e) => setPayAmount(e.target.value)}
+                        className="px-3 py-2 rounded-xl border border-emerald-200 bg-white text-xs font-bold focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                      />
+                      <select
+                        value={payMode}
+                        onChange={(e) => setPayMode(e.target.value as "CASH" | "UPI" | "BANK")}
+                        className="px-2.5 py-2 rounded-xl border border-emerald-200 bg-white text-xs font-bold"
+                      >
+                        <option value="CASH">Cash</option>
+                        <option value="UPI">UPI</option>
+                        <option value="BANK">Bank</option>
+                      </select>
+                      <input
+                        type="date"
+                        value={payDate}
+                        max={todayIsoDate}
+                        onChange={(e) => setPayDate(e.target.value || todayIsoDate)}
+                        className="px-2.5 py-2 rounded-xl border border-emerald-200 bg-white text-xs font-semibold text-slate-700"
+                      />
+                    </div>
+
+                    <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-1.5">
+                      <input
+                        type="text"
+                        placeholder="Note (e.g. Hafta kharch, Dec salary)"
+                        value={payNote}
+                        onChange={(e) => setPayNote(e.target.value)}
+                        className="flex-1 min-w-0 px-3 py-2 rounded-xl border border-emerald-200 bg-white text-xs font-medium"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const amt = Math.abs(Number(payAmount) || 0);
+                          if (amt <= 0) return;
+                          handleRecordStaffPayment(drawerStaff.id, {
+                            type: payType,
+                            amount: amt,
+                            paymentMode: payMode,
+                            note: payNote.trim(),
+                            date: payDate,
+                          });
+                          setPayAmount("");
+                          setPayNote("");
+                        }}
+                        className="px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 shrink-0 cursor-pointer"
+                      >
+                        Save Pay
+                      </button>
+                    </div>
+
+                    {(() => {
+                      const drawerLedger = buildStaffPaymentLedger(drawerStaff, calSummary);
+                      if (drawerLedger.entries.length === 0) return null;
+                      return (
+                        <div className="pt-2 border-t border-emerald-200/70 space-y-1.5 max-h-48 overflow-y-auto">
+                          <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-emerald-900">
+                            <span>Date-Wise Kharch &amp; Salary Ledger</span>
+                            <span>Minus / Left</span>
+                          </div>
+                          {drawerLedger.entries.map((entry) => (
+                            <div
+                              key={entry.id}
+                              className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-white border border-emerald-100 text-[11px]"
+                            >
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="px-1.5 py-0.5 rounded bg-slate-900 text-white text-[10px] font-bold">
+                                    {entry.formattedDate}
+                                  </span>
+                                  <span
+                                    className={`font-extrabold ${
+                                      entry.effectSign === "+"
+                                        ? "text-blue-700"
+                                        : entry.type === "kharch"
+                                          ? "text-amber-700"
+                                          : "text-emerald-700"
+                                    }`}
+                                  >
+                                    {entry.effectSign}₹{entry.amount.toLocaleString("en-IN")}
+                                  </span>
+                                  <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-slate-100 text-slate-700">
+                                    {entry.type === "kharch" ? "Kharch" : entry.type === "overtime" ? "OT" : "Salary"}
+                                  </span>
+                                  <span className="text-[10px] text-slate-400">{entry.paymentMode}</span>
+                                </div>
+                                {entry.note && (
+                                  <p className="text-[10px] text-slate-500 truncate mt-0.5">{entry.note}</p>
+                                )}
+                              </div>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <span
+                                  className={`text-[10px] font-extrabold tabular-nums ${
+                                    entry.runningLeftAfter < 0 ? "text-rose-700" : "text-slate-700"
+                                  }`}
+                                >
+                                  {entry.runningLeftAfter < 0
+                                    ? `Adv ₹${Math.abs(entry.runningLeftAfter).toLocaleString("en-IN")}`
+                                    : `Left ₹${entry.runningLeftAfter.toLocaleString("en-IN")}`}
+                                </span>
+                                {handleDeleteStaffPayment && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteStaffPayment(drawerStaff.id, entry.id)}
+                                    className="p-1 rounded text-slate-400 hover:text-red-600 cursor-pointer"
+                                    title="Remove payment entry"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      );
+                    })()}
+                  </section>
+                )}
+
                 {/* Live Payroll Calculation Receipt */}
                 <section className="p-4 rounded-2xl border border-slate-200 bg-slate-50 space-y-2 text-xs">
                   <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
@@ -1797,6 +2096,33 @@ export const MidAttendanceView: React.FC<MidAttendanceViewProps> = ({
                       ₹{calSummary.netPayable.toLocaleString("en-IN")}
                     </span>
                   </div>
+                  {(drawerStaff.salaryPaid || 0) > 0 && (
+                    <div className="flex justify-between text-emerald-700">
+                      <span>Already Paid (Salary Payouts)</span>
+                      <span className="font-semibold">-₹{(drawerStaff.salaryPaid || 0).toLocaleString("en-IN")}</span>
+                    </div>
+                  )}
+                  {(() => {
+                    const rawBal =
+                      calSummary.earnedSalary -
+                      calSummary.pfDeduction -
+                      calSummary.advancePaid -
+                      (drawerStaff.salaryPaid || 0);
+                    return (
+                      <div className="pt-1 border-t border-slate-200 flex justify-between items-baseline">
+                        <span className="font-bold text-slate-900">
+                          {rawBal < 0 ? "Advance / Kharch Due (Recoverable)" : "Remaining Balance Due"}
+                        </span>
+                        <span
+                          className={`text-base font-extrabold tabular-nums ${
+                            rawBal < 0 ? "text-amber-700" : "text-slate-950"
+                          }`}
+                        >
+                          ₹{Math.abs(rawBal).toLocaleString("en-IN")}
+                        </span>
+                      </div>
+                    );
+                  })()}
                 </section>
               </div>
 

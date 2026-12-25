@@ -37,9 +37,15 @@ import {
   defaultOwnerAccount,
   getBranchMeta,
   getSaleCollectibleDue,
+  getShopSaleCreditDue,
 } from "@/lib/data/mock-db";
 import { CustomSelect, ModernSelect } from "@/components/ui/select";
 import { BillCartLine, InlineBillProductPicker } from "@/components/dashboard/InlineBillProductPicker";
+import {
+  buildBillPaymentLedger,
+  formatBillLedgerForWhatsApp,
+  printReceiptArea,
+} from "@/lib/dashboard/billing-helpers";
 
 export type DashboardModalKey =
   | "none"
@@ -174,6 +180,10 @@ export interface DashboardModalsProps {
     gstRatePct: string;
     amount: string;
     paymentStatus: "paid" | "partial" | "unpaid";
+    paidAmount: string;
+    partialMode: "CASH" | "UPI" | "CARD";
+    partialPaidDate: string;
+    billDate: string;
     dueDate: string;
   };
   setSaleForm: React.Dispatch<React.SetStateAction<DashboardModalsProps["saleForm"]>>;
@@ -275,7 +285,11 @@ export interface DashboardModalsProps {
     inventoryItemId: string;
     quantity: string;
     itemsSummary: string;
-    paymentMode: "UPI" | "CASH" | "CARD" | "CREDIT";
+    paymentMode: "UPI" | "CASH" | "CARD" | "CREDIT" | "PARTIAL";
+    paidAmount: string;
+    partialMode: "CASH" | "UPI" | "CARD";
+    partialPaidDate: string;
+    date: string;
     totalAmount: string;
   };
   setPosForm: React.Dispatch<React.SetStateAction<DashboardModalsProps["posForm"]>>;
@@ -376,6 +390,7 @@ export interface DashboardModalsProps {
     customerName: string;
     amount: number;
     paymentMode: "UPI" | "CASH" | "BANK";
+    paymentDate?: string;
   }) => void;
   handleQuickAddProduct?: (payload: {
     name: string;
@@ -576,6 +591,8 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
   const [custPayName, setCustPayName] = React.useState("");
   const [custPayAmt, setCustPayAmt] = React.useState("");
   const [custPayMode, setCustPayMode] = React.useState<"UPI" | "CASH" | "BANK">("UPI");
+  const [custPayDate, setCustPayDate] = React.useState(() => new Date().toISOString().split("T")[0]);
+  const [posPrintSize, setPosPrintSize] = React.useState<"thermal-80" | "thermal-58" | "a4">("thermal-80");
   const [raBillType, setRaBillType] = React.useState<"tax_invoice" | "ra_bill" | "milestone" | "amc">("tax_invoice");
   const [raWorkDesc, setRaWorkDesc] = React.useState("");
   const [raRetentionPct, setRaRetentionPct] = React.useState("0");
@@ -618,7 +635,7 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
     for (const b of data.shopSales || []) {
       const k = (b.customerName || "").trim().toLowerCase();
       if (!k) continue;
-      const due = b.paymentMode === "CREDIT" ? b.totalAmount : 0;
+      const due = getShopSaleCreditDue(b);
       const ex = map.get(k);
       if (ex) {
         ex.dueAmount += due;
@@ -722,12 +739,12 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
       const picked =
         (selectedCustomerForPay?.name
           ? customerUdharParties.find(
-              (c) => c.name.toLowerCase() === selectedCustomerForPay.name.toLowerCase()
-            ) || {
-              name: selectedCustomerForPay.name,
-              phone: selectedCustomerForPay.phone || "",
-              dueAmount: selectedCustomerForPay.dueAmount || 0,
-            }
+            (c) => c.name.toLowerCase() === selectedCustomerForPay.name.toLowerCase()
+          ) || {
+            name: selectedCustomerForPay.name,
+            phone: selectedCustomerForPay.phone || "",
+            dueAmount: selectedCustomerForPay.dueAmount || 0,
+          }
           : null) || withDue[0];
       if (picked) {
         setCustPayName(picked.name);
@@ -737,6 +754,7 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
         setCustPayAmt("");
       }
       setCustPayMode("UPI");
+      setCustPayDate(new Date().toISOString().split("T")[0]);
     }
   }, [modalOpen, selectedPoForPayId, selectedCustomerForPay, customerUdharParties, data.purchases]);
 
@@ -881,10 +899,10 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
       purchases: prev.purchases.map((po) =>
         po.id === targetPo.id
           ? {
-              ...po,
-              paidAmount: nextPaid,
-              paymentStatus: (fullyPaid ? "paid" : "advance_paid") as "paid" | "pending" | "advance_paid",
-            }
+            ...po,
+            paidAmount: nextPaid,
+            paymentStatus: (fullyPaid ? "paid" : "advance_paid") as "paid" | "pending" | "advance_paid",
+          }
           : po
       ),
     }));
@@ -978,20 +996,20 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
       const nextIssues =
         rawItem && rawUsed > 0
           ? [
-              {
-                id: Date.now() + 1,
-                misNo: `PROD-${new Date().getFullYear()}-${Math.floor(100 + Math.random() * 900)}`,
-                location: branch?.name || rawItem.siteName,
-                contractorOrGang: "Production Batch",
-                workPackage: `Made ${qtyMade} ${readyUnit} ${readyName}`,
-                itemName: rawItem.name,
-                quantity: rawUsed,
-                unit: rawItem.unit,
-                date: new Date().toISOString().split("T")[0],
-                issuedBy: currentUser?.name || "Owner",
-              },
-              ...(prev.materialIssues || []),
-            ]
+            {
+              id: Date.now() + 1,
+              misNo: `PROD-${new Date().getFullYear()}-${Math.floor(100 + Math.random() * 900)}`,
+              location: branch?.name || rawItem.siteName,
+              contractorOrGang: "Production Batch",
+              workPackage: `Made ${qtyMade} ${readyUnit} ${readyName}`,
+              itemName: rawItem.name,
+              quantity: rawUsed,
+              unit: rawItem.unit,
+              date: new Date().toISOString().split("T")[0],
+              issuedBy: currentUser?.name || "Owner",
+            },
+            ...(prev.materialIssues || []),
+          ]
           : prev.materialIssues || [];
 
       return { ...prev, inventory: nextInv, materialIssues: nextIssues };
@@ -1327,173 +1345,173 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
       {modalOpen === "inventory" && (() => {
         const isProductAcc = data.businessProfile?.accountType === "product_based";
         return (
-        <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-sm crm-modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-5 sm:p-6 shadow-xl border border-slate-200 max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-              <h3 className="font-bold text-slate-950 text-base">
-                {isProductAcc
-                  ? isSimpleMode
-                    ? "Add Product to Catalog (Naya Product)"
-                    : "Add Product & Opening Stock"
-                  : "Add Material / Inventory Stock"}
-              </h3>
-              <button onClick={() => setModalOpen("none")} className="text-slate-400 hover:text-slate-700">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <form onSubmit={handleCreateInventory} className="mt-4 space-y-3.5 text-xs">
-              <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <label className="block font-semibold text-slate-700 tracking-tight">
-                    {isProductAcc
-                      ? "Assign to Warehouse / Godown / Shop *"
-                      : !isSimpleMode
-                        ? "Assign to Storehouse / Project Site *"
-                        : "Assign to Warehouse / Site *"}
-                  </label>
-                  <button
-                    type="button"
-                    onClick={() => setModalOpen("warehouse")}
-                    className="text-[11px] font-bold text-amber-700 hover:underline flex items-center gap-1"
-                  >
-                    <Plus className="w-3 h-3" />
-                    <span>{!isSimpleMode && !isProductAcc ? "New Storehouse" : "New Warehouse"}</span>
-                  </button>
-                </div>
-                <ModernSelect
-                  value={inventoryForm.siteId}
-                  onChange={(e) => setInventoryForm({ ...inventoryForm, siteId: e.target.value })}
-                  className="bg-white px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs font-medium text-slate-800 shadow-xs hover:border-slate-300"
-                >
-                  <option value="">Auto-select Default Location</option>
-                  {(data.warehouses || []).length > 0 && (
-                    <optgroup label={!isSimpleMode && !isProductAcc ? "Storehouses & Central Yards" : "Warehouses & Godowns"}>
-                      {(data.warehouses || []).map((wh) => (
-                        <option key={`wh-${wh.id}`} value={`wh:${wh.id}`}>
-                          {wh.name} ({wh.code})
-                        </option>
-                      ))}
-                    </optgroup>
-                  )}
-                  {isProductAcc ? (
-                    <optgroup label="Branches, Shops & Manufacturing Units">
-                      {(data.shops || []).length === 0 ? (
-                        <option value="loc:1">Main Branch / Shop</option>
-                      ) : (
-                        (data.shops || []).map((s) => (
-                          <option key={`loc-${s.id}`} value={`loc:${s.id}`}>
-                            {s.name} ({getBranchMeta(s.branchType).shortLabel})
-                          </option>
-                        ))
-                      )}
-                    </optgroup>
-                  ) : (
-                    <optgroup label="Projects & Construction Sites">
-                      {data.sites.length === 0 ? (
-                        <option value="loc:1">Main Default Site</option>
-                      ) : (
-                        data.sites.map((s) => (
-                          <option key={`loc-${s.id}`} value={`loc:${s.id}`}>
-                            {s.name} ({s.code})
-                          </option>
-                        ))
-                      )}
-                    </optgroup>
-                  )}
-                </ModernSelect>
+          <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-sm crm-modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4">
+            <div className="bg-white rounded-2xl max-w-lg w-full p-5 sm:p-6 shadow-xl border border-slate-200 max-h-[90vh] overflow-y-auto">
+              <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+                <h3 className="font-bold text-slate-950 text-base">
+                  {isProductAcc
+                    ? isSimpleMode
+                      ? "Add Product to Catalog (Naya Product)"
+                      : "Add Product & Opening Stock"
+                    : "Add Material / Inventory Stock"}
+                </h3>
+                <button onClick={() => setModalOpen("none")} className="text-slate-400 hover:text-slate-700">
+                  <X className="w-5 h-5" />
+                </button>
               </div>
+              <form onSubmit={handleCreateInventory} className="mt-4 space-y-3.5 text-xs">
+                <div>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className="block font-semibold text-slate-700 tracking-tight">
+                      {isProductAcc
+                        ? "Assign to Warehouse / Godown / Shop *"
+                        : !isSimpleMode
+                          ? "Assign to Storehouse / Project Site *"
+                          : "Assign to Warehouse / Site *"}
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setModalOpen("warehouse")}
+                      className="text-[11px] font-bold text-amber-700 hover:underline flex items-center gap-1"
+                    >
+                      <Plus className="w-3 h-3" />
+                      <span>{!isSimpleMode && !isProductAcc ? "New Storehouse" : "New Warehouse"}</span>
+                    </button>
+                  </div>
+                  <ModernSelect
+                    value={inventoryForm.siteId}
+                    onChange={(e) => setInventoryForm({ ...inventoryForm, siteId: e.target.value })}
+                    className="bg-white px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs font-medium text-slate-800 shadow-xs hover:border-slate-300"
+                  >
+                    <option value="">Auto-select Default Location</option>
+                    {(data.warehouses || []).length > 0 && (
+                      <optgroup label={!isSimpleMode && !isProductAcc ? "Storehouses & Central Yards" : "Warehouses & Godowns"}>
+                        {(data.warehouses || []).map((wh) => (
+                          <option key={`wh-${wh.id}`} value={`wh:${wh.id}`}>
+                            {wh.name} ({wh.code})
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                    {isProductAcc ? (
+                      <optgroup label="Branches, Shops & Manufacturing Units">
+                        {(data.shops || []).length === 0 ? (
+                          <option value="loc:1">Main Branch / Shop</option>
+                        ) : (
+                          (data.shops || []).map((s) => (
+                            <option key={`loc-${s.id}`} value={`loc:${s.id}`}>
+                              {s.name} ({getBranchMeta(s.branchType).shortLabel})
+                            </option>
+                          ))
+                        )}
+                      </optgroup>
+                    ) : (
+                      <optgroup label="Projects & Construction Sites">
+                        {data.sites.length === 0 ? (
+                          <option value="loc:1">Main Default Site</option>
+                        ) : (
+                          data.sites.map((s) => (
+                            <option key={`loc-${s.id}`} value={`loc:${s.id}`}>
+                              {s.name} ({s.code})
+                            </option>
+                          ))
+                        )}
+                      </optgroup>
+                    )}
+                  </ModernSelect>
+                </div>
 
-              <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1.5">
+                      {isProductAcc ? "Product Name *" : isSimpleMode ? "Item Name *" : "Material Name *"}
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      placeholder={
+                        isProductAcc
+                          ? "e.g. LED Bulb 9W / Garam Masala 100g"
+                          : "e.g. UltraTech Super Cement 53"
+                      }
+                      value={inventoryForm.name}
+                      onChange={(e) => setInventoryForm({ ...inventoryForm, name: e.target.value })}
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
+                    />
+                  </div>
+                  <CustomSelect
+                    label="Category"
+                    value={inventoryForm.category}
+                    onChange={(e) => setInventoryForm({ ...inventoryForm, category: e.target.value })}
+                    options={STOCK_CATEGORIES.map((c) => ({ value: c, label: c }))}
+                  />
+                </div>
+
+                <div className="grid grid-cols-3 gap-3">
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1.5">Unit</label>
+                    <input
+                      type="text"
+                      placeholder={isProductAcc ? "Pcs, Kg, Box, Bag, Ltr" : "Bags, Tons, Brass"}
+                      value={inventoryForm.unit}
+                      onChange={(e) => setInventoryForm({ ...inventoryForm, unit: e.target.value })}
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1.5">Current Stock *</label>
+                    <input
+                      type="number"
+                      required
+                      placeholder="50"
+                      value={inventoryForm.currentStock}
+                      onChange={(e) => setInventoryForm({ ...inventoryForm, currentStock: e.target.value })}
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1.5">Min Alert Level</label>
+                    <input
+                      type="number"
+                      placeholder="10"
+                      value={inventoryForm.minThreshold}
+                      onChange={(e) => setInventoryForm({ ...inventoryForm, minThreshold: e.target.value })}
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
+                    />
+                  </div>
+                </div>
+
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1.5">
-                    {isProductAcc ? "Product Name *" : isSimpleMode ? "Item Name *" : "Material Name *"}
+                    {isProductAcc ? "Selling Price / Rate (INR)" : "Unit Cost (INR)"}
                   </label>
                   <input
-                    type="text"
-                    required
-                    placeholder={
-                      isProductAcc
-                        ? "e.g. LED Bulb 9W / Garam Masala 100g"
-                        : "e.g. UltraTech Super Cement 53"
-                    }
-                    value={inventoryForm.name}
-                    onChange={(e) => setInventoryForm({ ...inventoryForm, name: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-                <CustomSelect
-                  label="Category"
-                  value={inventoryForm.category}
-                  onChange={(e) => setInventoryForm({ ...inventoryForm, category: e.target.value })}
-                  options={STOCK_CATEGORIES.map((c) => ({ value: c, label: c }))}
-                />
-              </div>
-
-              <div className="grid grid-cols-3 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1.5">Unit</label>
-                  <input
-                    type="text"
-                    placeholder={isProductAcc ? "Pcs, Kg, Box, Bag, Ltr" : "Bags, Tons, Brass"}
-                    value={inventoryForm.unit}
-                    onChange={(e) => setInventoryForm({ ...inventoryForm, unit: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1.5">Current Stock *</label>
-                  <input
                     type="number"
-                    required
-                    placeholder="50"
-                    value={inventoryForm.currentStock}
-                    onChange={(e) => setInventoryForm({ ...inventoryForm, currentStock: e.target.value })}
+                    placeholder={isProductAcc ? "e.g. 150" : "e.g. 385"}
+                    value={inventoryForm.unitCost}
+                    onChange={(e) => setInventoryForm({ ...inventoryForm, unitCost: e.target.value })}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
                   />
                 </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1.5">Min Alert Level</label>
-                  <input
-                    type="number"
-                    placeholder="10"
-                    value={inventoryForm.minThreshold}
-                    onChange={(e) => setInventoryForm({ ...inventoryForm, minThreshold: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
+
+                <div className="pt-3 flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setModalOpen("none")}
+                    className="px-4 py-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 font-semibold"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-4 py-2 rounded-xl bg-slate-900 text-white font-semibold hover:bg-slate-800 shadow-sm"
+                  >
+                    {isProductAcc ? "Save Product" : "Save Material"}
+                  </button>
                 </div>
-              </div>
-
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1.5">
-                  {isProductAcc ? "Selling Price / Rate (INR)" : "Unit Cost (INR)"}
-                </label>
-                <input
-                  type="number"
-                  placeholder={isProductAcc ? "e.g. 150" : "e.g. 385"}
-                  value={inventoryForm.unitCost}
-                  onChange={(e) => setInventoryForm({ ...inventoryForm, unitCost: e.target.value })}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                />
-              </div>
-
-              <div className="pt-3 flex justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setModalOpen("none")}
-                  className="px-4 py-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 font-semibold"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="px-4 py-2 rounded-xl bg-slate-900 text-white font-semibold hover:bg-slate-800 shadow-sm"
-                >
-                  {isProductAcc ? "Save Product" : "Save Material"}
-                </button>
-              </div>
-            </form>
+              </form>
+            </div>
           </div>
-        </div>
         );
       })()}
 
@@ -1526,11 +1544,11 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                 handleCreateSale(e, {
                   ...(!isSimpleMode && data.businessProfile?.accountType !== "product_based"
                     ? {
-                        billType: raBillType,
-                        workDescription: raWorkDesc.trim() || undefined,
-                        retentionPct: Number(raRetentionPct) || 0,
-                        tdsPct: Number(raTdsPct) || 0,
-                      }
+                      billType: raBillType,
+                      workDescription: raWorkDesc.trim() || undefined,
+                      retentionPct: Number(raRetentionPct) || 0,
+                      tdsPct: Number(raTdsPct) || 0,
+                    }
                     : {}),
                   ...(saleCart.length > 0 ? { lineItems: saleCart } : {}),
                 })
@@ -1574,8 +1592,8 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                     {isSimpleMode
                       ? "Customer Name (Kharedar ka Naam)"
                       : data.businessProfile?.accountType === "product_based"
-                      ? "Customer / Contact Name *"
-                      : "Client Contact Name *"}
+                        ? "Customer / Contact Name *"
+                        : "Client Contact Name *"}
                   </label>
                   <input
                     type="text"
@@ -1585,8 +1603,8 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                       isSimpleMode
                         ? "Walk-In / e.g. Ramesh Verma"
                         : data.businessProfile?.accountType === "product_based"
-                        ? "e.g. Ramesh Verma"
-                        : "e.g. Rajesh Gupta"
+                          ? "e.g. Ramesh Verma"
+                          : "e.g. Rajesh Gupta"
                     }
                     value={saleForm.clientName}
                     onChange={(e) => {
@@ -1750,11 +1768,37 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                   value={saleForm.paymentStatus}
                   onChange={(e) => setSaleForm({ ...saleForm, paymentStatus: e.target.value as "paid" | "partial" | "unpaid" })}
                   options={[
-                    { value: "unpaid", label: isSimpleMode ? "Unpaid Credit (Udhar)" : "Unpaid" },
-                    { value: "partial", label: "Partial Payment" },
-                    { value: "paid", label: isSimpleMode ? "Paid / Received (Jama)" : "Paid" },
+                    { value: "unpaid", label: isSimpleMode ? "Full Credit (Udhar)" : "Unpaid" },
+                    { value: "partial", label: isSimpleMode ? "Partial Paid (Jama + Udhar)" : "Partial Paid (Paid + Credit)" },
+                    { value: "paid", label: isSimpleMode ? "Full Paid (Jama)" : "Paid" },
                   ]}
                 />
+              </div>
+
+              <div className="grid grid-cols-3 gap-1.5 bg-slate-100 p-1 rounded-xl">
+                {(
+                  [
+                    { key: "paid", label: isSimpleMode ? "Full Paid" : "Full Paid" },
+                    { key: "partial", label: isSimpleMode ? "Partial (Jama+Udhar)" : "Partial Paid" },
+                    { key: "unpaid", label: isSimpleMode ? "Full Udhar" : "Full Credit" },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    onClick={() => setSaleForm({ ...saleForm, paymentStatus: opt.key })}
+                    className={`py-2 px-2 rounded-lg text-[11px] font-bold transition ${saleForm.paymentStatus === opt.key
+                        ? opt.key === "paid"
+                          ? "bg-emerald-600 text-white shadow-sm"
+                          : opt.key === "partial"
+                            ? "bg-amber-500 text-white shadow-sm"
+                            : "bg-slate-900 text-white shadow-sm"
+                        : "text-slate-600 hover:bg-white/70"
+                      }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
               </div>
 
               {saleForm.amount && (() => {
@@ -1773,14 +1817,109 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                 );
               })()}
 
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1.5">Due Date</label>
-                <input
-                  type="date"
-                  value={saleForm.dueDate}
-                  onChange={(e) => setSaleForm({ ...saleForm, dueDate: e.target.value })}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                />
+              {saleForm.paymentStatus === "partial" && (() => {
+                const rate = Number(saleForm.gstRatePct !== "" ? saleForm.gstRatePct : isSimpleMode ? "0" : "18") || 0;
+                const base = Number(saleForm.amount) || 0;
+                const gst = rate > 0 ? Math.round((base * rate) / 100) : 0;
+                const billTotal = base + gst;
+                const paidNow = Math.max(0, Number(saleForm.paidAmount) || 0);
+                const creditLeft = Math.max(0, billTotal - paidNow);
+                return (
+                  <div className="p-3 rounded-xl bg-amber-50/80 border border-amber-200 space-y-2.5 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-extrabold text-amber-950">
+                        Partial Payment Split (Paid Now + Credit / Udhar)
+                      </span>
+                      {billTotal > 0 && (
+                        <span className="text-[11px] font-bold text-amber-800">
+                          Total: ₹{billTotal.toLocaleString("en-IN")}
+                        </span>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-amber-900 mb-1">
+                          Paid Now / Jama (₹) *
+                        </label>
+                        <input
+                          type="number"
+                          min="0"
+                          max={billTotal > 0 ? billTotal : undefined}
+                          placeholder={isSimpleMode ? "e.g. 5000" : "Amount received now"}
+                          value={saleForm.paidAmount}
+                          onChange={(e) => setSaleForm({ ...saleForm, paidAmount: e.target.value })}
+                          className="w-full px-3 py-2 rounded-xl border border-amber-300 bg-white font-bold text-slate-950 focus:outline-none focus:ring-2 focus:ring-amber-600"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-amber-900 mb-1">
+                          Received Via
+                        </label>
+                        <ModernSelect
+                          value={saleForm.partialMode}
+                          onChange={(e) =>
+                            setSaleForm({ ...saleForm, partialMode: e.target.value as "CASH" | "UPI" | "CARD" })
+                          }
+                          className="w-full px-3 py-2 rounded-xl border border-amber-300 bg-white font-semibold"
+                        >
+                          <option value="CASH">Cash</option>
+                          <option value="UPI">UPI (GPay / PhonePe)</option>
+                          <option value="CARD">Card / Bank</option>
+                        </ModernSelect>
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-amber-900 mb-1">
+                          Paid Date
+                        </label>
+                        <input
+                          type="date"
+                          value={saleForm.partialPaidDate || saleForm.billDate || new Date().toISOString().split("T")[0]}
+                          onChange={(e) => setSaleForm({ ...saleForm, partialPaidDate: e.target.value })}
+                          className="w-full px-3 py-2 rounded-xl border border-amber-300 bg-white font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-600"
+                        />
+                      </div>
+                    </div>
+                    {billTotal > 0 && (
+                      <div className="grid grid-cols-3 gap-2 pt-1 text-center text-[11px]">
+                        <div className="p-2 rounded-lg bg-white border border-amber-200/80">
+                          <span className="text-slate-500 block text-[10px]">Total Bill</span>
+                          <b className="text-slate-950">₹{billTotal.toLocaleString("en-IN")}</b>
+                        </div>
+                        <div className="p-2 rounded-lg bg-emerald-50 border border-emerald-200">
+                          <span className="text-emerald-700 block text-[10px]">Paid Now ({saleForm.partialMode})</span>
+                          <b className="text-emerald-800">₹{Math.min(billTotal, paidNow).toLocaleString("en-IN")}</b>
+                        </div>
+                        <div className="p-2 rounded-lg bg-amber-100/80 border border-amber-300">
+                          <span className="text-amber-900 block text-[10px]">Credit / Udhar Left</span>
+                          <b className="text-amber-950">₹{creditLeft.toLocaleString("en-IN")}</b>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1.5">Bill Date *</label>
+                  <input
+                    type="date"
+                    value={saleForm.billDate || new Date().toISOString().split("T")[0]}
+                    onChange={(e) => setSaleForm({ ...saleForm, billDate: e.target.value })}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1.5">
+                    {isSimpleMode ? "Due Date (Udhar Kab Milega)" : "Due Date"}
+                  </label>
+                  <input
+                    type="date"
+                    value={saleForm.dueDate}
+                    onChange={(e) => setSaleForm({ ...saleForm, dueDate: e.target.value })}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
+                  />
+                </div>
               </div>
 
               {!isSimpleMode && data.businessProfile?.accountType !== "product_based" && (
@@ -1904,244 +2043,244 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
       {modalOpen === "purchase" && (() => {
         const isProductAcc = data.businessProfile?.accountType === "product_based";
         return (
-        <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-sm crm-modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-5 sm:p-6 shadow-xl border border-slate-200 max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-              <h3 className="font-bold text-slate-950 text-base">
-                {isProductAcc
-                  ? isSimpleMode
-                    ? "New Stock Purchase (Maal Kharid Bill)"
-                    : "Create Stock Purchase Order (PO)"
-                  : "Create Purchase Order (PO)"}
-              </h3>
-              <button onClick={() => setModalOpen("none")} className="text-slate-400 hover:text-slate-700">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <form
-              onSubmit={(e) =>
-                handleCreatePurchase(e, {
-                  itemId: poRestockItemId ? Number(poRestockItemId) : undefined,
-                  qty: poRestockQty ? Number(poRestockQty) : undefined,
-                  autoRestock: poAutoRestock && Boolean(poRestockItemId),
-                })
-              }
-              className="mt-4 space-y-3.5 text-xs"
-            >
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1.5">PO Number *</label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="PO-2026-081"
-                    value={purchaseForm.poNumber}
-                    onChange={(e) => setPurchaseForm({ ...purchaseForm, poNumber: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 uppercase font-mono focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-                <CustomSelect
-                  label={isProductAcc ? "Receiving Shop / Warehouse" : !isSimpleMode ? "Receiving Site / Storehouse" : "Assign to Site"}
-                  value={purchaseForm.siteId}
-                  onChange={(e) => setPurchaseForm({ ...purchaseForm, siteId: e.target.value })}
-                  options={
-                    isProductAcc
-                      ? [
+          <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-sm crm-modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4">
+            <div className="bg-white rounded-2xl max-w-lg w-full p-5 sm:p-6 shadow-xl border border-slate-200 max-h-[90vh] overflow-y-auto">
+              <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+                <h3 className="font-bold text-slate-950 text-base">
+                  {isProductAcc
+                    ? isSimpleMode
+                      ? "New Stock Purchase (Maal Kharid Bill)"
+                      : "Create Stock Purchase Order (PO)"
+                    : "Create Purchase Order (PO)"}
+                </h3>
+                <button onClick={() => setModalOpen("none")} className="text-slate-400 hover:text-slate-700">
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+              <form
+                onSubmit={(e) =>
+                  handleCreatePurchase(e, {
+                    itemId: poRestockItemId ? Number(poRestockItemId) : undefined,
+                    qty: poRestockQty ? Number(poRestockQty) : undefined,
+                    autoRestock: poAutoRestock && Boolean(poRestockItemId),
+                  })
+                }
+                className="mt-4 space-y-3.5 text-xs"
+              >
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1.5">PO Number *</label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="PO-2026-081"
+                      value={purchaseForm.poNumber}
+                      onChange={(e) => setPurchaseForm({ ...purchaseForm, poNumber: e.target.value })}
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 uppercase font-mono focus:outline-none focus:ring-2 focus:ring-slate-900"
+                    />
+                  </div>
+                  <CustomSelect
+                    label={isProductAcc ? "Receiving Shop / Warehouse" : !isSimpleMode ? "Receiving Site / Storehouse" : "Assign to Site"}
+                    value={purchaseForm.siteId}
+                    onChange={(e) => setPurchaseForm({ ...purchaseForm, siteId: e.target.value })}
+                    options={
+                      isProductAcc
+                        ? [
                           ...((data.shops || []).length === 0 && (data.warehouses || []).length === 0
                             ? [{ value: "1", label: "Main Shop / Godown" }]
                             : []),
                           ...(data.shops || []).map((s) => ({ value: s.id, label: `Shop: ${s.name}` })),
                           ...(data.warehouses || []).map((w) => ({ value: w.id, label: `Warehouse: ${w.name}` })),
                         ]
-                      : [
+                        : [
                           ...(data.sites.length === 0 && (data.warehouses || []).length === 0
                             ? [{ value: "1", label: "Main Site" }]
                             : []),
                           ...data.sites.map((s) => ({ value: s.id, label: `Site: ${s.name}` })),
                           ...(!isSimpleMode
                             ? (data.warehouses || []).map((w) => ({
-                                value: `wh:${w.id}`,
-                                label: `Storehouse: ${w.name}`,
-                              }))
+                              value: `wh:${w.id}`,
+                              label: `Storehouse: ${w.name}`,
+                            }))
                             : []),
                         ]
-                  }
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1.5">
-                    {isProductAcc ? "Supplier Name *" : "Vendor Name *"}
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    list="dammerz-vendors-datalist"
-                    placeholder={isProductAcc ? "e.g. Balaji Wholesale Traders" : "e.g. Shree Ji Steel Corp"}
-                    value={purchaseForm.vendorName}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      const matched = data.vendors.find(
-                        (v) => v.name.toLowerCase() === val.trim().toLowerCase()
-                      );
-                      setPurchaseForm({
-                        ...purchaseForm,
-                        vendorName: val,
-                        ...(matched?.gstin ? { vendorGstin: matched.gstin } : {}),
-                      });
-                    }}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
+                    }
                   />
                 </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1.5">
-                    {isProductAcc ? "Supplier GSTIN" : "Vendor GSTIN"}
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="07AAACS1234F1Z5"
-                    value={purchaseForm.vendorGstin}
-                    onChange={(e) => setPurchaseForm({ ...purchaseForm, vendorGstin: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 uppercase font-mono focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-              </div>
 
-              {data.inventory.length > 0 && (
-                <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-200 space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-amber-900">
-                      Link Stock Item (Auto-Restock Inventory)
-                    </span>
-                    <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-amber-900 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={poAutoRestock}
-                        onChange={(e) => setPoAutoRestock(e.target.checked)}
-                        className="rounded border-amber-300"
-                      />
-                      <span>Auto-add on Delivery</span>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1.5">
+                      {isProductAcc ? "Supplier Name *" : "Vendor Name *"}
                     </label>
-                  </div>
-                  <div className="grid grid-cols-3 gap-2">
-                    <div className="col-span-2">
-                      <ModernSelect
-                        value={poRestockItemId}
-                        onChange={(e) => {
-                          const id = e.target.value;
-                          setPoRestockItemId(id);
-                          const picked = data.inventory.find((i) => String(i.id) === id);
-                          const q = Number(poRestockQty) || 10;
-                          if (picked) {
-                            if (!poRestockQty) setPoRestockQty(String(q));
-                            setPurchaseForm((prev) => ({
-                              ...prev,
-                              itemsSummary: prev.itemsSummary || `${q} ${picked.unit} ${picked.name}`,
-                              totalAmount: prev.totalAmount || String(Math.round(q * picked.unitCost)),
-                            }));
-                          }
-                        }}
-                        className="w-full px-3 py-2 rounded-xl border border-amber-200 bg-white text-xs font-semibold focus:outline-none"
-                      >
-                        <option value="">-- Optional: Pick Stock Item to Restock --</option>
-                        {data.inventory.map((item) => (
-                          <option key={item.id} value={String(item.id)}>
-                            {item.name} ({item.currentStock} {item.unit} in stock)
-                          </option>
-                        ))}
-                      </ModernSelect>
-                    </div>
                     <input
-                      type="number"
-                      min="1"
-                      placeholder="Qty"
-                      value={poRestockQty}
+                      type="text"
+                      required
+                      list="dammerz-vendors-datalist"
+                      placeholder={isProductAcc ? "e.g. Balaji Wholesale Traders" : "e.g. Shree Ji Steel Corp"}
+                      value={purchaseForm.vendorName}
                       onChange={(e) => {
-                        const qStr = e.target.value;
-                        setPoRestockQty(qStr);
-                        const q = Number(qStr) || 0;
-                        const picked = data.inventory.find((i) => String(i.id) === poRestockItemId);
-                        if (picked && q > 0) {
-                          setPurchaseForm((prev) => ({
-                            ...prev,
-                            itemsSummary: `${q} ${picked.unit} ${picked.name}`,
-                            totalAmount: String(Math.round(q * picked.unitCost)),
-                          }));
-                        }
+                        const val = e.target.value;
+                        const matched = data.vendors.find(
+                          (v) => v.name.toLowerCase() === val.trim().toLowerCase()
+                        );
+                        setPurchaseForm({
+                          ...purchaseForm,
+                          vendorName: val,
+                          ...(matched?.gstin ? { vendorGstin: matched.gstin } : {}),
+                        });
                       }}
-                      className="px-3 py-2 rounded-xl border border-amber-200 bg-white text-xs font-bold focus:outline-none"
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1.5">
+                      {isProductAcc ? "Supplier GSTIN" : "Vendor GSTIN"}
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="07AAACS1234F1Z5"
+                      value={purchaseForm.vendorGstin}
+                      onChange={(e) => setPurchaseForm({ ...purchaseForm, vendorGstin: e.target.value })}
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 uppercase font-mono focus:outline-none focus:ring-2 focus:ring-slate-900"
                     />
                   </div>
                 </div>
-              )}
 
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1.5">
-                  {isProductAcc ? "Items Purchased *" : "Items / Materials Summary *"}
-                </label>
-                <input
-                  type="text"
-                  required
-                  placeholder={isProductAcc ? "e.g. 50 Bags Cement + 20 Boxes Nails" : "e.g. 25 Tons Fe550D TMT Steel 16mm"}
-                  value={purchaseForm.itemsSummary}
-                  onChange={(e) => setPurchaseForm({ ...purchaseForm, itemsSummary: e.target.value })}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                />
-              </div>
+                {data.inventory.length > 0 && (
+                  <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-200 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-amber-900">
+                        Link Stock Item (Auto-Restock Inventory)
+                      </span>
+                      <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-amber-900 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={poAutoRestock}
+                          onChange={(e) => setPoAutoRestock(e.target.checked)}
+                          className="rounded border-amber-300"
+                        />
+                        <span>Auto-add on Delivery</span>
+                      </label>
+                    </div>
+                    <div className="grid grid-cols-3 gap-2">
+                      <div className="col-span-2">
+                        <ModernSelect
+                          value={poRestockItemId}
+                          onChange={(e) => {
+                            const id = e.target.value;
+                            setPoRestockItemId(id);
+                            const picked = data.inventory.find((i) => String(i.id) === id);
+                            const q = Number(poRestockQty) || 10;
+                            if (picked) {
+                              if (!poRestockQty) setPoRestockQty(String(q));
+                              setPurchaseForm((prev) => ({
+                                ...prev,
+                                itemsSummary: prev.itemsSummary || `${q} ${picked.unit} ${picked.name}`,
+                                totalAmount: prev.totalAmount || String(Math.round(q * picked.unitCost)),
+                              }));
+                            }
+                          }}
+                          className="w-full px-3 py-2 rounded-xl border border-amber-200 bg-white text-xs font-semibold focus:outline-none"
+                        >
+                          <option value="">-- Optional: Pick Stock Item to Restock --</option>
+                          {data.inventory.map((item) => (
+                            <option key={item.id} value={String(item.id)}>
+                              {item.name} ({item.currentStock} {item.unit} in stock)
+                            </option>
+                          ))}
+                        </ModernSelect>
+                      </div>
+                      <input
+                        type="number"
+                        min="1"
+                        placeholder="Qty"
+                        value={poRestockQty}
+                        onChange={(e) => {
+                          const qStr = e.target.value;
+                          setPoRestockQty(qStr);
+                          const q = Number(qStr) || 0;
+                          const picked = data.inventory.find((i) => String(i.id) === poRestockItemId);
+                          if (picked && q > 0) {
+                            setPurchaseForm((prev) => ({
+                              ...prev,
+                              itemsSummary: `${q} ${picked.unit} ${picked.name}`,
+                              totalAmount: String(Math.round(q * picked.unitCost)),
+                            }));
+                          }
+                        }}
+                        className="px-3 py-2 rounded-xl border border-amber-200 bg-white text-xs font-bold focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                )}
 
-              <div className="grid grid-cols-3 gap-3">
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1.5">Total Amount (INR) *</label>
+                  <label className="block font-semibold text-slate-700 mb-1.5">
+                    {isProductAcc ? "Items Purchased *" : "Items / Materials Summary *"}
+                  </label>
                   <input
-                    type="number"
+                    type="text"
                     required
-                    placeholder={isProductAcc ? "45000" : "1650000"}
-                    value={purchaseForm.totalAmount}
-                    onChange={(e) => setPurchaseForm({ ...purchaseForm, totalAmount: e.target.value })}
+                    placeholder={isProductAcc ? "e.g. 50 Bags Cement + 20 Boxes Nails" : "e.g. 25 Tons Fe550D TMT Steel 16mm"}
+                    value={purchaseForm.itemsSummary}
+                    onChange={(e) => setPurchaseForm({ ...purchaseForm, itemsSummary: e.target.value })}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
                   />
                 </div>
-                <CustomSelect
-                  label="Delivery Status"
-                  value={purchaseForm.deliveryStatus}
-                  onChange={(e) => setPurchaseForm({ ...purchaseForm, deliveryStatus: e.target.value as "ordered" | "in_transit" | "delivered" })}
-                  options={[
-                    { value: "ordered", label: "Ordered" },
-                    { value: "in_transit", label: "In Transit" },
-                    { value: "delivered", label: isProductAcc ? "Delivered (Add to Stock)" : "Delivered to Site" },
-                  ]}
-                />
-                <CustomSelect
-                  label="Payment Status"
-                  value={purchaseForm.paymentStatus}
-                  onChange={(e) => setPurchaseForm({ ...purchaseForm, paymentStatus: e.target.value as "paid" | "pending" | "advance_paid" })}
-                  options={[
-                    { value: "pending", label: "Pending" },
-                    { value: "advance_paid", label: "Advance Paid" },
-                    { value: "paid", label: "Paid" },
-                  ]}
-                />
-              </div>
 
-              <div className="pt-3 flex justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setModalOpen("none")}
-                  className="px-4 py-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 font-semibold"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="px-4 py-2 rounded-xl bg-slate-900 text-white font-semibold hover:bg-slate-800 shadow-sm"
-                >
-                  {isProductAcc && isSimpleMode ? "Save Purchase Bill" : "Issue PO"}
-                </button>
-              </div>
-            </form>
+                <div className="grid grid-cols-3 gap-3">
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1.5">Total Amount (INR) *</label>
+                    <input
+                      type="number"
+                      required
+                      placeholder={isProductAcc ? "45000" : "1650000"}
+                      value={purchaseForm.totalAmount}
+                      onChange={(e) => setPurchaseForm({ ...purchaseForm, totalAmount: e.target.value })}
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
+                    />
+                  </div>
+                  <CustomSelect
+                    label="Delivery Status"
+                    value={purchaseForm.deliveryStatus}
+                    onChange={(e) => setPurchaseForm({ ...purchaseForm, deliveryStatus: e.target.value as "ordered" | "in_transit" | "delivered" })}
+                    options={[
+                      { value: "ordered", label: "Ordered" },
+                      { value: "in_transit", label: "In Transit" },
+                      { value: "delivered", label: isProductAcc ? "Delivered (Add to Stock)" : "Delivered to Site" },
+                    ]}
+                  />
+                  <CustomSelect
+                    label="Payment Status"
+                    value={purchaseForm.paymentStatus}
+                    onChange={(e) => setPurchaseForm({ ...purchaseForm, paymentStatus: e.target.value as "paid" | "pending" | "advance_paid" })}
+                    options={[
+                      { value: "pending", label: "Pending" },
+                      { value: "advance_paid", label: "Advance Paid" },
+                      { value: "paid", label: "Paid" },
+                    ]}
+                  />
+                </div>
+
+                <div className="pt-3 flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setModalOpen("none")}
+                    className="px-4 py-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 font-semibold"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-4 py-2 rounded-xl bg-slate-900 text-white font-semibold hover:bg-slate-800 shadow-sm"
+                  >
+                    {isProductAcc && isSimpleMode ? "Save Purchase Bill" : "Issue PO"}
+                  </button>
+                </div>
+              </form>
+            </div>
           </div>
-        </div>
         );
       })()}
 
@@ -2150,12 +2289,12 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
         const isProductAcc = data.businessProfile?.accountType === "product_based";
         const staffLocations = isProductAcc
           ? [
-              ...(data.shops || []).map((s) => ({ value: s.id, label: `${s.name} (Branch)` })),
-              ...(data.warehouses || []).map((w) => ({
-                value: w.id,
-                label: `${w.name} (${isSimpleMode ? "Godown" : "Warehouse"})`,
-              })),
-            ]
+            ...(data.shops || []).map((s) => ({ value: s.id, label: `${s.name} (Branch)` })),
+            ...(data.warehouses || []).map((w) => ({
+              value: w.id,
+              label: `${w.name} (${isSimpleMode ? "Godown" : "Warehouse"})`,
+            })),
+          ]
           : data.sites.map((s) => ({ value: s.id, label: s.name }));
 
         const buildOnboardingOpts = (): StaffOnboardingSubmitOpts => ({
@@ -2191,272 +2330,300 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
             .replace(/(^\.|\.$)/g, "");
 
         return (
-        <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-sm crm-modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4">
-          <div className="bg-white rounded-2xl max-w-xl w-full p-5 sm:p-6 shadow-xl border border-slate-200 max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-              <div>
-                <h3 className="font-bold text-slate-950 text-base">
-                  {isSimpleMode
-                    ? "Onboard Staff / Worker (Kaamgar)"
-                    : "Employee Onboarding Wizard"}
-                </h3>
-                <p className="text-[11px] text-slate-500">
-                  {staffStep === 1
-                    ? "Step 1 of 3 — Role, Assignment & Compensation"
-                    : staffStep === 2
-                      ? "Step 2 of 3 — Contact, KYC, Bank & Readiness Checklist"
-                      : "Step 3 of 3 — Business Management Application Access & Welcome Credentials"}
-                </p>
-              </div>
-              <button onClick={() => setModalOpen("none")} className="text-slate-400 hover:text-slate-700">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            {/* 3-Step Interactive Progress Bar */}
-            <div className="grid grid-cols-3 gap-1.5 mt-3 text-[11px] font-bold">
-              {(
-                [
-                  [1, "1. Role & Pay"],
-                  [2, "2. KYC & Bank"],
-                  [3, "3. Portal Access"],
-                ] as const
-              ).map(([stepNum, stepLbl]) => (
-                <button
-                  key={stepNum}
-                  type="button"
-                  onClick={() => setStaffStep(stepNum)}
-                  className={`py-1.5 px-2 rounded-xl border transition text-center cursor-pointer ${
-                    staffStep === stepNum
-                      ? "bg-slate-900 text-white border-slate-900"
-                      : staffStep > stepNum
-                        ? "bg-emerald-50 text-emerald-800 border-emerald-200"
-                        : "bg-slate-50 text-slate-500 border-slate-200"
-                  }`}
-                >
-                  {stepLbl}
+          <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-sm crm-modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4">
+            <div className="bg-white rounded-2xl max-w-xl w-full p-5 sm:p-6 shadow-xl border border-slate-200 max-h-[90vh] overflow-y-auto">
+              <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+                <div>
+                  <h3 className="font-bold text-slate-950 text-base">
+                    {isSimpleMode
+                      ? "Onboard Staff / Worker (Kaamgar)"
+                      : "Employee Onboarding Wizard"}
+                  </h3>
+                  <p className="text-[11px] text-slate-500">
+                    {staffStep === 1
+                      ? "Step 1 of 3 — Role, Assignment & Compensation"
+                      : staffStep === 2
+                        ? "Step 2 of 3 — Contact, KYC, Bank & Readiness Checklist"
+                        : "Step 3 of 3 — Business Management Application Access & Welcome Credentials"}
+                  </p>
+                </div>
+                <button onClick={() => setModalOpen("none")} className="text-slate-400 hover:text-slate-700">
+                  <X className="w-5 h-5" />
                 </button>
-              ))}
-            </div>
+              </div>
 
-            <form
-              onSubmit={(e) => handleCreateStaff(e, buildOnboardingOpts())}
-              className="mt-4 space-y-3.5 text-xs"
-            >
-              {staffStep === 1 && (
-                <>
-                  <div className="grid grid-cols-3 gap-3">
-                    <div className="col-span-2">
-                      <label className="block font-semibold text-slate-700 mb-1.5">
-                        {isProductAcc ? "Employee Full Name *" : "Employee / Crew Name *"}
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        placeholder={
-                          isProductAcc
-                            ? "e.g. Suresh Verma"
-                            : "e.g. Rohit Kumar / Rameshwar Masons Gang"
-                        }
-                        value={staffForm.name}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          setStaffForm({ ...staffForm, name: val });
-                          if (!empLoginUser) {
-                            const slug = suggestEmailSlug(val);
-                            if (slug) setEmpLoginUser(`${slug}@dammerz.in`);
+              {/* 3-Step Interactive Progress Bar */}
+              <div className="grid grid-cols-3 gap-1.5 mt-3 text-[11px] font-bold">
+                {(
+                  [
+                    [1, "1. Role & Pay"],
+                    [2, "2. KYC & Bank"],
+                    [3, "3. Portal Access"],
+                  ] as const
+                ).map(([stepNum, stepLbl]) => (
+                  <button
+                    key={stepNum}
+                    type="button"
+                    onClick={() => setStaffStep(stepNum)}
+                    className={`py-1.5 px-2 rounded-xl border transition text-center cursor-pointer ${staffStep === stepNum
+                        ? "bg-slate-900 text-white border-slate-900"
+                        : staffStep > stepNum
+                          ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+                          : "bg-slate-50 text-slate-500 border-slate-200"
+                      }`}
+                  >
+                    {stepLbl}
+                  </button>
+                ))}
+              </div>
+
+              <form
+                onSubmit={(e) => handleCreateStaff(e, buildOnboardingOpts())}
+                className="mt-4 space-y-3.5 text-xs"
+              >
+                {staffStep === 1 && (
+                  <>
+                    <div className="grid grid-cols-3 gap-3">
+                      <div className="col-span-2">
+                        <label className="block font-semibold text-slate-700 mb-1.5">
+                          {isProductAcc ? "Employee Full Name *" : "Employee / Crew Name *"}
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          placeholder={
+                            isProductAcc
+                              ? "e.g. Suresh Verma"
+                              : "e.g. Rohit Kumar / Rameshwar Masons Gang"
                           }
-                        }}
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                      />
+                          value={staffForm.name}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setStaffForm({ ...staffForm, name: val });
+                            if (!empLoginUser) {
+                              const slug = suggestEmailSlug(val);
+                              if (slug) setEmpLoginUser(`${slug}@dammerz.in`);
+                            }
+                          }}
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-semibold text-slate-700 mb-1.5">Employee ID</label>
+                        <input
+                          type="text"
+                          value={empCode}
+                          onChange={(e) => setEmpCode(e.target.value.toUpperCase())}
+                          placeholder="EMP-101"
+                          className="w-full px-3 py-2.5 rounded-xl border border-slate-200 font-mono uppercase focus:outline-none focus:ring-2 focus:ring-slate-900"
+                        />
+                      </div>
                     </div>
-                    <div>
-                      <label className="block font-semibold text-slate-700 mb-1.5">Employee ID</label>
-                      <input
-                        type="text"
-                        value={empCode}
-                        onChange={(e) => setEmpCode(e.target.value.toUpperCase())}
-                        placeholder="EMP-101"
-                        className="w-full px-3 py-2.5 rounded-xl border border-slate-200 font-mono uppercase focus:outline-none focus:ring-2 focus:ring-slate-900"
-                      />
-                    </div>
-                  </div>
 
-                  <div className="grid grid-cols-2 gap-3">
-                    <CustomSelect
-                      label={isProductAcc ? (isSimpleMode ? "Assigned Branch / Godown" : "Assigned Branch / Warehouse") : "Assigned Project Site"}
-                      value={staffForm.siteId}
-                      onChange={(e) => setStaffForm({ ...staffForm, siteId: e.target.value })}
-                      options={[
-                        ...(staffLocations.length === 0
-                          ? [{ value: "1", label: data.businessProfile?.companyName || (isProductAcc ? "Main Branch" : "Main Site") }]
-                          : []),
-                        ...staffLocations,
-                      ]}
-                    />
-                    <CustomSelect
-                      label="Employment Type"
-                      value={staffForm.roleType}
-                      onChange={(e) => {
-                        const nextRole = e.target.value as "monthly_staff" | "daily_labor" | "contractor_team";
-                        const nextSalaryType =
-                          isSimpleMode && staffForm.salaryType === "theka"
-                            ? "theka"
-                            : nextRole === "monthly_staff"
-                              ? "monthly"
-                              : "daily_wage";
-                        setStaffForm({
-                          ...staffForm,
-                          roleType: nextRole,
-                          salaryType: nextSalaryType,
-                          dailyWage: nextRole === "monthly_staff" ? "" : staffForm.dailyWage,
-                          monthlySalary: nextRole === "monthly_staff" ? staffForm.monthlySalary : "",
-                        });
-                      }}
-                      options={
-                        isProductAcc
-                          ? [
+                    <div className="grid grid-cols-2 gap-3">
+                      <CustomSelect
+                        label={isProductAcc ? (isSimpleMode ? "Assigned Branch / Godown" : "Assigned Branch / Warehouse") : "Assigned Project Site"}
+                        value={staffForm.siteId}
+                        onChange={(e) => setStaffForm({ ...staffForm, siteId: e.target.value })}
+                        options={[
+                          ...(staffLocations.length === 0
+                            ? [{ value: "1", label: data.businessProfile?.companyName || (isProductAcc ? "Main Branch" : "Main Site") }]
+                            : []),
+                          ...staffLocations,
+                        ]}
+                      />
+                      <CustomSelect
+                        label="Employment Type"
+                        value={staffForm.roleType}
+                        onChange={(e) => {
+                          const nextRole = e.target.value as "monthly_staff" | "daily_labor" | "contractor_team";
+                          const nextSalaryType =
+                            isSimpleMode && staffForm.salaryType === "theka"
+                              ? "theka"
+                              : nextRole === "monthly_staff"
+                                ? "monthly"
+                                : "daily_wage";
+                          setStaffForm({
+                            ...staffForm,
+                            roleType: nextRole,
+                            salaryType: nextSalaryType,
+                            dailyWage: nextRole === "monthly_staff" ? "" : staffForm.dailyWage,
+                            monthlySalary: nextRole === "monthly_staff" ? staffForm.monthlySalary : "",
+                          });
+                        }}
+                        options={
+                          isProductAcc
+                            ? [
                               { value: "monthly_staff", label: isSimpleMode ? "Monthly Staff / Counter" : "Monthly Salaried Staff" },
                               { value: "daily_labor", label: isSimpleMode ? "Daily Wage / Helper (Dihadi)" : "Daily Wage Helper / Loader" },
                               { value: "contractor_team", label: "Factory / Delivery Team" },
                             ]
-                          : [
+                            : [
                               { value: "monthly_staff", label: "Monthly Engineer / Salaried Staff" },
                               { value: "daily_labor", label: "Daily Wage Labor" },
                               { value: "contractor_team", label: "Subcontractor Gang" },
                             ]
-                      }
-                    />
-                  </div>
+                        }
+                      />
+                    </div>
 
-                  <div className="grid grid-cols-3 gap-3">
-                    <div>
-                      <label className="block font-semibold text-slate-700 mb-1.5">
-                        {isProductAcc ? "Role / Work" : "Trade / Designation"}
-                      </label>
-                      <input
-                        type="text"
-                        placeholder={isProductAcc ? "Salesman, Storekeeper" : "Site Engineer, Mason"}
-                        value={staffForm.trade}
-                        onChange={(e) => setStaffForm({ ...staffForm, trade: e.target.value })}
-                        className="w-full px-3 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                      />
-                    </div>
-                    <div>
-                      <label className="block font-semibold text-slate-700 mb-1.5">Department</label>
-                      <input
-                        type="text"
-                        value={empDept}
-                        onChange={(e) => setEmpDept(e.target.value)}
-                        placeholder="Site Execution"
-                        className="w-full px-3 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                      />
-                    </div>
-                    <div>
-                      <label className="block font-semibold text-slate-700 mb-1.5">Joining Date</label>
-                      <input
-                        type="date"
-                        value={empJoinDate}
-                        onChange={(e) => setEmpJoinDate(e.target.value)}
-                        className="w-full px-3 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/90 space-y-2.5">
-                    {isSimpleMode && (
+                    <div className="grid grid-cols-3 gap-3">
                       <div>
-                        <label className="block text-[11px] font-bold text-slate-600 uppercase tracking-wider mb-1.5">
-                          Salary Type (Tankhwah Ka Tarika)
+                        <label className="block font-semibold text-slate-700 mb-1.5">
+                          {isProductAcc ? "Role / Work" : "Trade / Designation"}
                         </label>
-                        <div className="grid grid-cols-3 gap-1.5 bg-white p-1 rounded-xl border border-slate-200 text-[11px] font-bold">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setStaffForm({
-                                ...staffForm,
-                                salaryType: "daily_wage",
-                                roleType: staffForm.roleType === "monthly_staff" ? "daily_labor" : staffForm.roleType,
-                                monthlySalary: "",
-                              })
-                            }
-                            className={`py-1.5 px-2 rounded-lg transition cursor-pointer ${
-                              staffForm.salaryType === "daily_wage"
-                                ? "bg-slate-900 text-white shadow-2xs"
-                                : "text-slate-600 hover:bg-slate-50"
-                            }`}
-                          >
-                            Daily (Dihadi)
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setStaffForm({
-                                ...staffForm,
-                                salaryType: "monthly",
-                                roleType: "monthly_staff",
-                                dailyWage: "",
-                              })
-                            }
-                            className={`py-1.5 px-2 rounded-lg transition cursor-pointer ${
-                              staffForm.salaryType === "monthly"
-                                ? "bg-slate-900 text-white shadow-2xs"
-                                : "text-slate-600 hover:bg-slate-50"
-                            }`}
-                          >
-                            Monthly (Mahina)
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setStaffForm({
-                                ...staffForm,
-                                salaryType: "theka",
-                                roleType: "contractor_team",
-                                dailyWage: "",
-                                monthlySalary: "",
-                              })
-                            }
-                            className={`py-1.5 px-2 rounded-lg transition cursor-pointer ${
-                              staffForm.salaryType === "theka"
-                                ? "bg-indigo-600 text-white shadow-2xs"
-                                : "text-indigo-700 hover:bg-indigo-50"
-                            }`}
-                          >
-                            Theka (Custom ₹)
-                          </button>
-                        </div>
+                        <input
+                          type="text"
+                          placeholder={isProductAcc ? "Salesman, Storekeeper" : "Site Engineer, Mason"}
+                          value={staffForm.trade}
+                          onChange={(e) => setStaffForm({ ...staffForm, trade: e.target.value })}
+                          className="w-full px-3 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
+                        />
                       </div>
-                    )}
+                      <div>
+                        <label className="block font-semibold text-slate-700 mb-1.5">Department</label>
+                        <input
+                          type="text"
+                          value={empDept}
+                          onChange={(e) => setEmpDept(e.target.value)}
+                          placeholder="Site Execution"
+                          className="w-full px-3 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-semibold text-slate-700 mb-1.5">Joining Date</label>
+                        <input
+                          type="date"
+                          value={empJoinDate}
+                          onChange={(e) => setEmpJoinDate(e.target.value)}
+                          className="w-full px-3 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
+                        />
+                      </div>
+                    </div>
 
-                    {isSimpleMode && staffForm.salaryType === "theka" ? (
-                      <div className="space-y-2.5">
+                    <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/90 space-y-2.5">
+                      {isSimpleMode && (
                         <div>
-                          <label className="block font-semibold text-slate-700 mb-1">
-                            {isSimpleMode
-                              ? "Work / Theka Name (Jaise: 5 Sofe ka Theka)"
-                              : "Project / Contract Work Description"}
+                          <label className="block text-[11px] font-bold text-slate-600 uppercase tracking-wider mb-1.5">
+                            Salary Type (Tankhwah Ka Tarika)
                           </label>
-                          <input
-                            type="text"
-                            placeholder={
-                              isSimpleMode
-                                ? "e.g. 5 Sofe ka Theka, Gate Painting"
-                                : "e.g. Lobby False Ceiling Contract, 5 Sofas"
-                            }
-                            value={staffForm.thekaTitle}
-                            onChange={(e) => setStaffForm({ ...staffForm, thekaTitle: e.target.value })}
-                            className="w-full px-3.5 py-2.5 rounded-xl border border-indigo-200 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-600"
-                          />
+                          <div className="grid grid-cols-3 gap-1.5 bg-white p-1 rounded-xl border border-slate-200 text-[11px] font-bold">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setStaffForm({
+                                  ...staffForm,
+                                  salaryType: "daily_wage",
+                                  roleType: staffForm.roleType === "monthly_staff" ? "daily_labor" : staffForm.roleType,
+                                  monthlySalary: "",
+                                })
+                              }
+                              className={`py-1.5 px-2 rounded-lg transition cursor-pointer ${staffForm.salaryType === "daily_wage"
+                                  ? "bg-slate-900 text-white shadow-2xs"
+                                  : "text-slate-600 hover:bg-slate-50"
+                                }`}
+                            >
+                              Daily (Dihadi)
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setStaffForm({
+                                  ...staffForm,
+                                  salaryType: "monthly",
+                                  roleType: "monthly_staff",
+                                  dailyWage: "",
+                                })
+                              }
+                              className={`py-1.5 px-2 rounded-lg transition cursor-pointer ${staffForm.salaryType === "monthly"
+                                  ? "bg-slate-900 text-white shadow-2xs"
+                                  : "text-slate-600 hover:bg-slate-50"
+                                }`}
+                            >
+                              Monthly (Mahina)
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setStaffForm({
+                                  ...staffForm,
+                                  salaryType: "theka",
+                                  roleType: "contractor_team",
+                                  dailyWage: "",
+                                  monthlySalary: "",
+                                })
+                              }
+                              className={`py-1.5 px-2 rounded-lg transition cursor-pointer ${staffForm.salaryType === "theka"
+                                  ? "bg-indigo-600 text-white shadow-2xs"
+                                  : "text-indigo-700 hover:bg-indigo-50"
+                                }`}
+                            >
+                              Theka (Custom ₹)
+                            </button>
+                          </div>
                         </div>
-                        <div>
-                          <div className="flex items-center justify-between gap-2 mb-1">
-                            <label className="font-semibold text-slate-700">
-                              {isSimpleMode ? "Custom Theka Amount (₹) *" : "Custom Project Payout (INR) *"}
+                      )}
+
+                      {isSimpleMode && staffForm.salaryType === "theka" ? (
+                        <div className="space-y-2.5">
+                          <div>
+                            <label className="block font-semibold text-slate-700 mb-1">
+                              {isSimpleMode
+                                ? "Work / Theka Name (Jaise: 5 Sofe ka Theka)"
+                                : "Project / Contract Work Description"}
                             </label>
-                            {Number(staffForm.thekaAmount) > 0 && (
+                            <input
+                              type="text"
+                              placeholder={
+                                isSimpleMode
+                                  ? "e.g. 5 Sofe ka Theka, Gate Painting"
+                                  : "e.g. Lobby False Ceiling Contract, 5 Sofas"
+                              }
+                              value={staffForm.thekaTitle}
+                              onChange={(e) => setStaffForm({ ...staffForm, thekaTitle: e.target.value })}
+                              className="w-full px-3.5 py-2.5 rounded-xl border border-indigo-200 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-600"
+                            />
+                          </div>
+                          <div>
+                            <div className="flex items-center justify-between gap-2 mb-1">
+                              <label className="font-semibold text-slate-700">
+                                {isSimpleMode ? "First Theka Amount (₹) (Optional)" : "Custom Project Payout (INR)"}
+                              </label>
+                              {Number(staffForm.thekaAmount) > 0 && (
+                                <span className="text-[11px] font-bold text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded-md border border-indigo-200">
+                                  Fixed ₹{Number(staffForm.thekaAmount).toLocaleString("en-IN")} · No Auto-PF
+                                </span>
+                              )}
+                            </div>
+                            <input
+                              type="number"
+                              min="0"
+                              placeholder="e.g. 12000 (or leave blank & add later)"
+                              value={staffForm.thekaAmount}
+                              onChange={(e) =>
+                                setStaffForm({
+                                  ...staffForm,
+                                  thekaAmount: e.target.value,
+                                  dailyWage: "",
+                                  monthlySalary: "",
+                                })
+                              }
+                              className="w-full px-3.5 py-2.5 rounded-xl border border-indigo-200 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-600"
+                            />
+                            <p className="text-[10.5px] text-slate-500 mt-1">
+                              {isSimpleMode
+                                ? "Ek baar worker add karein — baad mein usi worker par '+ New Theka' se naya kaam, uska payment aur kharch history date ke saath track karein."
+                                : "You can add additional project payouts or advances anytime from the attendance panel."}
+                            </p>
+                          </div>
+                        </div>
+                      ) : (isSimpleMode ? staffForm.salaryType === "monthly" : staffForm.roleType === "monthly_staff") ? (
+                        <div>
+                          <div className="flex items-center justify-between gap-2 mb-1.5">
+                            <label className="font-semibold text-slate-700">Monthly Salary (INR) *</label>
+                            {Number(staffForm.monthlySalary) > 0 && (
                               <span className="text-[11px] font-bold text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded-md border border-indigo-200">
-                                Fixed ₹{Number(staffForm.thekaAmount).toLocaleString("en-IN")} · No Auto-PF
+                                ≈ ₹{Math.round(Number(staffForm.monthlySalary) / 30).toLocaleString("en-IN")}/day · 12% PF auto-applied
                               </span>
                             )}
                           </div>
@@ -2464,354 +2631,321 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                             type="number"
                             min="1"
                             required
-                            placeholder="e.g. 12000"
-                            value={staffForm.thekaAmount}
-                            onChange={(e) =>
-                              setStaffForm({
-                                ...staffForm,
-                                thekaAmount: e.target.value,
-                                dailyWage: "",
-                                monthlySalary: "",
-                              })
-                            }
-                            className="w-full px-3.5 py-2.5 rounded-xl border border-indigo-200 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-600"
+                            placeholder={isProductAcc ? "e.g. 22000" : "e.g. 45000"}
+                            value={staffForm.monthlySalary}
+                            onChange={(e) => setStaffForm({ ...staffForm, monthlySalary: e.target.value, dailyWage: "" })}
+                            className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-slate-900"
                           />
-                          <p className="text-[10.5px] text-slate-500 mt-1">
-                            {isSimpleMode
-                              ? "Aap baad mein bhi kabhi bhi naya Theka ya custom rakam jod sakte hain."
-                              : "You can add additional project payouts or advances anytime from the attendance panel."}
-                          </p>
                         </div>
-                      </div>
-                    ) : (isSimpleMode ? staffForm.salaryType === "monthly" : staffForm.roleType === "monthly_staff") ? (
+                      ) : (
+                        <div>
+                          <div className="flex items-center justify-between gap-2 mb-1.5">
+                            <label className="font-semibold text-slate-700">Daily Wage Rate (INR) *</label>
+                            {Number(staffForm.dailyWage) > 0 && (
+                              <span className="text-[11px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200">
+                                ≈ ₹{(Number(staffForm.dailyWage) * 26).toLocaleString("en-IN")} / 26 days
+                              </span>
+                            )}
+                          </div>
+                          <input
+                            type="number"
+                            min="1"
+                            required
+                            placeholder={isProductAcc ? "e.g. 550" : "e.g. 750"}
+                            value={staffForm.dailyWage}
+                            onChange={(e) => setStaffForm({ ...staffForm, dailyWage: e.target.value, monthlySalary: "" })}
+                            className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-slate-900"
+                          />
+                        </div>
+                      )}
+                    </div>
+                  </>
+                )}
+
+                {staffStep === 2 && (
+                  <>
+                    <div className="grid grid-cols-2 gap-3">
                       <div>
-                        <div className="flex items-center justify-between gap-2 mb-1.5">
-                          <label className="font-semibold text-slate-700">Monthly Salary (INR) *</label>
-                          {Number(staffForm.monthlySalary) > 0 && (
-                            <span className="text-[11px] font-bold text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded-md border border-indigo-200">
-                              ≈ ₹{Math.round(Number(staffForm.monthlySalary) / 30).toLocaleString("en-IN")}/day · 12% PF auto-applied
-                            </span>
-                          )}
-                        </div>
+                        <label className="block font-semibold text-slate-700 mb-1">Phone / WhatsApp Number</label>
                         <input
-                          type="number"
-                          min="1"
-                          required
-                          placeholder={isProductAcc ? "e.g. 22000" : "e.g. 45000"}
-                          value={staffForm.monthlySalary}
-                          onChange={(e) => setStaffForm({ ...staffForm, monthlySalary: e.target.value, dailyWage: "" })}
-                          className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-slate-900"
+                          type="text"
+                          placeholder="+91 98110 00000"
+                          value={staffForm.phone}
+                          onChange={(e) => setStaffForm({ ...staffForm, phone: e.target.value })}
+                          className="w-full px-3 py-2 rounded-xl border border-slate-200"
                         />
+                      </div>
+                      <div>
+                        <label className="block font-semibold text-slate-700 mb-1">Work Email (Optional)</label>
+                        <input
+                          type="email"
+                          placeholder="employee@company.in"
+                          value={empEmail}
+                          onChange={(e) => {
+                            setEmpEmail(e.target.value);
+                            if (e.target.value.includes("@")) setEmpLoginUser(e.target.value);
+                          }}
+                          className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <label className="block font-semibold text-slate-700 mb-1">Emergency Contact</label>
+                        <input
+                          type="text"
+                          placeholder="Name & Phone"
+                          value={empEmergency}
+                          onChange={(e) => setEmpEmergency(e.target.value)}
+                          className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-semibold text-slate-700 mb-1">Reporting Manager</label>
+                        <input
+                          type="text"
+                          placeholder="e.g. Vikram Malhotra"
+                          value={empManager}
+                          onChange={(e) => setEmpManager(e.target.value)}
+                          className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-2.5">
+                      <div>
+                        <label className="block font-semibold text-slate-700 mb-1">ID Proof Type</label>
+                        <ModernSelect
+                          value={empIdType}
+                          onChange={(e) => setEmpIdType(e.target.value as typeof empIdType)}
+                          className="px-2.5 py-2 rounded-xl border border-slate-200 bg-white font-semibold"
+                        >
+                          <option value="Aadhaar">Aadhaar Card</option>
+                          <option value="PAN">PAN Card</option>
+                          <option value="Voter ID">Voter ID</option>
+                          <option value="Driving License">Driving License</option>
+                        </ModernSelect>
+                      </div>
+                      <div>
+                        <label className="block font-semibold text-slate-700 mb-1">ID Last 4 / Ref</label>
+                        <input
+                          type="text"
+                          maxLength={12}
+                          placeholder="e.g. 4829"
+                          value={empIdLast4}
+                          onChange={(e) => setEmpIdLast4(e.target.value)}
+                          className="w-full px-3 py-2 rounded-xl border border-slate-200 font-mono"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-semibold text-slate-700 mb-1">PAN Number</label>
+                        <input
+                          type="text"
+                          placeholder="ABCDE1234F"
+                          value={empPan}
+                          onChange={(e) => setEmpPan(e.target.value.toUpperCase())}
+                          className="w-full px-3 py-2 rounded-xl border border-slate-200 font-mono uppercase"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-2.5">
+                      <div>
+                        <label className="block font-semibold text-slate-700 mb-1">Bank A/C / UPI</label>
+                        <input
+                          type="text"
+                          placeholder="A/C or UPI ID"
+                          value={empBank}
+                          onChange={(e) => setEmpBank(e.target.value)}
+                          className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-semibold text-slate-700 mb-1">IFSC Code</label>
+                        <input
+                          type="text"
+                          placeholder="HDFC0001234"
+                          value={empIfsc}
+                          onChange={(e) => setEmpIfsc(e.target.value.toUpperCase())}
+                          className="w-full px-3 py-2 rounded-xl border border-slate-200 font-mono uppercase"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-semibold text-slate-700 mb-1">PF UAN (Opt.)</label>
+                        <input
+                          type="text"
+                          placeholder="1009XXXX"
+                          value={empUan}
+                          onChange={(e) => setEmpUan(e.target.value)}
+                          className="w-full px-3 py-2 rounded-xl border border-slate-200 font-mono"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                      <span className="text-[11px] font-bold text-slate-700 block">Onboarding Checklist</span>
+                      <div className="flex flex-wrap gap-3 text-[11px] font-semibold text-slate-700">
+                        <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={empCheckId}
+                            onChange={(e) => setEmpCheckId(e.target.checked)}
+                            className="rounded"
+                          />
+                          <span>ID Proof Verified</span>
+                        </label>
+                        <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={empCheckInduction}
+                            onChange={(e) => setEmpCheckInduction(e.target.checked)}
+                            className="rounded"
+                          />
+                          <span>Site / Role Induction Done</span>
+                        </label>
+                        <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={empCheckSafety}
+                            onChange={(e) => setEmpCheckSafety(e.target.checked)}
+                            className="rounded"
+                          />
+                          <span>Safety PPE / Toolkit Issued</span>
+                        </label>
+                      </div>
+                    </div>
+                  </>
+                )}
+
+                {staffStep === 3 && (
+                  <div className="space-y-3">
+                    {userRole !== "owner" ? (
+                      <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs">
+                        Only the workspace <b>Owner</b> can grant portal logins. You can still save the employee&apos;s onboarding record now, and the Owner can enable portal access anytime from <b>Team Logins</b>.
                       </div>
                     ) : (
-                      <div>
-                        <div className="flex items-center justify-between gap-2 mb-1.5">
-                          <label className="font-semibold text-slate-700">Daily Wage Rate (INR) *</label>
-                          {Number(staffForm.dailyWage) > 0 && (
-                            <span className="text-[11px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200">
-                              ≈ ₹{(Number(staffForm.dailyWage) * 26).toLocaleString("en-IN")} / 26 days
+                      <>
+                        <label className="flex items-center justify-between p-3.5 rounded-xl bg-indigo-50/70 border border-indigo-200 cursor-pointer">
+                          <div>
+                            <span className="font-bold text-indigo-950 block">
+                              Also create Portal Login for {staffForm.name || "this employee"}
                             </span>
-                          )}
-                        </div>
-                        <input
-                          type="number"
-                          min="1"
-                          required
-                          placeholder={isProductAcc ? "e.g. 550" : "e.g. 750"}
-                          value={staffForm.dailyWage}
-                          onChange={(e) => setStaffForm({ ...staffForm, dailyWage: e.target.value, monthlySalary: "" })}
-                          className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-slate-900"
-                        />
-                      </div>
-                    )}
-                  </div>
-                </>
-              )}
+                            <span className="text-[11px] text-indigo-700">
+                              Lets engineers, managers, or supervisors sign in to submit DPRs, attendance &amp; site updates.
+                            </span>
+                          </div>
+                          <input
+                            type="checkbox"
+                            checked={empGrantLogin}
+                            onChange={(e) => setEmpGrantLogin(e.target.checked)}
+                            className="w-4 h-4 rounded"
+                          />
+                        </label>
 
-              {staffStep === 2 && (
-                <>
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label className="block font-semibold text-slate-700 mb-1">Phone / WhatsApp Number</label>
-                      <input
-                        type="text"
-                        placeholder="+91 98110 00000"
-                        value={staffForm.phone}
-                        onChange={(e) => setStaffForm({ ...staffForm, phone: e.target.value })}
-                        className="w-full px-3 py-2 rounded-xl border border-slate-200"
-                      />
-                    </div>
-                    <div>
-                      <label className="block font-semibold text-slate-700 mb-1">Work Email (Optional)</label>
-                      <input
-                        type="email"
-                        placeholder="employee@company.in"
-                        value={empEmail}
-                        onChange={(e) => {
-                          setEmpEmail(e.target.value);
-                          if (e.target.value.includes("@")) setEmpLoginUser(e.target.value);
-                        }}
-                        className="w-full px-3 py-2 rounded-xl border border-slate-200"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label className="block font-semibold text-slate-700 mb-1">Emergency Contact</label>
-                      <input
-                        type="text"
-                        placeholder="Name & Phone"
-                        value={empEmergency}
-                        onChange={(e) => setEmpEmergency(e.target.value)}
-                        className="w-full px-3 py-2 rounded-xl border border-slate-200"
-                      />
-                    </div>
-                    <div>
-                      <label className="block font-semibold text-slate-700 mb-1">Reporting Manager</label>
-                      <input
-                        type="text"
-                        placeholder="e.g. Vikram Malhotra"
-                        value={empManager}
-                        onChange={(e) => setEmpManager(e.target.value)}
-                        className="w-full px-3 py-2 rounded-xl border border-slate-200"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-3 gap-2.5">
-                    <div>
-                      <label className="block font-semibold text-slate-700 mb-1">ID Proof Type</label>
-                      <ModernSelect
-                        value={empIdType}
-                        onChange={(e) => setEmpIdType(e.target.value as typeof empIdType)}
-                        className="px-2.5 py-2 rounded-xl border border-slate-200 bg-white font-semibold"
-                      >
-                        <option value="Aadhaar">Aadhaar Card</option>
-                        <option value="PAN">PAN Card</option>
-                        <option value="Voter ID">Voter ID</option>
-                        <option value="Driving License">Driving License</option>
-                      </ModernSelect>
-                    </div>
-                    <div>
-                      <label className="block font-semibold text-slate-700 mb-1">ID Last 4 / Ref</label>
-                      <input
-                        type="text"
-                        maxLength={12}
-                        placeholder="e.g. 4829"
-                        value={empIdLast4}
-                        onChange={(e) => setEmpIdLast4(e.target.value)}
-                        className="w-full px-3 py-2 rounded-xl border border-slate-200 font-mono"
-                      />
-                    </div>
-                    <div>
-                      <label className="block font-semibold text-slate-700 mb-1">PAN Number</label>
-                      <input
-                        type="text"
-                        placeholder="ABCDE1234F"
-                        value={empPan}
-                        onChange={(e) => setEmpPan(e.target.value.toUpperCase())}
-                        className="w-full px-3 py-2 rounded-xl border border-slate-200 font-mono uppercase"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-3 gap-2.5">
-                    <div>
-                      <label className="block font-semibold text-slate-700 mb-1">Bank A/C / UPI</label>
-                      <input
-                        type="text"
-                        placeholder="A/C or UPI ID"
-                        value={empBank}
-                        onChange={(e) => setEmpBank(e.target.value)}
-                        className="w-full px-3 py-2 rounded-xl border border-slate-200"
-                      />
-                    </div>
-                    <div>
-                      <label className="block font-semibold text-slate-700 mb-1">IFSC Code</label>
-                      <input
-                        type="text"
-                        placeholder="HDFC0001234"
-                        value={empIfsc}
-                        onChange={(e) => setEmpIfsc(e.target.value.toUpperCase())}
-                        className="w-full px-3 py-2 rounded-xl border border-slate-200 font-mono uppercase"
-                      />
-                    </div>
-                    <div>
-                      <label className="block font-semibold text-slate-700 mb-1">PF UAN (Opt.)</label>
-                      <input
-                        type="text"
-                        placeholder="1009XXXX"
-                        value={empUan}
-                        onChange={(e) => setEmpUan(e.target.value)}
-                        className="w-full px-3 py-2 rounded-xl border border-slate-200 font-mono"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
-                    <span className="text-[11px] font-bold text-slate-700 block">Onboarding Checklist</span>
-                    <div className="flex flex-wrap gap-3 text-[11px] font-semibold text-slate-700">
-                      <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={empCheckId}
-                          onChange={(e) => setEmpCheckId(e.target.checked)}
-                          className="rounded"
-                        />
-                        <span>ID Proof Verified</span>
-                      </label>
-                      <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={empCheckInduction}
-                          onChange={(e) => setEmpCheckInduction(e.target.checked)}
-                          className="rounded"
-                        />
-                        <span>Site / Role Induction Done</span>
-                      </label>
-                      <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={empCheckSafety}
-                          onChange={(e) => setEmpCheckSafety(e.target.checked)}
-                          className="rounded"
-                        />
-                        <span>Safety PPE / Toolkit Issued</span>
-                      </label>
-                    </div>
-                  </div>
-                </>
-              )}
-
-              {staffStep === 3 && (
-                <div className="space-y-3">
-                  {userRole !== "owner" ? (
-                    <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs">
-                      Only the workspace <b>Owner</b> can grant portal logins. You can still save the employee&apos;s onboarding record now, and the Owner can enable portal access anytime from <b>Team Logins</b>.
-                    </div>
-                  ) : (
-                    <>
-                      <label className="flex items-center justify-between p-3.5 rounded-xl bg-indigo-50/70 border border-indigo-200 cursor-pointer">
-                        <div>
-                          <span className="font-bold text-indigo-950 block">
-                            Also create Portal Login for {staffForm.name || "this employee"}
-                          </span>
-                          <span className="text-[11px] text-indigo-700">
-                            Lets engineers, managers, or supervisors sign in to submit DPRs, attendance &amp; site updates.
-                          </span>
-                        </div>
-                        <input
-                          type="checkbox"
-                          checked={empGrantLogin}
-                          onChange={(e) => setEmpGrantLogin(e.target.checked)}
-                          className="w-4 h-4 rounded"
-                        />
-                      </label>
-
-                      {empGrantLogin && (
-                        <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
-                          <div className="grid grid-cols-2 gap-3">
-                            <div>
-                              <label className="block font-semibold text-slate-700 mb-1">Portal Role</label>
-                              <ModernSelect
-                                value={empLoginRole}
-                                onChange={(e) => setEmpLoginRole(e.target.value as UserRole)}
-                                className="px-3 py-2 rounded-xl border border-slate-200 bg-white font-semibold"
-                              >
-                                <option value="site_engineer">Site Engineer (Restricted)</option>
-                                <option value="supervisor">Supervisor (Restricted)</option>
-                                <option value="project_manager">Project Manager (Restricted)</option>
-                                <option value="manager">Manager (Restricted)</option>
-                              </ModernSelect>
+                        {empGrantLogin && (
+                          <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
+                            <div className="grid grid-cols-2 gap-3">
+                              <div>
+                                <label className="block font-semibold text-slate-700 mb-1">Portal Role</label>
+                                <ModernSelect
+                                  value={empLoginRole}
+                                  onChange={(e) => setEmpLoginRole(e.target.value as UserRole)}
+                                  className="px-3 py-2 rounded-xl border border-slate-200 bg-white font-semibold"
+                                >
+                                  <option value="site_engineer">Site Engineer (Restricted)</option>
+                                  <option value="supervisor">Supervisor (Restricted)</option>
+                                  <option value="project_manager">Project Manager (Restricted)</option>
+                                  <option value="manager">Manager (Restricted)</option>
+                                </ModernSelect>
+                              </div>
+                              <div>
+                                <label className="block font-semibold text-slate-700 mb-1">Username / Email *</label>
+                                <input
+                                  type="text"
+                                  required={empGrantLogin}
+                                  value={empLoginUser}
+                                  onChange={(e) => setEmpLoginUser(e.target.value)}
+                                  placeholder="name@company.in"
+                                  className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white font-mono"
+                                />
+                              </div>
                             </div>
+
                             <div>
-                              <label className="block font-semibold text-slate-700 mb-1">Username / Email *</label>
+                              <div className="flex items-center justify-between mb-1">
+                                <label className="font-semibold text-slate-700">Temporary Password *</label>
+                                <button
+                                  type="button"
+                                  onClick={() => setEmpLoginPass(`Dmr@${Math.floor(1000 + Math.random() * 9000)}`)}
+                                  className="text-[11px] font-bold text-indigo-700 hover:underline cursor-pointer"
+                                >
+                                  Generate New
+                                </button>
+                              </div>
                               <input
                                 type="text"
                                 required={empGrantLogin}
-                                value={empLoginUser}
-                                onChange={(e) => setEmpLoginUser(e.target.value)}
-                                placeholder="name@company.in"
+                                value={empLoginPass}
+                                onChange={(e) => setEmpLoginPass(e.target.value)}
                                 className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white font-mono"
                               />
                             </div>
                           </div>
+                        )}
+                      </>
+                    )}
+                  </div>
+                )}
 
-                          <div>
-                            <div className="flex items-center justify-between mb-1">
-                              <label className="font-semibold text-slate-700">Temporary Password *</label>
-                              <button
-                                type="button"
-                                onClick={() => setEmpLoginPass(`Dmr@${Math.floor(1000 + Math.random() * 9000)}`)}
-                                className="text-[11px] font-bold text-indigo-700 hover:underline cursor-pointer"
-                              >
-                                Generate New
-                              </button>
-                            </div>
-                            <input
-                              type="text"
-                              required={empGrantLogin}
-                              value={empLoginPass}
-                              onChange={(e) => setEmpLoginPass(e.target.value)}
-                              className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white font-mono"
-                            />
-                          </div>
-                        </div>
-                      )}
-                    </>
-                  )}
-                </div>
-              )}
-
-              <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  {staffStep > 1 && (
+                <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    {staffStep > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => setStaffStep((s) => (s === 3 ? 2 : 1))}
+                        className="px-3.5 py-2 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 font-semibold cursor-pointer"
+                      >
+                        ← Back
+                      </button>
+                    )}
                     <button
                       type="button"
-                      onClick={() => setStaffStep((s) => (s === 3 ? 2 : 1))}
-                      className="px-3.5 py-2 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 font-semibold cursor-pointer"
+                      onClick={() => setModalOpen("none")}
+                      className="px-3.5 py-2 rounded-xl text-slate-500 hover:bg-slate-50 font-semibold cursor-pointer"
                     >
-                      ← Back
+                      Cancel
                     </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => setModalOpen("none")}
-                    className="px-3.5 py-2 rounded-xl text-slate-500 hover:bg-slate-50 font-semibold cursor-pointer"
-                  >
-                    Cancel
-                  </button>
-                </div>
+                  </div>
 
-                <div className="flex items-center gap-2">
-                  {staffStep < 3 && (
+                  <div className="flex items-center gap-2">
+                    {staffStep < 3 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!staffForm.name.trim()) return;
+                          setStaffStep((s) => (s === 1 ? 2 : 3));
+                        }}
+                        className="px-3.5 py-2 rounded-xl border border-slate-900 text-slate-900 hover:bg-slate-50 font-bold cursor-pointer"
+                      >
+                        Next Step →
+                      </button>
+                    )}
                     <button
-                      type="button"
-                      onClick={() => {
-                        if (!staffForm.name.trim()) return;
-                        setStaffStep((s) => (s === 1 ? 2 : 3));
-                      }}
-                      className="px-3.5 py-2 rounded-xl border border-slate-900 text-slate-900 hover:bg-slate-50 font-bold cursor-pointer"
+                      type="submit"
+                      className="px-4 py-2 rounded-xl bg-slate-900 text-white font-bold hover:bg-slate-800 shadow-sm cursor-pointer"
                     >
-                      Next Step →
+                      {staffStep === 1
+                        ? "Quick Save Employee"
+                        : empGrantLogin && userRole === "owner"
+                          ? "Complete Onboarding + Create Login"
+                          : "Complete Onboarding"}
                     </button>
-                  )}
-                  <button
-                    type="submit"
-                    className="px-4 py-2 rounded-xl bg-slate-900 text-white font-bold hover:bg-slate-800 shadow-sm cursor-pointer"
-                  >
-                    {staffStep === 1
-                      ? "Quick Save Employee"
-                      : empGrantLogin && userRole === "owner"
-                        ? "Complete Onboarding + Create Login"
-                        : "Complete Onboarding"}
-                  </button>
+                  </div>
                 </div>
-              </div>
-            </form>
+              </form>
+            </div>
           </div>
-        </div>
         );
       })()}
 
@@ -2819,77 +2953,77 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
       {modalOpen === "vendor" && (() => {
         const isProductAcc = data.businessProfile?.accountType === "product_based";
         return (
-        <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-sm crm-modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-xl border border-slate-200 max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-              <h3 className="font-bold text-slate-950 text-base">
-                {isProductAcc
-                  ? isSimpleMode
-                    ? "Add Supplier / Wholesaler (Party)"
-                    : "Add Product Supplier / Distributor"
-                  : "Add Material Vendor / Supplier"}
-              </h3>
-              <button onClick={() => setModalOpen("none")} className="text-slate-400 hover:text-slate-700">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <form onSubmit={handleCreateVendor} className="mt-4 space-y-3.5 text-xs">
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1.5">Company / Firm Name *</label>
-                  <input
-                    type="text"
-                    required
-                    placeholder={isProductAcc ? "e.g. Agarwal Wholesale Distributors" : "e.g. ACC ReadyMix Concrete Hub"}
-                    value={vendorForm.name}
-                    onChange={(e) => setVendorForm({ ...vendorForm, name: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1.5">Contact Person</label>
-                  <input
-                    type="text"
-                    placeholder="e.g. Sandeep Tyagi"
-                    value={vendorForm.contactPerson}
-                    onChange={(e) => setVendorForm({ ...vendorForm, contactPerson: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
+          <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-sm crm-modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4">
+            <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-xl border border-slate-200 max-h-[90vh] overflow-y-auto">
+              <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+                <h3 className="font-bold text-slate-950 text-base">
+                  {isProductAcc
+                    ? isSimpleMode
+                      ? "Add Supplier / Wholesaler (Party)"
+                      : "Add Product Supplier / Distributor"
+                    : "Add Material Vendor / Supplier"}
+                </h3>
+                <button onClick={() => setModalOpen("none")} className="text-slate-400 hover:text-slate-700">
+                  <X className="w-5 h-5" />
+                </button>
               </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1.5">Phone *</label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="+91 98188 00000"
-                    value={vendorForm.phone}
-                    onChange={(e) => setVendorForm({ ...vendorForm, phone: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
+              <form onSubmit={handleCreateVendor} className="mt-4 space-y-3.5 text-xs">
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1.5">Company / Firm Name *</label>
+                    <input
+                      type="text"
+                      required
+                      placeholder={isProductAcc ? "e.g. Agarwal Wholesale Distributors" : "e.g. ACC ReadyMix Concrete Hub"}
+                      value={vendorForm.name}
+                      onChange={(e) => setVendorForm({ ...vendorForm, name: e.target.value })}
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1.5">Contact Person</label>
+                    <input
+                      type="text"
+                      placeholder="e.g. Sandeep Tyagi"
+                      value={vendorForm.contactPerson}
+                      onChange={(e) => setVendorForm({ ...vendorForm, contactPerson: e.target.value })}
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
+                    />
+                  </div>
                 </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1.5">GSTIN</label>
-                  <input
-                    type="text"
-                    placeholder="09BBBCK8765L1Z8"
-                    value={vendorForm.gstin}
-                    onChange={(e) => setVendorForm({ ...vendorForm, gstin: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 uppercase font-mono focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-              </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <CustomSelect
-                  label="Category"
-                  value={vendorForm.category}
-                  onChange={(e) => setVendorForm({ ...vendorForm, category: e.target.value })}
-                  options={
-                    isProductAcc
-                      ? [
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1.5">Phone *</label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="+91 98188 00000"
+                      value={vendorForm.phone}
+                      onChange={(e) => setVendorForm({ ...vendorForm, phone: e.target.value })}
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1.5">GSTIN</label>
+                    <input
+                      type="text"
+                      placeholder="09BBBCK8765L1Z8"
+                      value={vendorForm.gstin}
+                      onChange={(e) => setVendorForm({ ...vendorForm, gstin: e.target.value })}
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 uppercase font-mono focus:outline-none focus:ring-2 focus:ring-slate-900"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <CustomSelect
+                    label="Category"
+                    value={vendorForm.category}
+                    onChange={(e) => setVendorForm({ ...vendorForm, category: e.target.value })}
+                    options={
+                      isProductAcc
+                        ? [
                           { value: "General Wholesale & Distributors", label: "General Wholesale & Distributors" },
                           { value: "FMCG & Kirana Wholesale", label: "FMCG & Kirana Wholesale" },
                           { value: "Hardware, Tools & Supplies", label: "Hardware, Tools & Supplies" },
@@ -2898,7 +3032,7 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                           { value: "Textiles & Apparels", label: "Textiles & Apparels" },
                           { value: "Pharma & Chemicals", label: "Pharma & Chemicals" },
                         ]
-                      : [
+                        : [
                           { value: "TMT Steel & Iron", label: "TMT Steel & Iron" },
                           { value: "Cement & Clinker", label: "Cement & Clinker" },
                           { value: "Ready Mix Concrete (RMC)", label: "Ready Mix Concrete (RMC)" },
@@ -2906,38 +3040,38 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                           { value: "Scaffolding & Shuttering", label: "Scaffolding & Shuttering" },
                           { value: "Heavy Machinery & Cranes", label: "Heavy Machinery & Cranes" },
                         ]
-                  }
-                />
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1.5">City / Region</label>
-                  <input
-                    type="text"
-                    placeholder="e.g. Delhi / Jaipur"
-                    value={vendorForm.city}
-                    onChange={(e) => setVendorForm({ ...vendorForm, city: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
+                    }
                   />
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1.5">City / Region</label>
+                    <input
+                      type="text"
+                      placeholder="e.g. Delhi / Jaipur"
+                      value={vendorForm.city}
+                      onChange={(e) => setVendorForm({ ...vendorForm, city: e.target.value })}
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
+                    />
+                  </div>
                 </div>
-              </div>
 
-              <div className="pt-3 flex justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setModalOpen("none")}
-                  className="px-4 py-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 font-semibold"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="px-4 py-2 rounded-xl bg-slate-900 text-white font-semibold hover:bg-slate-800 shadow-sm"
-                >
-                  {isProductAcc ? "Save Supplier" : "Save Vendor"}
-                </button>
-              </div>
-            </form>
+                <div className="pt-3 flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setModalOpen("none")}
+                    className="px-4 py-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 font-semibold"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-4 py-2 rounded-xl bg-slate-900 text-white font-semibold hover:bg-slate-800 shadow-sm"
+                  >
+                    {isProductAcc ? "Save Supplier" : "Save Vendor"}
+                  </button>
+                </div>
+              </form>
+            </div>
           </div>
-        </div>
         );
       })()}
 
@@ -3189,177 +3323,175 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
       {modalOpen === "shop" && (() => {
         const selectedBranchMeta = getBranchMeta(shopForm.branchType);
         return (
-        <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-xs crm-modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4">
-          <div className="bg-white rounded-2xl border border-slate-200 max-w-lg w-full p-5 sm:p-6 shadow-2xl max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-              <div className="flex items-center gap-2">
-                <div className={`w-8 h-8 rounded-xl flex items-center justify-center border ${selectedBranchMeta.isManufacturing ? "bg-indigo-50 border-indigo-200 text-indigo-600" : "bg-emerald-50 border-emerald-200 text-emerald-600"}`}>
-                  {shopForm.branchType === "manufacturing_unit" ? (
-                    <Factory className="w-4 h-4" />
-                  ) : shopForm.branchType === "workshop_assembly" ? (
-                    <Wrench className="w-4 h-4" />
-                  ) : shopForm.branchType === "wholesale_depot" ? (
-                    <Warehouse className="w-4 h-4" />
-                  ) : (
-                    <Store className="w-4 h-4" />
-                  )}
+          <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-xs crm-modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4">
+            <div className="bg-white rounded-2xl border border-slate-200 max-w-lg w-full p-5 sm:p-6 shadow-2xl max-h-[90vh] overflow-y-auto">
+              <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+                <div className="flex items-center gap-2">
+                  <div className={`w-8 h-8 rounded-xl flex items-center justify-center border ${selectedBranchMeta.isManufacturing ? "bg-indigo-50 border-indigo-200 text-indigo-600" : "bg-emerald-50 border-emerald-200 text-emerald-600"}`}>
+                    {shopForm.branchType === "manufacturing_unit" ? (
+                      <Factory className="w-4 h-4" />
+                    ) : shopForm.branchType === "workshop_assembly" ? (
+                      <Wrench className="w-4 h-4" />
+                    ) : shopForm.branchType === "wholesale_depot" ? (
+                      <Warehouse className="w-4 h-4" />
+                    ) : (
+                      <Store className="w-4 h-4" />
+                    )}
+                  </div>
+                  <div>
+                    <h3 className="font-bold text-slate-950 text-base">
+                      {shopForm.editingId ? "Edit Branch / Manufacturing Unit" : "Add Branch, Shop or Manufacturing Unit"}
+                    </h3>
+                    <p className="text-[11px] text-slate-500">
+                      Choose Retail Shop, Showroom, Factory Plant, Workshop, or Wholesale Depot
+                    </p>
+                  </div>
                 </div>
-                <div>
-                  <h3 className="font-bold text-slate-950 text-base">
-                    {shopForm.editingId ? "Edit Branch / Manufacturing Unit" : "Add Branch, Shop or Manufacturing Unit"}
-                  </h3>
-                  <p className="text-[11px] text-slate-500">
-                    Choose Retail Shop, Showroom, Factory Plant, Workshop, or Wholesale Depot
-                  </p>
-                </div>
-              </div>
-              <button
-                onClick={() => {
-                  setShopForm((prev) => ({ ...prev, editingId: null }));
-                  setModalOpen("none");
-                }}
-                className="p-1 text-slate-400 hover:text-slate-700"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <form onSubmit={handleCreateShop} className="mt-4 space-y-3.5 text-xs">
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1.5">Branch / Unit Type *</label>
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                  {BRANCH_TYPE_OPTIONS.map((opt) => {
-                    const active = (shopForm.branchType || "retail_shop") === opt.value;
-                    return (
-                      <button
-                        key={opt.value}
-                        type="button"
-                        onClick={() => setShopForm({ ...shopForm, branchType: opt.value })}
-                        className={`p-2.5 rounded-xl border text-left transition ${
-                          active
-                            ? opt.isManufacturing
-                              ? "border-indigo-600 bg-indigo-600 text-white shadow-xs"
-                              : "border-emerald-700 bg-emerald-700 text-white shadow-xs"
-                            : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
-                        }`}
-                      >
-                        <div className="font-bold text-[11px] leading-tight">{opt.shortLabel}</div>
-                        <div className={`text-[10px] mt-0.5 leading-tight ${active ? "text-white/85" : "text-slate-400"}`}>
-                          {opt.codePrefix}-Series
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">
-                    {selectedBranchMeta.isManufacturing ? "Plant / Unit Name *" : "Branch / Shop Name *"}
-                  </label>
-                  <input
-                    required
-                    type="text"
-                    placeholder={selectedBranchMeta.namePlaceholder}
-                    value={shopForm.name}
-                    onChange={(e) => setShopForm({ ...shopForm, name: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Branch / Unit Code</label>
-                  <input
-                    type="text"
-                    placeholder={`e.g. ${selectedBranchMeta.codePrefix}-01`}
-                    value={shopForm.code}
-                    onChange={(e) => setShopForm({ ...shopForm, code: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">
-                    {selectedBranchMeta.isManufacturing ? "Industrial Area / Address" : "Market / Road Location"}
-                  </label>
-                  <input
-                    type="text"
-                    placeholder={selectedBranchMeta.locationPlaceholder}
-                    value={shopForm.location}
-                    onChange={(e) => setShopForm({ ...shopForm, location: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">City</label>
-                  <input
-                    type="text"
-                    placeholder="e.g. Gurugram"
-                    value={shopForm.city}
-                    onChange={(e) => setShopForm({ ...shopForm, city: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">{selectedBranchMeta.managerLabel}</label>
-                  <input
-                    type="text"
-                    placeholder="e.g. Rajesh Verma"
-                    value={shopForm.managerName}
-                    onChange={(e) => setShopForm({ ...shopForm, managerName: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Phone Number</label>
-                  <input
-                    type="text"
-                    placeholder="+91 98110 22334"
-                    value={shopForm.phone}
-                    onChange={(e) => setShopForm({ ...shopForm, phone: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-              </div>
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">
-                  {selectedBranchMeta.isManufacturing ? "Monthly Target Production / Output Value (INR)" : "Monthly Target Turnover (INR)"}
-                </label>
-                <input
-                  type="number"
-                  placeholder="2500000"
-                  value={shopForm.monthlyTurnover}
-                  onChange={(e) => setShopForm({ ...shopForm, monthlyTurnover: e.target.value })}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                />
-              </div>
-              <div className="pt-3 flex justify-end gap-2">
                 <button
-                  type="button"
                   onClick={() => {
                     setShopForm((prev) => ({ ...prev, editingId: null }));
                     setModalOpen("none");
                   }}
-                  className="px-4 py-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 font-semibold"
+                  className="p-1 text-slate-400 hover:text-slate-700"
                 >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className={`px-4 py-2 rounded-xl text-white font-semibold shadow-sm ${
-                    selectedBranchMeta.isManufacturing
-                      ? "bg-indigo-600 hover:bg-indigo-700"
-                      : "bg-slate-900 hover:bg-slate-800"
-                  }`}
-                >
-                  {shopForm.editingId ? "Update" : "Save"} {selectedBranchMeta.shortLabel}
+                  <X className="w-5 h-5" />
                 </button>
               </div>
-            </form>
+              <form onSubmit={handleCreateShop} className="mt-4 space-y-3.5 text-xs">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1.5">Branch / Unit Type *</label>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                    {BRANCH_TYPE_OPTIONS.map((opt) => {
+                      const active = (shopForm.branchType || "retail_shop") === opt.value;
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          onClick={() => setShopForm({ ...shopForm, branchType: opt.value })}
+                          className={`p-2.5 rounded-xl border text-left transition ${active
+                              ? opt.isManufacturing
+                                ? "border-indigo-600 bg-indigo-600 text-white shadow-xs"
+                                : "border-emerald-700 bg-emerald-700 text-white shadow-xs"
+                              : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                            }`}
+                        >
+                          <div className="font-bold text-[11px] leading-tight">{opt.shortLabel}</div>
+                          <div className={`text-[10px] mt-0.5 leading-tight ${active ? "text-white/85" : "text-slate-400"}`}>
+                            {opt.codePrefix}-Series
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">
+                      {selectedBranchMeta.isManufacturing ? "Plant / Unit Name *" : "Branch / Shop Name *"}
+                    </label>
+                    <input
+                      required
+                      type="text"
+                      placeholder={selectedBranchMeta.namePlaceholder}
+                      value={shopForm.name}
+                      onChange={(e) => setShopForm({ ...shopForm, name: e.target.value })}
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">Branch / Unit Code</label>
+                    <input
+                      type="text"
+                      placeholder={`e.g. ${selectedBranchMeta.codePrefix}-01`}
+                      value={shopForm.code}
+                      onChange={(e) => setShopForm({ ...shopForm, code: e.target.value })}
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
+                    />
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">
+                      {selectedBranchMeta.isManufacturing ? "Industrial Area / Address" : "Market / Road Location"}
+                    </label>
+                    <input
+                      type="text"
+                      placeholder={selectedBranchMeta.locationPlaceholder}
+                      value={shopForm.location}
+                      onChange={(e) => setShopForm({ ...shopForm, location: e.target.value })}
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">City</label>
+                    <input
+                      type="text"
+                      placeholder="e.g. Gurugram"
+                      value={shopForm.city}
+                      onChange={(e) => setShopForm({ ...shopForm, city: e.target.value })}
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
+                    />
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">{selectedBranchMeta.managerLabel}</label>
+                    <input
+                      type="text"
+                      placeholder="e.g. Rajesh Verma"
+                      value={shopForm.managerName}
+                      onChange={(e) => setShopForm({ ...shopForm, managerName: e.target.value })}
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">Phone Number</label>
+                    <input
+                      type="text"
+                      placeholder="+91 98110 22334"
+                      value={shopForm.phone}
+                      onChange={(e) => setShopForm({ ...shopForm, phone: e.target.value })}
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    {selectedBranchMeta.isManufacturing ? "Monthly Target Production / Output Value (INR)" : "Monthly Target Turnover (INR)"}
+                  </label>
+                  <input
+                    type="number"
+                    placeholder="2500000"
+                    value={shopForm.monthlyTurnover}
+                    onChange={(e) => setShopForm({ ...shopForm, monthlyTurnover: e.target.value })}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
+                  />
+                </div>
+                <div className="pt-3 flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShopForm((prev) => ({ ...prev, editingId: null }));
+                      setModalOpen("none");
+                    }}
+                    className="px-4 py-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 font-semibold"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    className={`px-4 py-2 rounded-xl text-white font-semibold shadow-sm ${selectedBranchMeta.isManufacturing
+                        ? "bg-indigo-600 hover:bg-indigo-700"
+                        : "bg-slate-900 hover:bg-slate-800"
+                      }`}
+                  >
+                    {shopForm.editingId ? "Update" : "Save"} {selectedBranchMeta.shortLabel}
+                  </button>
+                </div>
+              </form>
+            </div>
           </div>
-        </div>
         );
       })()}
 
@@ -3398,8 +3530,8 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                       (data.shops?.[0]?.id
                         ? String(data.shops[0].id)
                         : data.warehouses?.[0]?.id
-                        ? String(data.warehouses[0].id)
-                        : "")
+                          ? String(data.warehouses[0].id)
+                          : "")
                     }
                     onChange={(e) => setOrderForm({ ...orderForm, shopId: e.target.value })}
                     className="w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-slate-900"
@@ -3642,35 +3774,46 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
               onSubmit={(e) => handleCreateShopSale(e, posCart.length > 0 ? posCart : undefined)}
               className="mt-4 space-y-3.5 text-xs"
             >
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">Select Outlet / Branch</label>
-                <ModernSelect
-                  value={
-                    posForm.shopId ||
-                    (data.shops?.[0]?.id
-                      ? String(data.shops[0].id)
-                      : data.warehouses?.[0]?.id
-                      ? String(data.warehouses[0].id)
-                      : "1")
-                  }
-                  onChange={(e) => setPosForm({ ...posForm, shopId: e.target.value })}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-slate-900"
-                >
-                  {(data.shops || []).map((s) => (
-                    <option key={`pos-sh-${s.id}`} value={s.id}>
-                      {s.name} ({s.code})
-                    </option>
-                  ))}
-                  {(data.shops || []).length === 0 &&
-                    (data.warehouses || []).map((w) => (
-                      <option key={`pos-wh-${w.id}`} value={w.id}>
-                        {w.name} ({w.code})
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Select Outlet / Branch</label>
+                  <ModernSelect
+                    value={
+                      posForm.shopId ||
+                      (data.shops?.[0]?.id
+                        ? String(data.shops[0].id)
+                        : data.warehouses?.[0]?.id
+                          ? String(data.warehouses[0].id)
+                          : "1")
+                    }
+                    onChange={(e) => setPosForm({ ...posForm, shopId: e.target.value })}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-slate-900"
+                  >
+                    {(data.shops || []).map((s) => (
+                      <option key={`pos-sh-${s.id}`} value={s.id}>
+                        {s.name} ({s.code})
                       </option>
                     ))}
-                  {(data.shops || []).length === 0 && (data.warehouses || []).length === 0 && (
-                    <option value="1">Main Shop / Counter</option>
-                  )}
-                </ModernSelect>
+                    {(data.shops || []).length === 0 &&
+                      (data.warehouses || []).map((w) => (
+                        <option key={`pos-wh-${w.id}`} value={w.id}>
+                          {w.name} ({w.code})
+                        </option>
+                      ))}
+                    {(data.shops || []).length === 0 && (data.warehouses || []).length === 0 && (
+                      <option value="1">Main Shop / Counter</option>
+                    )}
+                  </ModernSelect>
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Bill Date *</label>
+                  <input
+                    type="date"
+                    value={posForm.date || new Date().toISOString().split("T")[0]}
+                    onChange={(e) => setPosForm({ ...posForm, date: e.target.value })}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-slate-900"
+                  />
+                </div>
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
@@ -3796,18 +3939,59 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                   className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
                 />
               </div>
+              <div className="grid grid-cols-3 gap-1.5 bg-slate-100 p-1 rounded-xl">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setPosForm({
+                      ...posForm,
+                      paymentMode:
+                        posForm.paymentMode === "CREDIT" || posForm.paymentMode === "PARTIAL"
+                          ? "UPI"
+                          : posForm.paymentMode,
+                    })
+                  }
+                  className={`py-2 px-2 rounded-lg text-[11px] font-bold transition ${posForm.paymentMode !== "CREDIT" && posForm.paymentMode !== "PARTIAL"
+                      ? "bg-emerald-600 text-white shadow-sm"
+                      : "text-slate-600 hover:bg-white/70"
+                    }`}
+                >
+                  Full Paid
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPosForm({ ...posForm, paymentMode: "PARTIAL" })}
+                  className={`py-2 px-2 rounded-lg text-[11px] font-bold transition ${posForm.paymentMode === "PARTIAL"
+                      ? "bg-amber-500 text-white shadow-sm"
+                      : "text-slate-600 hover:bg-white/70"
+                    }`}
+                >
+                  {isSimpleMode ? "Partial (Jama+Udhar)" : "Partial Paid"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPosForm({ ...posForm, paymentMode: "CREDIT" })}
+                  className={`py-2 px-2 rounded-lg text-[11px] font-bold transition ${posForm.paymentMode === "CREDIT"
+                      ? "bg-slate-900 text-white shadow-sm"
+                      : "text-slate-600 hover:bg-white/70"
+                    }`}
+                >
+                  {isSimpleMode ? "Full Udhar" : "Full Credit"}
+                </button>
+              </div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">Payment Mode</label>
                   <ModernSelect
                     value={posForm.paymentMode}
-                    onChange={(e) => setPosForm({ ...posForm, paymentMode: e.target.value as "UPI" | "CASH" | "CARD" | "CREDIT" })}
+                    onChange={(e) => setPosForm({ ...posForm, paymentMode: e.target.value as "UPI" | "CASH" | "CARD" | "CREDIT" | "PARTIAL" })}
                     className="w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-slate-900"
                   >
                     <option value="UPI">UPI (GPay / PhonePe)</option>
                     <option value="CASH">Cash Counter</option>
                     <option value="CARD">Card / POS</option>
-                    <option value="CREDIT">{isSimpleMode ? "Credit (Udhar)" : "Credit Account"}</option>
+                    <option value="PARTIAL">{isSimpleMode ? "Partial Paid (Jama + Udhar)" : "Partial Paid (Split Credit)"}</option>
+                    <option value="CREDIT">{isSimpleMode ? "Full Credit (Udhar)" : "Credit Account"}</option>
                   </ModernSelect>
                 </div>
                 <div>
@@ -3840,6 +4024,84 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                   />
                 </div>
               </div>
+              {posForm.paymentMode === "PARTIAL" && (() => {
+                const billTotal = Number(posForm.totalAmount) || 0;
+                const paidNow = Math.max(0, Number(posForm.paidAmount) || 0);
+                const creditLeft = Math.max(0, billTotal - paidNow);
+                return (
+                  <div className="p-3 rounded-xl bg-amber-50/80 border border-amber-200 space-y-2.5 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-extrabold text-amber-950">
+                        Partial Payment Split (Paid Now + Credit / Udhar)
+                      </span>
+                      {billTotal > 0 && (
+                        <span className="text-[11px] font-bold text-amber-800">
+                          Total: ₹{billTotal.toLocaleString("en-IN")}
+                        </span>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-amber-900 mb-1">
+                          Paid Now / Jama (₹) *
+                        </label>
+                        <input
+                          type="number"
+                          min="0"
+                          max={billTotal > 0 ? billTotal : undefined}
+                          placeholder="e.g. 5000"
+                          value={posForm.paidAmount}
+                          onChange={(e) => setPosForm({ ...posForm, paidAmount: e.target.value })}
+                          className="w-full px-3 py-2 rounded-xl border border-amber-300 bg-white font-bold text-slate-950 focus:outline-none focus:ring-2 focus:ring-amber-600"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-amber-900 mb-1">
+                          Received Via
+                        </label>
+                        <ModernSelect
+                          value={posForm.partialMode}
+                          onChange={(e) =>
+                            setPosForm({ ...posForm, partialMode: e.target.value as "CASH" | "UPI" | "CARD" })
+                          }
+                          className="w-full px-3 py-2 rounded-xl border border-amber-300 bg-white font-semibold"
+                        >
+                          <option value="CASH">Cash</option>
+                          <option value="UPI">UPI (GPay / PhonePe)</option>
+                          <option value="CARD">Card / POS</option>
+                        </ModernSelect>
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-amber-900 mb-1">
+                          Paid Date
+                        </label>
+                        <input
+                          type="date"
+                          value={posForm.partialPaidDate || posForm.date || new Date().toISOString().split("T")[0]}
+                          onChange={(e) => setPosForm({ ...posForm, partialPaidDate: e.target.value })}
+                          className="w-full px-3 py-2 rounded-xl border border-amber-300 bg-white font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-600"
+                        />
+                      </div>
+                    </div>
+                    {billTotal > 0 && (
+                      <div className="grid grid-cols-3 gap-2 pt-1 text-center text-[11px]">
+                        <div className="p-2 rounded-lg bg-white border border-amber-200/80">
+                          <span className="text-slate-500 block text-[10px]">Total Bill</span>
+                          <b className="text-slate-950">₹{billTotal.toLocaleString("en-IN")}</b>
+                        </div>
+                        <div className="p-2 rounded-lg bg-emerald-50 border border-emerald-200">
+                          <span className="text-emerald-700 block text-[10px]">Paid ({posForm.partialMode})</span>
+                          <b className="text-emerald-800">₹{Math.min(billTotal, paidNow).toLocaleString("en-IN")}</b>
+                        </div>
+                        <div className="p-2 rounded-lg bg-amber-100/80 border border-amber-300">
+                          <span className="text-amber-900 block text-[10px]">Udhar / Credit Left</span>
+                          <b className="text-amber-950">₹{creditLeft.toLocaleString("en-IN")}</b>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
               <div className="pt-3 flex justify-end gap-2">
                 <button type="button" onClick={() => setModalOpen("none")} className="px-4 py-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 font-semibold">
                   Cancel
@@ -4215,174 +4477,257 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
       )}
 
       {/* MODAL: PRINTABLE RETAIL POS GST BILL RECEIPT */}
-      {selectedShopBillForPrint && (
-        <div className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-xs crm-modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4">
-          <div className="bg-white rounded-2xl border border-slate-200 max-w-md w-full p-5 sm:p-6 shadow-2xl max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-200 print:hidden">
-              <h3 className="font-bold text-slate-900 text-sm">POS Counter {isSimpleMode ? "Receipt" : "GST Receipt"}</h3>
-              <button onClick={() => setSelectedShopBillForPrint(null)} className="p-1 text-slate-400 hover:text-slate-700">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <div className="mt-4 p-4 border border-dashed border-slate-300 rounded-xl bg-slate-50/50 font-mono text-xs text-slate-800 space-y-3">
-              <div className="text-center border-b border-dashed border-slate-300 pb-3">
-                <div className="font-extrabold text-sm text-slate-950 uppercase">
-                  {data.businessProfile?.companyName || selectedShopBillForPrint.shopName}
+      {selectedShopBillForPrint && (() => {
+        const posLedger = buildBillPaymentLedger({
+          totalAmount: selectedShopBillForPrint.totalAmount,
+          paidAmount: selectedShopBillForPrint.paidAmount,
+          paymentHistory: selectedShopBillForPrint.paymentHistory,
+          billDate: selectedShopBillForPrint.date,
+          partialMode: selectedShopBillForPrint.partialMode,
+          partialPaidDate: selectedShopBillForPrint.partialPaidDate,
+          paymentMode: selectedShopBillForPrint.paymentMode,
+        });
+        const handlePrintPosReceipt = printReceiptArea;
+        const widthCls =
+          posPrintSize === "thermal-58"
+            ? "max-w-[240px] mx-auto p-3 text-[10.5px]"
+            : posPrintSize === "thermal-80"
+              ? "max-w-[330px] mx-auto p-4 text-[11px]"
+              : "w-full p-5 text-xs";
+        return (
+          <div className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-xs crm-modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4">
+            <div className={`bg-white rounded-2xl border border-slate-200 w-full p-5 sm:p-6 shadow-2xl max-h-[92vh] overflow-y-auto ${posPrintSize === "a4" ? "max-w-xl" : "max-w-md"}`}>
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200 print:hidden">
+                <h3 className="font-bold text-slate-900 text-sm">POS Counter {isSimpleMode ? "Receipt" : "GST Receipt"}</h3>
+                <div className="flex items-center gap-1 bg-slate-100 p-0.5 rounded-lg text-[10px] font-bold">
+                  {(
+                    [
+                      { key: "thermal-80", label: "80mm" },
+                      { key: "thermal-58", label: "58mm" },
+                      { key: "a4", label: "A4" },
+                    ] as const
+                  ).map((sz) => (
+                    <button
+                      key={sz.key}
+                      type="button"
+                      onClick={() => setPosPrintSize(sz.key)}
+                      className={`px-2 py-1 rounded-md transition ${posPrintSize === sz.key ? "bg-slate-900 text-white shadow-2xs" : "text-slate-600 hover:bg-white/70"
+                        }`}
+                    >
+                      {sz.label}
+                    </button>
+                  ))}
                 </div>
-                {selectedShopBillForPrint.shopName !== data.businessProfile?.companyName && (
-                  <div className="text-[10px] text-slate-600 font-semibold">
-                    Branch: {selectedShopBillForPrint.shopName}
+                <button onClick={() => setSelectedShopBillForPrint(null)} className="p-1 text-slate-400 hover:text-slate-700">
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+              <div
+                id="crm-receipt-print-area"
+                data-print-size={posPrintSize}
+                className={`mt-4 border border-dashed border-slate-300 rounded-xl bg-slate-50/50 font-mono text-slate-800 space-y-3 ${widthCls}`}
+              >
+                <div className="text-center border-b border-dashed border-slate-300 pb-3">
+                  <div className="font-extrabold text-sm text-slate-950 uppercase">
+                    {data.businessProfile?.companyName || selectedShopBillForPrint.shopName}
                   </div>
-                )}
-                {(data.businessProfile?.address || data.businessProfile?.city) && (
-                  <div className="text-[10px] text-slate-500 mt-0.5">
-                    {[data.businessProfile?.address, data.businessProfile?.city, data.businessProfile?.state]
-                      .filter(Boolean)
-                      .join(", ")}
+                  {selectedShopBillForPrint.shopName !== data.businessProfile?.companyName && (
+                    <div className="text-[10px] text-slate-600 font-semibold">
+                      Branch: {selectedShopBillForPrint.shopName}
+                    </div>
+                  )}
+                  {(data.businessProfile?.address || data.businessProfile?.city) && (
+                    <div className="text-[10px] text-slate-500 mt-0.5">
+                      {[data.businessProfile?.address, data.businessProfile?.city, data.businessProfile?.state]
+                        .filter(Boolean)
+                        .join(", ")}
+                    </div>
+                  )}
+                  <div className="text-[11px] text-slate-600 font-bold mt-1">
+                    {selectedShopBillForPrint.taxGst > 0 ? "TAX INVOICE / COUNTER POS BILL" : "COUNTER POS BILL / CASH MEMO"}
                   </div>
-                )}
-                <div className="text-[11px] text-slate-600 font-bold mt-1">
-                  {selectedShopBillForPrint.taxGst > 0 ? "TAX INVOICE / COUNTER POS BILL" : "COUNTER POS BILL / CASH MEMO"}
+                  {data.businessProfile?.gstin && (
+                    <div className="text-[10px] text-slate-700 font-bold mt-0.5">
+                      Seller GSTIN: {data.businessProfile.gstin}
+                    </div>
+                  )}
                 </div>
-                {data.businessProfile?.gstin && (
-                  <div className="text-[10px] text-slate-700 font-bold mt-0.5">
-                    Seller GSTIN: {data.businessProfile.gstin}
-                  </div>
-                )}
-              </div>
-              <div className="flex justify-between text-[11px]">
-                <span>Bill No: <strong>{selectedShopBillForPrint.billNumber}</strong></span>
-                <span>Date: {selectedShopBillForPrint.date}</span>
-              </div>
-              <div className="p-2.5 rounded-lg bg-white border border-slate-200 text-[11px] space-y-0.5">
-                <div className="text-[10px] font-bold uppercase text-slate-400">Billed To (Kharedar):</div>
-                {selectedShopBillForPrint.customerBusinessName && (
-                  <div className="font-extrabold text-slate-950 uppercase">
-                    {selectedShopBillForPrint.customerBusinessName}
-                  </div>
-                )}
-                <div>
-                  {selectedShopBillForPrint.customerBusinessName ? "Contact: " : "Customer: "}
-                  <strong>{selectedShopBillForPrint.customerName}</strong>
+                <div className="flex justify-between text-[11px]">
+                  <span>Bill No: <strong>{selectedShopBillForPrint.billNumber}</strong></span>
+                  <span>Date: {selectedShopBillForPrint.date}</span>
                 </div>
-                {selectedShopBillForPrint.customerAddress && (
-                  <div className="text-slate-600">Addr: {selectedShopBillForPrint.customerAddress}</div>
-                )}
-                <div>Phone: {selectedShopBillForPrint.customerPhone}</div>
-                {selectedShopBillForPrint.customerGstin && (
-                  <div className="font-bold text-slate-900">
-                    Buyer GSTIN: {selectedShopBillForPrint.customerGstin}
+                <div className="p-2.5 rounded-lg bg-white border border-slate-200 text-[11px] space-y-0.5">
+                  <div className="text-[10px] font-bold uppercase text-slate-400">Billed To (Kharedar):</div>
+                  {selectedShopBillForPrint.customerBusinessName && (
+                    <div className="font-extrabold text-slate-950 uppercase">
+                      {selectedShopBillForPrint.customerBusinessName}
+                    </div>
+                  )}
+                  <div>
+                    {selectedShopBillForPrint.customerBusinessName ? "Contact: " : "Customer: "}
+                    <strong>{selectedShopBillForPrint.customerName}</strong>
                   </div>
-                )}
-              </div>
-              <div className="border-t border-b border-dashed border-slate-300 py-2.5">
-                <div className="font-bold text-slate-900 mb-1">Items Description:</div>
-                {selectedShopBillForPrint.lineItems && selectedShopBillForPrint.lineItems.length > 0 ? (
-                  <div className="space-y-1 text-[11px]">
-                    {selectedShopBillForPrint.lineItems.map((li, idx) => (
-                      <div key={idx} className="flex justify-between gap-2 text-slate-700">
-                        <span>
-                          {li.quantity} {li.unit} × {li.name}
-                        </span>
-                        <span className="font-semibold text-slate-900 shrink-0">
-                          ₹{Math.round(li.quantity * li.unitPrice).toLocaleString("en-IN")}
-                        </span>
-                      </div>
-                    ))}
+                  {selectedShopBillForPrint.customerAddress && (
+                    <div className="text-slate-600">Addr: {selectedShopBillForPrint.customerAddress}</div>
+                  )}
+                  <div>Phone: {selectedShopBillForPrint.customerPhone}</div>
+                  {selectedShopBillForPrint.customerGstin && (
+                    <div className="font-bold text-slate-900">
+                      Buyer GSTIN: {selectedShopBillForPrint.customerGstin}
+                    </div>
+                  )}
+                </div>
+                <div className="border-t border-b border-dashed border-slate-300 py-2.5">
+                  <div className="font-bold text-slate-900 mb-1">Items Description:</div>
+                  {selectedShopBillForPrint.lineItems && selectedShopBillForPrint.lineItems.length > 0 ? (
+                    <div className="space-y-1 text-[11px]">
+                      {selectedShopBillForPrint.lineItems.map((li, idx) => (
+                        <div key={idx} className="flex justify-between gap-2 text-slate-700">
+                          <span>
+                            {li.quantity} {li.unit} × {li.name}
+                          </span>
+                          <span className="font-semibold text-slate-900 shrink-0">
+                            ₹{Math.round(li.quantity * li.unitPrice).toLocaleString("en-IN")}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="text-slate-700">{selectedShopBillForPrint.itemsSummary}</div>
+                  )}
+                </div>
+                <div className="space-y-1 text-[11px]">
+                  {selectedShopBillForPrint.taxGst > 0 && (() => {
+                    const taxable = selectedShopBillForPrint.totalAmount - selectedShopBillForPrint.taxGst;
+                    const ratePct =
+                      selectedShopBillForPrint.gstRatePct ||
+                      (taxable > 0 ? Math.round((selectedShopBillForPrint.taxGst / taxable) * 100) : 18);
+                    const half = ratePct / 2;
+                    return (
+                      <>
+                        <div className="flex justify-between">
+                          <span>Taxable Value:</span>
+                          <span>₹{taxable.toLocaleString("en-IN")}</span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span>CGST ({half}%) + SGST ({half}%):</span>
+                          <span>₹{selectedShopBillForPrint.taxGst.toLocaleString("en-IN")}</span>
+                        </div>
+                      </>
+                    );
+                  })()}
+                  <div className="flex justify-between text-sm font-extrabold text-slate-950 border-t border-slate-300 pt-1.5 mt-1">
+                    <span>NET PAYABLE:</span>
+                    <span>₹{selectedShopBillForPrint.totalAmount.toLocaleString("en-IN")}</span>
                   </div>
-                ) : (
-                  <div className="text-slate-700">{selectedShopBillForPrint.itemsSummary}</div>
-                )}
-              </div>
-              <div className="space-y-1 text-[11px]">
-                {selectedShopBillForPrint.taxGst > 0 && (() => {
-                  const taxable = selectedShopBillForPrint.totalAmount - selectedShopBillForPrint.taxGst;
-                  const ratePct =
-                    selectedShopBillForPrint.gstRatePct ||
-                    (taxable > 0 ? Math.round((selectedShopBillForPrint.taxGst / taxable) * 100) : 18);
-                  const half = ratePct / 2;
-                  return (
+                  <div
+                    className={`flex justify-between text-[11px] font-bold pt-1 ${selectedShopBillForPrint.paymentMode === "CREDIT" ? "text-amber-700" : "text-emerald-700"
+                      }`}
+                  >
+                    <span>Payment Mode:</span>
+                    <span>
+                      {selectedShopBillForPrint.paymentMode === "CREDIT"
+                        ? (selectedShopBillForPrint.paidAmount || 0) > 0
+                          ? `PARTIAL (${selectedShopBillForPrint.partialMode || "CASH"} + UDHAR)`
+                          : "CREDIT (UDHAR / UNPAID)"
+                        : `${selectedShopBillForPrint.paymentMode} (PAID)`}
+                    </span>
+                  </div>
+                  {selectedShopBillForPrint.paymentMode === "CREDIT" && (selectedShopBillForPrint.paidAmount || 0) > 0 && (
                     <>
-                      <div className="flex justify-between">
-                        <span>Taxable Value:</span>
-                        <span>₹{taxable.toLocaleString("en-IN")}</span>
+                      <div className="flex justify-between text-[11px] font-bold text-emerald-700">
+                        <span>
+                          Paid Now ({selectedShopBillForPrint.partialMode || "CASH"}
+                          {selectedShopBillForPrint.partialPaidDate ? ` · ${selectedShopBillForPrint.partialPaidDate}` : ""}):
+                        </span>
+                        <span>₹{(selectedShopBillForPrint.paidAmount || 0).toLocaleString("en-IN")}</span>
                       </div>
-                      <div className="flex justify-between">
-                        <span>CGST ({half}%) + SGST ({half}%):</span>
-                        <span>₹{selectedShopBillForPrint.taxGst.toLocaleString("en-IN")}</span>
+                      <div className="flex justify-between text-xs font-extrabold text-amber-800 border-t border-dashed border-amber-300 pt-1">
+                        <span>Credit / Udhar Balance Due:</span>
+                        <span>
+                          ₹{Math.max(0, selectedShopBillForPrint.totalAmount - (selectedShopBillForPrint.paidAmount || 0)).toLocaleString("en-IN")}
+                        </span>
                       </div>
                     </>
+                  )}
+                  {posLedger.rows.length > 0 && (
+                    <div className="mt-2 pt-2 border-t border-dashed border-slate-300 space-y-1 text-[10.5px]">
+                      <div className="font-extrabold text-slate-900 uppercase">Payment Ledger (Date-Wise):</div>
+                      {posLedger.rows.map((r) => (
+                        <div key={r.id} className="flex items-center justify-between gap-2">
+                          <span className="text-slate-700 truncate">
+                            {r.date} ({r.mode})
+                          </span>
+                          <span className="shrink-0 font-bold text-emerald-700">
+                            -₹{r.amount.toLocaleString("en-IN")}
+                            <span className="text-slate-500 font-normal ml-1">
+                              {r.runningDueAfter > 0 ? `(Left ₹${r.runningDueAfter.toLocaleString("en-IN")})` : "(Settled)"}
+                            </span>
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+                <div className="text-center text-[10px] text-slate-400 pt-2 border-t border-dashed border-slate-300">
+                  Thank you for doing business with {data.businessProfile?.companyName || selectedShopBillForPrint.shopName}!
+                </div>
+              </div>
+              <div className="mt-4 flex flex-wrap justify-end gap-2 print:hidden">
+                <button
+                  onClick={() => setSelectedShopBillForPrint(null)}
+                  className="px-4 py-2 rounded-xl border border-slate-200 text-slate-600 text-xs font-semibold hover:bg-slate-50"
+                >
+                  Close
+                </button>
+                {(() => {
+                  const rawDigits = (selectedShopBillForPrint.customerPhone || "").replace(/\D/g, "");
+                  const waPhone = rawDigits.length === 10 ? `91${rawDigits}` : rawDigits;
+                  const statusWord =
+                    selectedShopBillForPrint.paymentMode === "CREDIT"
+                      ? (selectedShopBillForPrint.paidAmount || 0) > 0
+                        ? `Partial Paid ₹${(selectedShopBillForPrint.paidAmount || 0).toLocaleString("en-IN")} (${selectedShopBillForPrint.partialMode || "CASH"}${selectedShopBillForPrint.partialPaidDate ? ` on ${selectedShopBillForPrint.partialPaidDate}` : ""}) | Credit Due ₹${Math.max(0, selectedShopBillForPrint.totalAmount - (selectedShopBillForPrint.paidAmount || 0)).toLocaleString("en-IN")}`
+                        : "Credit / Udhar"
+                      : `Paid (${selectedShopBillForPrint.paymentMode})`;
+                  const gstLine =
+                    selectedShopBillForPrint.taxGst > 0
+                      ? `\nGST: ₹${selectedShopBillForPrint.taxGst.toLocaleString("en-IN")}`
+                      : "";
+                  const ledgerLines = formatBillLedgerForWhatsApp(posLedger.rows);
+                  const buyerLines = [
+                    selectedShopBillForPrint.customerBusinessName ? `Buyer Firm: ${selectedShopBillForPrint.customerBusinessName}` : "",
+                    `Customer: ${selectedShopBillForPrint.customerName}`,
+                    selectedShopBillForPrint.customerAddress ? `Address: ${selectedShopBillForPrint.customerAddress}` : "",
+                    selectedShopBillForPrint.customerGstin ? `Buyer GSTIN: ${selectedShopBillForPrint.customerGstin}` : "",
+                  ]
+                    .filter(Boolean)
+                    .join("\n");
+                  return (
+                    <a
+                      href={`https://wa.me/${waPhone}?text=${encodeURIComponent(
+                        `*${data.businessProfile?.companyName || selectedShopBillForPrint.shopName}*\nBill No: ${selectedShopBillForPrint.billNumber}\nDate: ${selectedShopBillForPrint.date}\n${buyerLines}\nItems: ${selectedShopBillForPrint.itemsSummary}${gstLine}\n*Total (${statusWord}): ₹${selectedShopBillForPrint.totalAmount.toLocaleString("en-IN")}*${ledgerLines}\nThank you for your business!`
+                      )}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 shadow-sm"
+                    >
+                      <Smartphone className="w-3.5 h-3.5" />
+                      <span>Send on WhatsApp</span>
+                    </a>
                   );
                 })()}
-                <div className="flex justify-between text-sm font-extrabold text-slate-950 border-t border-slate-300 pt-1.5 mt-1">
-                  <span>NET PAYABLE:</span>
-                  <span>₹{selectedShopBillForPrint.totalAmount.toLocaleString("en-IN")}</span>
-                </div>
-                <div
-                  className={`flex justify-between text-[11px] font-bold pt-1 ${
-                    selectedShopBillForPrint.paymentMode === "CREDIT" ? "text-amber-700" : "text-emerald-700"
-                  }`}
+                <button
+                  onClick={handlePrintPosReceipt}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 shadow-sm"
                 >
-                  <span>Payment Mode:</span>
-                  <span>
-                    {selectedShopBillForPrint.paymentMode === "CREDIT"
-                      ? "CREDIT (UDHAR / UNPAID)"
-                      : `${selectedShopBillForPrint.paymentMode} (PAID)`}
-                  </span>
-                </div>
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>Print ({posPrintSize === "a4" ? "A4" : posPrintSize === "thermal-58" ? "58mm" : "80mm"})</span>
+                </button>
               </div>
-              <div className="text-center text-[10px] text-slate-400 pt-2 border-t border-dashed border-slate-300">
-                Thank you for doing business with {data.businessProfile?.companyName || selectedShopBillForPrint.shopName}!
-              </div>
-            </div>
-            <div className="mt-4 flex flex-wrap justify-end gap-2 print:hidden">
-              <button
-                onClick={() => setSelectedShopBillForPrint(null)}
-                className="px-4 py-2 rounded-xl border border-slate-200 text-slate-600 text-xs font-semibold hover:bg-slate-50"
-              >
-                Close
-              </button>
-              {(() => {
-                const rawDigits = (selectedShopBillForPrint.customerPhone || "").replace(/\D/g, "");
-                const waPhone = rawDigits.length === 10 ? `91${rawDigits}` : rawDigits;
-                const statusWord = selectedShopBillForPrint.paymentMode === "CREDIT" ? "Credit / Udhar" : `Paid (${selectedShopBillForPrint.paymentMode})`;
-                const gstLine =
-                  selectedShopBillForPrint.taxGst > 0
-                    ? `\nGST: ₹${selectedShopBillForPrint.taxGst.toLocaleString("en-IN")}`
-                    : "";
-                const buyerLines = [
-                  selectedShopBillForPrint.customerBusinessName ? `Buyer Firm: ${selectedShopBillForPrint.customerBusinessName}` : "",
-                  `Customer: ${selectedShopBillForPrint.customerName}`,
-                  selectedShopBillForPrint.customerAddress ? `Address: ${selectedShopBillForPrint.customerAddress}` : "",
-                  selectedShopBillForPrint.customerGstin ? `Buyer GSTIN: ${selectedShopBillForPrint.customerGstin}` : "",
-                ]
-                  .filter(Boolean)
-                  .join("\n");
-                return (
-                  <a
-                    href={`https://wa.me/${waPhone}?text=${encodeURIComponent(
-                      `*${data.businessProfile?.companyName || selectedShopBillForPrint.shopName}*\nBill No: ${selectedShopBillForPrint.billNumber}\nDate: ${selectedShopBillForPrint.date}\n${buyerLines}\nItems: ${selectedShopBillForPrint.itemsSummary}${gstLine}\n*Total (${statusWord}): ₹${selectedShopBillForPrint.totalAmount.toLocaleString("en-IN")}*\nThank you for your business!`
-                    )}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 shadow-sm"
-                  >
-                    <Smartphone className="w-3.5 h-3.5" />
-                    <span>Send on WhatsApp</span>
-                  </a>
-                );
-              })()}
-              <button
-                onClick={() => window.print()}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 shadow-sm"
-              >
-                <Printer className="w-3.5 h-3.5" />
-                <span>Print Receipt</span>
-              </button>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* MODAL: CREATE TEAM LOGIN (OWNER ONLY) */}
       {modalOpen === "user_login" && userRole === "owner" && (
@@ -4721,11 +5066,10 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                     <button
                       type="button"
                       onClick={() => setProfileDraft({ ...profileDraft, businessSubType: "retail_wholesale" })}
-                      className={`p-3 rounded-xl border text-left transition ${
-                        profileDraft.businessSubType !== "manufacturing"
+                      className={`p-3 rounded-xl border text-left transition ${profileDraft.businessSubType !== "manufacturing"
                           ? "border-emerald-700 bg-emerald-700 text-white"
                           : "border-slate-200 text-slate-700 hover:bg-slate-50"
-                      }`}
+                        }`}
                     >
                       <div className="font-bold">Retail / Wholesale Shop</div>
                       <div className="text-[10px] opacity-85 mt-0.5">Shops, Showrooms &amp; POS</div>
@@ -4733,11 +5077,10 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                     <button
                       type="button"
                       onClick={() => setProfileDraft({ ...profileDraft, businessSubType: "manufacturing" })}
-                      className={`p-3 rounded-xl border text-left transition ${
-                        profileDraft.businessSubType === "manufacturing"
+                      className={`p-3 rounded-xl border text-left transition ${profileDraft.businessSubType === "manufacturing"
                           ? "border-indigo-700 bg-indigo-700 text-white"
                           : "border-slate-200 text-slate-700 hover:bg-slate-50"
-                      }`}
+                        }`}
                     >
                       <div className="font-bold">Manufacturing / Factory</div>
                       <div className="text-[10px] opacity-85 mt-0.5">Plants, Workshops &amp; Dispatch</div>
@@ -5274,11 +5617,10 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                       key={cat}
                       type="button"
                       onClick={() => setExpCategory(cat)}
-                      className={`px-2.5 py-1.5 rounded-lg border font-semibold transition ${
-                        expCategory === cat
+                      className={`px-2.5 py-1.5 rounded-lg border font-semibold transition ${expCategory === cat
                           ? "bg-rose-600 text-white border-rose-600"
                           : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
-                      }`}
+                        }`}
                     >
                       {cat}
                     </button>
@@ -5561,11 +5903,10 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                 <button
                   type="button"
                   onClick={() => setRetType("sales_return")}
-                  className={`p-2.5 rounded-xl border text-left font-bold transition ${
-                    retType === "sales_return"
+                  className={`p-2.5 rounded-xl border text-left font-bold transition ${retType === "sales_return"
                       ? "bg-emerald-600 text-white border-emerald-600"
                       : "bg-slate-50 text-slate-700 border-slate-200"
-                  }`}
+                    }`}
                 >
                   <div>Customer Return</div>
                   <div className="text-[10px] opacity-85">+ Adds back to Stock</div>
@@ -5573,11 +5914,10 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                 <button
                   type="button"
                   onClick={() => setRetType("purchase_return")}
-                  className={`p-2.5 rounded-xl border text-left font-bold transition ${
-                    retType === "purchase_return"
+                  className={`p-2.5 rounded-xl border text-left font-bold transition ${retType === "purchase_return"
                       ? "bg-amber-600 text-white border-amber-600"
                       : "bg-slate-50 text-slate-700 border-slate-200"
-                  }`}
+                    }`}
                 >
                   <div>Return to Supplier</div>
                   <div className="text-[10px] opacity-85">- Deducts from Stock</div>
@@ -5834,6 +6174,7 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                   customerName: custPayName.trim(),
                   amount: amt,
                   paymentMode: custPayMode,
+                  paymentDate: custPayDate || new Date().toISOString().split("T")[0],
                 });
               }}
               className="mt-4 space-y-3.5 text-xs"
@@ -5892,7 +6233,7 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                 );
               })()}
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">Amount Received (₹) *</label>
                   <input
@@ -5915,6 +6256,16 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                     <option value="CASH">Cash Counter</option>
                     <option value="BANK">Bank Transfer / Cheque</option>
                   </ModernSelect>
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Payment Date *</label>
+                  <input
+                    type="date"
+                    required
+                    value={custPayDate}
+                    onChange={(e) => setCustPayDate(e.target.value)}
+                    className="w-full px-3 py-2.5 rounded-xl border border-slate-200 font-semibold"
+                  />
                 </div>
               </div>
 
@@ -6190,21 +6541,21 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
       >
         {(data.businessProfile?.accountType === "product_based"
           ? [
-              { key: "overview" as DashboardViewKey, label: "Home", icon: <LayoutGrid className="w-5 h-5" /> },
-              { key: "shops" as DashboardViewKey, label: "Shops", icon: <Store className="w-5 h-5" /> },
-              { key: "inventory" as DashboardViewKey, label: "Stock", icon: <Warehouse className="w-5 h-5" /> },
-              { key: "sales" as DashboardViewKey, label: isSimpleMode ? "Bikri" : "Sales", icon: <Receipt className="w-5 h-5" /> },
-              { key: "ai_chat" as DashboardViewKey, label: "AI", icon: <Bot className="w-5 h-5" /> },
-              { key: "approvals" as DashboardViewKey, label: "Approvals", icon: <ShieldAlert className="w-5 h-5" />, badge: pendingApprovalsCount },
-            ]
+            { key: "overview" as DashboardViewKey, label: "Home", icon: <LayoutGrid className="w-5 h-5" /> },
+            { key: "shops" as DashboardViewKey, label: "Shops", icon: <Store className="w-5 h-5" /> },
+            { key: "inventory" as DashboardViewKey, label: "Stock", icon: <Warehouse className="w-5 h-5" /> },
+            { key: "sales" as DashboardViewKey, label: isSimpleMode ? "Bikri" : "Sales", icon: <Receipt className="w-5 h-5" /> },
+            { key: "ai_chat" as DashboardViewKey, label: "AI", icon: <Bot className="w-5 h-5" /> },
+            { key: "approvals" as DashboardViewKey, label: "Approvals", icon: <ShieldAlert className="w-5 h-5" />, badge: pendingApprovalsCount },
+          ]
           : [
-              { key: "overview" as DashboardViewKey, label: "Home", icon: <LayoutGrid className="w-5 h-5" /> },
-              { key: "sites" as DashboardViewKey, label: "Sites", icon: <HardHat className="w-5 h-5" /> },
-              { key: "inventory" as DashboardViewKey, label: "Stock", icon: <Warehouse className="w-5 h-5" /> },
-              { key: "sales" as DashboardViewKey, label: isSimpleMode ? "Bikri" : "Sales", icon: <Receipt className="w-5 h-5" /> },
-              { key: "ai_chat" as DashboardViewKey, label: "AI", icon: <Bot className="w-5 h-5" /> },
-              { key: "approvals" as DashboardViewKey, label: "Approvals", icon: <ShieldAlert className="w-5 h-5" />, badge: pendingApprovalsCount },
-            ]
+            { key: "overview" as DashboardViewKey, label: "Home", icon: <LayoutGrid className="w-5 h-5" /> },
+            { key: "sites" as DashboardViewKey, label: "Sites", icon: <HardHat className="w-5 h-5" /> },
+            { key: "inventory" as DashboardViewKey, label: "Stock", icon: <Warehouse className="w-5 h-5" /> },
+            { key: "sales" as DashboardViewKey, label: isSimpleMode ? "Bikri" : "Sales", icon: <Receipt className="w-5 h-5" /> },
+            { key: "ai_chat" as DashboardViewKey, label: "AI", icon: <Bot className="w-5 h-5" /> },
+            { key: "approvals" as DashboardViewKey, label: "Approvals", icon: <ShieldAlert className="w-5 h-5" />, badge: pendingApprovalsCount },
+          ]
         ).map((tab) => {
           const isActive = activeView === tab.key;
           return (
@@ -6217,11 +6568,10 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
               className="flex items-center justify-center min-w-0 focus:outline-none"
             >
               <span
-                className={`relative flex flex-col items-center justify-center gap-1 w-full max-w-[58px] h-[54px] rounded-[24px] text-[10px] leading-none transition-all active:scale-95 ${
-                  isActive
+                className={`relative flex flex-col items-center justify-center gap-1 w-full max-w-[58px] h-[54px] rounded-[24px] text-[10px] leading-none transition-all active:scale-95 ${isActive
                     ? "bg-[#0B1220] text-white font-bold shadow-[0_6px_16px_rgba(11,18,32,0.28)]"
                     : "text-slate-500 font-semibold hover:text-slate-900"
-                }`}
+                  }`}
               >
                 {tab.icon}
                 <span className="leading-none whitespace-nowrap">{tab.label}</span>

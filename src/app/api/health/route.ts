@@ -33,6 +33,9 @@ export async function GET() {
         geminiAi: geminiConfigured ? "live" : "fallback",
         whatsappCloud: whatsappLive ? "meta_live" : "sandbox",
         payuGateway: payuLive ? "production" : payu.isConfigured() ? "test_mode" : "test_sandbox",
+        authSecret: Boolean(process.env.AUTH_SECRET || process.env.NEXTAUTH_SECRET)
+          ? "configured"
+          : "dev_fallback",
       },
     },
     { headers: { "Cache-Control": "no-store, no-cache, must-revalidate" } }

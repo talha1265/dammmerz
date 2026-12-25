@@ -15,6 +15,7 @@ import {
   ShoppingCart,
   Smartphone,
   Sparkles,
+  Trash2,
   TrendingDown,
   TrendingUp,
   Users,
@@ -55,7 +56,7 @@ export interface ServiceMidOverviewProps {
   getStaffDayStatus: (st: MockState["staff"][0], day: number) => "present" | "half_day" | "absent" | "unmarked" | "future";
   getSiteFinancials: (site: MockState["sites"][number]) => SiteFinancialSummary;
   setActiveView: React.Dispatch<React.SetStateAction<DashboardViewKey>>;
-  setSalesTab: React.Dispatch<React.SetStateAction<"orders" | "invoices" | "pos" | "customers" | "estimates">>;
+  setSalesTab: React.Dispatch<React.SetStateAction<"all" | "orders" | "invoices" | "pos" | "customers" | "estimates">>;
   setInventoryTab: React.Dispatch<React.SetStateAction<"stock" | "warehouses" | "transfers" | "grn" | "issues">>;
   setModalOpen: React.Dispatch<React.SetStateAction<DashboardModalKey>>;
   onOpenDprModal: (siteId?: number) => void;
@@ -63,6 +64,8 @@ export interface ServiceMidOverviewProps {
   onOpenReceivePaymentForClient: (clientName: string, dueAmount: number) => void;
   onViewInvoiceSlip: (sale: MockState["sales"][number]) => void;
   handleLoadSampleTemplate: () => void;
+  handleClearAllData: () => void;
+  hasDemoData?: boolean;
   handleApprovalAction: (id: number, action: "approve" | "reject") => Promise<boolean>;
   openEditApprovalModal: (item: MockState["approvalQueue"][0]) => void;
   whatsappLogs: Array<{ from: string; text: string; time: string; isOwner: boolean }>;
@@ -113,6 +116,8 @@ export const ServiceMidOverview: React.FC<ServiceMidOverviewProps> = ({
   onOpenReceivePaymentForClient,
   onViewInvoiceSlip,
   handleLoadSampleTemplate,
+  handleClearAllData,
+  hasDemoData = false,
   handleApprovalAction,
   openEditApprovalModal,
   whatsappLogs,
@@ -235,6 +240,26 @@ export const ServiceMidOverview: React.FC<ServiceMidOverviewProps> = ({
             </button>
           </div>
         )}
+
+      {/* Mobile Clear Demo Data Banner (shown after loading sample data) */}
+      {userRole === "owner" && hasDemoData && (
+        <div className="md:hidden rounded-2xl border border-amber-200 bg-amber-50/70 p-3.5 flex items-center justify-between gap-3 shadow-2xs">
+          <div className="min-w-0">
+            <p className="text-xs font-extrabold text-amber-950">Sample Demo Data Active</p>
+            <p className="text-[11px] text-amber-800/90 mt-0.5">
+              Clear sample records anytime to start with a clean workspace.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={handleClearAllData}
+            className="shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-red-200 text-red-700 text-xs font-bold hover:bg-red-50 active:scale-95 transition shadow-2xs"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            <span>Clear Demo Data</span>
+          </button>
+        </div>
+      )}
 
       {/* Active Site Scope Banner */}
       {activeLocationLabel && (

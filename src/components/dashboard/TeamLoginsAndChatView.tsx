@@ -1356,6 +1356,15 @@ export const SiteAiChatView: React.FC<SiteAiChatViewProps> = ({
           >
             📊 Hinglish Summary
           </button>
+          <button
+            type="button"
+            onClick={() =>
+              setChatInput(`Pay ${data.staff[0]?.name || "Rahul"} 2000 kharch via UPI`)
+            }
+            className="px-2.5 py-1 rounded-full bg-amber-50 border border-amber-200 text-amber-900 font-semibold hover:bg-amber-100 whitespace-nowrap"
+          >
+            💸 Staff Pay / Kharch
+          </button>
           {data.businessProfile?.accountType === "product_based" ? (
             <>
               <button
@@ -1465,7 +1474,7 @@ export const SiteAiChatView: React.FC<SiteAiChatViewProps> = ({
             type="text"
             value={chatInput}
             onChange={(e) => setChatInput(e.target.value)}
-            placeholder="Update attendance ('Rahul ko present kardo'), stock ('Add 50 bags cement'), or ask 'Summary Hinglish me batao'..."
+            placeholder="Log stock, attendance ('Rahul ko present'), or pay salary/kharch ('Pay Amit 5000 salary', 'Rahul ko 1500 kharch diya')..."
             className="flex-1 min-w-0 px-3 sm:px-4 py-2.5 rounded-xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-slate-900 bg-white"
           />
           <button

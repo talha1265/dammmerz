@@ -1,4 +1,4 @@
-import type { MockState } from "@/lib/data/mock-db";
+import { getShopSaleCreditDue, type MockState } from "@/lib/data/mock-db";
 
 export type CsvCellValue = string | number | boolean | null | undefined;
 
@@ -156,8 +156,9 @@ export function exportSalesLedgerCsv(
     const cgst = Math.round(b.taxGst / 2);
     const sgst = Math.max(0, b.taxGst - cgst);
     const isCredit = b.paymentMode === "CREDIT";
-    const collected = isCredit ? 0 : b.totalAmount;
-    const pending = isCredit ? b.totalAmount : 0;
+    const pending = getShopSaleCreditDue(b);
+    const collected = Math.max(0, b.totalAmount - pending);
+    const paidNow = isCredit ? Math.max(0, b.totalAmount - pending) : b.totalAmount;
 
     sumBase += base;
     sumCgst += cgst;
@@ -174,7 +175,7 @@ export function exportSalesLedgerCsv(
       b.customerName,
       b.customerPhone || "",
       b.shopName,
-      isCredit ? "CREDIT (PENDING)" : `${b.paymentMode} (PAID)`,
+      isCredit ? (paidNow > 0 ? `PARTIAL (Paid ₹${paidNow}, Due ₹${pending})` : "CREDIT (PENDING)") : `${b.paymentMode} (PAID)`,
       base,
       cgst,
       sgst,
@@ -250,7 +251,11 @@ export function exportPosBillsCsv(data: MockState): { exportedCount: number; fil
       base,
       b.taxGst,
       b.totalAmount,
-      b.paymentMode === "CREDIT" ? "Credit / Pending" : "Paid",
+      b.paymentMode === "CREDIT"
+        ? (getShopSaleCreditDue(b) < b.totalAmount
+            ? `Partial (Paid ₹${Math.max(0, b.totalAmount - getShopSaleCreditDue(b))}, Due ₹${getShopSaleCreditDue(b)})`
+            : "Credit / Pending")
+        : "Paid",
     ];
   });
 
@@ -547,7 +552,11 @@ export function exportGstr1SummaryCsv(data: MockState): { exportedCount: number;
       sgst,
       b.taxGst,
       b.totalAmount,
-      b.paymentMode === "CREDIT" ? "UNPAID (CREDIT)" : "PAID",
+      b.paymentMode === "CREDIT"
+        ? (getShopSaleCreditDue(b) < b.totalAmount
+            ? `PARTIAL (DUE ₹${getShopSaleCreditDue(b)})`
+            : "UNPAID (CREDIT)")
+        : "PAID",
     ]);
   });
 
@@ -705,8 +714,13 @@ export function exportStaffPayrollCsv(
     effectiveDays: number;
     baseRateLabel: string;
     earnedSalary: number;
+    overtimePay?: number;
     pfDeduction: number;
     advancePaid?: number;
+    salaryPaid?: number;
+    balanceDue?: number;
+    advanceRecoveryDue?: number;
+    lastPaymentDate?: string;
     netPayable: number;
   }>,
   yearMonth: string,
@@ -727,22 +741,37 @@ export function exportStaffPayrollCsv(
     "Effective Paid Days",
     "Rate / Monthly Base",
     "Gross Earned (INR)",
+    "Overtime (INR)",
     "PF Deduction (INR)",
-    "Advance / Kharchi (INR)",
-    "Net Payable (INR)",
+    "Kharch / Advance (INR)",
+    "Salary Paid (INR)",
+    "Balance Left (INR)",
+    "Advance Due Recoverable (INR)",
+    "Last Payment Date",
   ];
 
   let sumEarned = 0;
+  let sumOt = 0;
   let sumPf = 0;
   let sumAdvance = 0;
-  let sumNet = 0;
+  let sumPaid = 0;
+  let sumLeft = 0;
+  let sumAdvRecovery = 0;
 
   const rows: CsvCellValue[][] = rowsInput.map((r) => {
+    const ot = r.overtimePay || 0;
     const adv = r.advancePaid || 0;
+    const paid = r.salaryPaid || 0;
+    const rawBal = r.earnedSalary - r.pfDeduction - adv - paid;
+    const balLeft = r.balanceDue !== undefined ? r.balanceDue : Math.max(0, rawBal);
+    const advRec = r.advanceRecoveryDue !== undefined ? r.advanceRecoveryDue : Math.max(0, -rawBal);
     sumEarned += r.earnedSalary;
+    sumOt += ot;
     sumPf += r.pfDeduction;
     sumAdvance += adv;
-    sumNet += r.netPayable;
+    sumPaid += paid;
+    sumLeft += balLeft;
+    sumAdvRecovery += advRec;
     return [
       r.name,
       r.roleType.replace("_", " ").toUpperCase(),
@@ -756,13 +785,37 @@ export function exportStaffPayrollCsv(
       r.effectiveDays,
       r.baseRateLabel,
       r.earnedSalary,
+      ot,
       r.pfDeduction,
       adv,
-      r.netPayable,
+      paid,
+      balLeft,
+      advRec,
+      r.lastPaymentDate || "",
     ];
   });
 
-  rows.push(["TOTAL", `${rowsInput.length} Staff`, "", "", "", yearMonth, "", "", "", "", "", sumEarned, sumPf, sumAdvance, sumNet]);
+  rows.push([
+    "TOTAL",
+    `${rowsInput.length} Staff`,
+    "",
+    "",
+    "",
+    yearMonth,
+    "",
+    "",
+    "",
+    "",
+    "",
+    sumEarned,
+    sumOt,
+    sumPf,
+    sumAdvance,
+    sumPaid,
+    sumLeft,
+    sumAdvRecovery,
+    "",
+  ]);
 
   const prefix = getCompanyFilePrefix(companyName);
   const filename = `${prefix}_Payroll_Attendance_${yearMonth}.csv`;

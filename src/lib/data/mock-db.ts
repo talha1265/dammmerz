@@ -182,6 +182,14 @@ export const defaultOwnerAccount: UserAccount = {
   createdAt: "2026-01-01",
 };
 
+export interface BillPaymentEntry {
+  id: number;
+  date: string;
+  amount: number;
+  mode: "CASH" | "UPI" | "CARD" | "BANK";
+  note?: string;
+}
+
 export interface SaleCollectibleFields {
   totalAmount: number;
   paidAmount?: number;
@@ -197,6 +205,16 @@ export function getSaleCollectibleDue(sale: SaleCollectibleFields): number {
   const retention = !sale.retentionReleased ? sale.retentionHeld || 0 : 0;
   const tds = sale.tdsDeducted || 0;
   return Math.max(0, sale.totalAmount - (sale.paidAmount || 0) - retention - tds);
+}
+
+/** Remaining credit / udhar due on a POS shop bill (handles both full credit and partial paid bills). */
+export function getShopSaleCreditDue(bill: {
+  paymentMode: "UPI" | "CASH" | "CARD" | "CREDIT";
+  totalAmount: number;
+  paidAmount?: number;
+}): number {
+  if (bill.paymentMode !== "CREDIT") return 0;
+  return Math.max(0, bill.totalAmount - (bill.paidAmount || 0));
 }
 
 export interface MockState {
@@ -264,11 +282,28 @@ export interface MockState {
     salaryType?: "daily_wage" | "monthly" | "theka";
     thekaTitle?: string;
     thekaAmount?: number;
-    thekaEntries?: Array<{ id: number; date: string; description: string; amount: number }>;
+    thekaEntries?: Array<{
+      id: number;
+      thekaNo?: string;
+      date: string;
+      description: string;
+      amount: number;
+      status?: "active" | "completed";
+    }>;
     dailyWage?: number;
     monthlySalary?: number;
     advancePaid?: number;
     overtimePay?: number;
+    salaryPaid?: number;
+    salaryPayments?: Array<{
+      id: number;
+      date: string;
+      type: "salary" | "kharch" | "overtime";
+      amount: number;
+      paymentMode?: "CASH" | "UPI" | "BANK";
+      note?: string;
+      thekaId?: number;
+    }>;
     attendanceToday: "present" | "absent" | "half_day" | "unmarked";
     attendanceLog?: Record<string, "present" | "half_day" | "absent">;
   }>;
@@ -300,7 +335,11 @@ export interface MockState {
     retentionReleased?: boolean;
     tdsDeducted?: number;
     paidAmount?: number;
+    partialMode?: "CASH" | "UPI" | "CARD";
+    partialPaidDate?: string;
+    paymentHistory?: BillPaymentEntry[];
     paymentStatus: "paid" | "partial" | "unpaid";
+    billDate?: string;
     dueDate: string;
   }>;
   purchases: Array<{
@@ -356,7 +395,7 @@ export interface MockState {
   }>;
   approvalQueue: Array<{
     id: number;
-    entityType: "inventory_log" | "attendance" | "daily_progress" | "purchase_order" | "sales" | "site_expense";
+    entityType: "inventory_log" | "attendance" | "daily_progress" | "purchase_order" | "sales" | "site_expense" | "staff_payment";
     siteId: number;
     siteName: string;
     submitterName: string;
@@ -509,6 +548,10 @@ export interface MockState {
       unitPrice: number;
     }>;
     paymentMode: "UPI" | "CASH" | "CARD" | "CREDIT";
+    paidAmount?: number;
+    partialMode?: "UPI" | "CASH" | "CARD";
+    partialPaidDate?: string;
+    paymentHistory?: BillPaymentEntry[];
     taxGst: number;
     totalAmount: number;
     date: string;
@@ -1644,3 +1687,364 @@ export const productTemplateState: MockState = {
     onboardingCompleted: true,
   },
 };
+
+const LEDGER_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const LEDGER_MONTH_MAP: Record<string, number> = {
+  jan: 1, january: 1, feb: 2, february: 2, mar: 3, march: 3, apr: 4, april: 4,
+  may: 5, jun: 6, june: 6, jul: 7, july: 7, aug: 8, august: 8, sep: 9, sept: 9,
+  september: 9, oct: 10, october: 10, nov: 11, november: 11, dec: 12, december: 12,
+};
+
+/** Extract a YYYY-MM-DD date from English/Hinglish text and return cleaned text without the date phrase. */
+export function extractDateFromText(
+  rawText: string,
+  fallbackIso: string
+): { date: string; cleanedText: string } {
+  const [fbY, fbM, fbD] = (fallbackIso.match(/^(\d{4})-(\d{2})-(\d{2})$/)
+    ? fallbackIso.split("-").map(Number)
+    : [2026, 12, 24]);
+
+  const toIso = (y: number, m: number, d: number): string | null => {
+    if (m < 1 || m > 12 || d < 1 || d > 31) return null;
+    const dt = new Date(Date.UTC(y, m - 1, d));
+    if (dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) return null;
+    return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}-${String(dt.getUTCDate()).padStart(2, "0")}`;
+  };
+
+  let text = rawText;
+
+  // 1. ISO date: YYYY-MM-DD
+  const isoMatch = text.match(/\b(\d{4})-(\d{1,2})-(\d{1,2})\b/);
+  if (isoMatch) {
+    const valid = toIso(Number(isoMatch[1]), Number(isoMatch[2]), Number(isoMatch[3]));
+    if (valid) {
+      return { date: valid, cleanedText: text.replace(isoMatch[0], " ").trim() };
+    }
+  }
+
+  // 2. DD/MM/YYYY or DD-MM-YYYY or DD/MM/YY
+  const dmyMatch = text.match(/\b(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})\b/);
+  if (dmyMatch) {
+    const rawY = Number(dmyMatch[3]);
+    const y = rawY < 100 ? 2000 + rawY : rawY;
+    const valid = toIso(y, Number(dmyMatch[2]), Number(dmyMatch[1]));
+    if (valid) {
+      return { date: valid, cleanedText: text.replace(dmyMatch[0], " ").trim() };
+    }
+  }
+
+  // 3. "20 Dec [2026]" or "20th December" (only match 2020-2039 as a year so "15 Dec 2000 kharch" doesn't eat ₹2000!)
+  const dmMonMatch = text.match(
+    /\b(\d{1,2})(?:st|nd|rd|th)?\s+(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)(?:,?\s+(20[23]\d)(?!\s*(?:rs\.?|rupees?|inr|\/-|kharch|kharchi|salary|adv|advance|ot|overtime)\b))?\b/i
+  );
+  if (dmMonMatch) {
+    const mo = LEDGER_MONTH_MAP[dmMonMatch[2].toLowerCase()];
+    const y = dmMonMatch[3] ? Number(dmMonMatch[3]) : fbY;
+    const valid = toIso(y, mo, Number(dmMonMatch[1]));
+    if (valid) {
+      return { date: valid, cleanedText: text.replace(dmMonMatch[0], " ").trim() };
+    }
+  }
+
+  // 4. "Dec 20[, 2026]" (only match 2020-2039 as a year so "Dec 20 2000 kharch" doesn't eat ₹2000!)
+  const monDmMatch = text.match(
+    /\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(20[23]\d)(?!\s*(?:rs\.?|rupees?|inr|\/-|kharch|kharchi|salary|adv|advance|ot|overtime)\b))?\b/i
+  );
+  if (monDmMatch) {
+    const mo = LEDGER_MONTH_MAP[monDmMatch[1].toLowerCase()];
+    const y = monDmMatch[3] ? Number(monDmMatch[3]) : fbY;
+    const valid = toIso(y, mo, Number(monDmMatch[2]));
+    if (valid) {
+      return { date: valid, cleanedText: text.replace(monDmMatch[0], " ").trim() };
+    }
+  }
+
+  // 5. "15 tareek / tarikh / tareekh / date"
+  const tareekMatch = text.match(/\b(\d{1,2})\s*(?:tareekh?|tarikh|tareek|date)\b/i);
+  if (tareekMatch) {
+    const valid = toIso(fbY, fbM, Number(tareekMatch[1]));
+    if (valid) {
+      return { date: valid, cleanedText: text.replace(tareekMatch[0], " ").trim() };
+    }
+  }
+
+  // 6. Relative: yesterday / kal, today / aaj
+  if (/\b(yesterday|kal)\b/i.test(text)) {
+    const ydt = new Date(Date.UTC(fbY, fbM - 1, fbD - 1));
+    return {
+      date: ydt.toISOString().split("T")[0],
+      cleanedText: text.replace(/\b(yesterday|kal)\b/gi, " ").trim(),
+    };
+  }
+  if (/\b(today|aaj)\b/i.test(text)) {
+    return {
+      date: fallbackIso,
+      cleanedText: text.replace(/\b(today|aaj)\b/gi, " ").trim(),
+    };
+  }
+
+  return { date: fallbackIso, cleanedText: text };
+}
+
+/** Format YYYY-MM-DD safely in UTC as "24 Dec 2026". */
+export function formatLedgerDate(isoDate?: string): string {
+  if (!isoDate) return "—";
+  const m = isoDate.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return isoDate;
+  const yr = m[1];
+  const mo = Number(m[2]) - 1;
+  const dy = Number(m[3]);
+  return `${String(dy).padStart(2, "0")} ${LEDGER_MONTHS[mo] || m[2]} ${yr}`;
+}
+
+export interface StaffPaymentLedgerEntry {
+  id: number;
+  date: string;
+  formattedDate: string;
+  type: "salary" | "kharch" | "overtime";
+  amount: number;
+  paymentMode: "CASH" | "UPI" | "BANK";
+  note?: string;
+  thekaId?: number;
+  thekaNo?: string;
+  thekaDescription?: string;
+  effectSign: "+" | "-";
+  runningLeftAfter: number;
+}
+
+/** Generate the next sequential Theka number (THK-001, THK-002, ...) for a staff member. */
+export function getNextThekaNo(staff: MockState["staff"][0]): string {
+  const entries = staff.thekaEntries || [];
+  let maxNum = 0;
+  for (const e of entries) {
+    const m = String(e.thekaNo || "").match(/(\d+)\s*$/);
+    if (m) maxNum = Math.max(maxNum, Number(m[1]) || 0);
+  }
+  const baseCount = entries.length + ((staff.thekaAmount || 0) > 0 ? 1 : 0);
+  const nextNum = Math.max(maxNum, baseCount) + 1;
+  return `THK-${String(nextNum).padStart(3, "0")}`;
+}
+
+/** Build a date-sorted ledger showing what was minused/added on each date and what balance is left. */
+export function buildStaffPaymentLedger(
+  staff: MockState["staff"][0],
+  summary: { baseEarned: number; overtimePay: number; pfDeduction: number; advancePaid: number }
+): {
+  grossEarned: number;
+  totalMinus: number;
+  rawLeft: number;
+  entries: StaffPaymentLedgerEntry[];
+} {
+  const grossEarned = summary.baseEarned + summary.overtimePay;
+  const salaryPaid = staff.salaryPaid || 0;
+  const totalMinus = summary.pfDeduction + summary.advancePaid + salaryPaid;
+  const rawLeft = grossEarned - totalMinus;
+
+  const thekaLookup = new Map<number, { thekaNo: string; description: string }>();
+  const thekaTrackerForLabels = buildStaffThekaTracker(staff);
+  for (const job of thekaTrackerForLabels.jobs) {
+    thekaLookup.set(job.id, { thekaNo: job.thekaNo, description: job.description });
+  }
+
+  const rawEntries = [...(staff.salaryPayments || [])];
+  const loggedOt = rawEntries.filter((e) => e.type === "overtime").reduce((a, e) => a + e.amount, 0);
+  const loggedKharch = rawEntries.filter((e) => e.type === "kharch").reduce((a, e) => a + e.amount, 0);
+  const loggedSalary = rawEntries.filter((e) => e.type === "salary").reduce((a, e) => a + e.amount, 0);
+
+  // Opening balance before dated entries accounts for earned wages, PF, and any unlogged legacy totals
+  let running =
+    summary.baseEarned -
+    summary.pfDeduction +
+    (summary.overtimePay - loggedOt) -
+    (summary.advancePaid - loggedKharch) -
+    (salaryPaid - loggedSalary);
+
+  const chronological = [...rawEntries].sort((a, b) => {
+    const dc = (a.date || "").localeCompare(b.date || "");
+    return dc !== 0 ? dc : a.id - b.id;
+  });
+
+  const computed: StaffPaymentLedgerEntry[] = chronological.map((e) => {
+    const delta = e.type === "overtime" ? e.amount : -e.amount;
+    running += delta;
+    const tMeta = e.thekaId ? thekaLookup.get(e.thekaId) : undefined;
+    return {
+      id: e.id,
+      date: e.date,
+      formattedDate: formatLedgerDate(e.date),
+      type: e.type,
+      amount: e.amount,
+      paymentMode: e.paymentMode || "CASH",
+      note: e.note,
+      ...(e.thekaId ? { thekaId: e.thekaId } : {}),
+      ...(tMeta ? { thekaNo: tMeta.thekaNo, thekaDescription: tMeta.description } : {}),
+      effectSign: e.type === "overtime" ? "+" : "-",
+      runningLeftAfter: running,
+    };
+  });
+
+  return {
+    grossEarned,
+    totalMinus,
+    rawLeft,
+    entries: computed.reverse(),
+  };
+}
+
+export interface StaffThekaJobSummary {
+  id: number;
+  thekaNo: string;
+  date: string;
+  formattedDate: string;
+  description: string;
+  amount: number;
+  status: "active" | "completed";
+  isLegacy?: boolean;
+  paidForTheka: number;
+  kharchForTheka: number;
+  otForTheka: number;
+  totalMinus: number;
+  leftAmount: number;
+  payments: Array<{
+    id: number;
+    date: string;
+    formattedDate: string;
+    type: "salary" | "kharch" | "overtime";
+    amount: number;
+    paymentMode: "CASH" | "UPI" | "BANK";
+    note?: string;
+    runningLeftAfter: number;
+  }>;
+}
+
+/** Build a date-sorted list of all Theka jobs for a worker with Theka No & per-Theka payment tracking. */
+export function buildStaffThekaTracker(staff: MockState["staff"][0]): {
+  jobs: StaffThekaJobSummary[];
+  activeCount: number;
+  completedCount: number;
+  totalThekaAmount: number;
+  totalLinkedMinus: number;
+  unlinkedPaymentsCount: number;
+} {
+  const rawJobs: Array<{
+    id: number;
+    thekaNo?: string;
+    date: string;
+    description: string;
+    amount: number;
+    status: "active" | "completed";
+    isLegacy?: boolean;
+  }> = [...(staff.thekaEntries || [])].map((e) => ({
+    id: e.id,
+    thekaNo: e.thekaNo,
+    date: e.date || "",
+    description: e.description || "Theka Work",
+    amount: e.amount || 0,
+    status: e.status === "completed" ? "completed" : "active",
+  }));
+
+  if ((staff.thekaAmount || 0) > 0) {
+    rawJobs.push({
+      id: -Math.abs(staff.id || 1),
+      date: staff.joiningDate || "",
+      description: staff.thekaTitle || "Initial Theka / Contract Work",
+      amount: staff.thekaAmount || 0,
+      status: "active",
+      isLegacy: true,
+    });
+  }
+
+  // Assign deterministic sequential THK-001, THK-002... oldest-first for entries missing a saved thekaNo
+  const chronoJobs = [...rawJobs].sort((a, b) => {
+    const dc = (a.date || "").localeCompare(b.date || "");
+    return dc !== 0 ? dc : a.id - b.id;
+  });
+  let seq = 1;
+  const usedNos = new Set(chronoJobs.map((j) => j.thekaNo).filter(Boolean) as string[]);
+  const numberedMap = new Map<number, string>();
+  for (const j of chronoJobs) {
+    if (j.thekaNo) {
+      numberedMap.set(j.id, j.thekaNo);
+    } else {
+      let candidate = `THK-${String(seq).padStart(3, "0")}`;
+      while (usedNos.has(candidate)) {
+        seq += 1;
+        candidate = `THK-${String(seq).padStart(3, "0")}`;
+      }
+      usedNos.add(candidate);
+      numberedMap.set(j.id, candidate);
+      seq += 1;
+    }
+  }
+
+  rawJobs.sort((a, b) => {
+    const dc = (b.date || "").localeCompare(a.date || "");
+    return dc !== 0 ? dc : b.id - a.id;
+  });
+
+  const jobIds = new Set(rawJobs.map((j) => j.id));
+  const allPayments = staff.salaryPayments || [];
+  let totalThekaAmount = 0;
+  let totalLinkedMinus = 0;
+  let activeCount = 0;
+  let completedCount = 0;
+
+  const jobs: StaffThekaJobSummary[] = rawJobs.map((job) => {
+    const linkedChrono = allPayments
+      .filter((p) => p.thekaId === job.id)
+      .sort((a, b) => {
+        const dc = (a.date || "").localeCompare(b.date || "");
+        return dc !== 0 ? dc : a.id - b.id;
+      });
+    let jobRunning = job.amount;
+    const paymentsWithLeft = linkedChrono
+      .map((p) => {
+        jobRunning += p.type === "overtime" ? p.amount : -p.amount;
+        return {
+          id: p.id,
+          date: p.date,
+          formattedDate: formatLedgerDate(p.date),
+          type: p.type,
+          amount: p.amount,
+          paymentMode: p.paymentMode || "CASH",
+          note: p.note,
+          runningLeftAfter: jobRunning,
+        };
+      })
+      .reverse();
+
+    const paidForTheka = linkedChrono.filter((p) => p.type === "salary").reduce((a, p) => a + p.amount, 0);
+    const kharchForTheka = linkedChrono.filter((p) => p.type === "kharch").reduce((a, p) => a + p.amount, 0);
+    const otForTheka = linkedChrono.filter((p) => p.type === "overtime").reduce((a, p) => a + p.amount, 0);
+    const totalMinus = paidForTheka + kharchForTheka;
+    const leftAmount = job.amount + otForTheka - totalMinus;
+
+    totalThekaAmount += job.amount;
+    totalLinkedMinus += totalMinus;
+    if (job.status === "completed") completedCount += 1;
+    else activeCount += 1;
+
+    return {
+      ...job,
+      thekaNo: numberedMap.get(job.id) || "THK-001",
+      formattedDate: formatLedgerDate(job.date),
+      paidForTheka,
+      kharchForTheka,
+      otForTheka,
+      totalMinus,
+      leftAmount,
+      payments: paymentsWithLeft,
+    };
+  });
+
+  const unlinkedPaymentsCount = allPayments.filter((p) => !p.thekaId || !jobIds.has(p.thekaId)).length;
+
+  return {
+    jobs,
+    activeCount,
+    completedCount,
+    totalThekaAmount,
+    totalLinkedMinus,
+    unlinkedPaymentsCount,
+  };
+}

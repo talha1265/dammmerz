@@ -1,4 +1,4 @@
-import type { MockState } from "@/lib/data/mock-db";
+import { extractDateFromText, type MockState } from "@/lib/data/mock-db";
 
 export function computeStockStatus(
   stock: number,
@@ -326,6 +326,97 @@ export function applyApprovalToState(
       },
       ...prev.dailyReports,
     ];
+  } else if (itemToApprove.entityType === "staff_payment") {
+    const rawAndSummary = `${itemToApprove.rawAiInput || ""} ${itemToApprove.summary || ""}`;
+    const rawLower = rawAndSummary.toLowerCase();
+    const amt = Math.abs(
+      Number(details.amount || details.totalAmount || rawAndSummary.match(/\b(\d[\d,]*)\b/)?.[1]?.replace(/,/g, "") || 0)
+    );
+    const rawType = String(details.paymentType || "").toLowerCase();
+    const paymentType: "salary" | "kharch" | "overtime" =
+      rawType === "kharch" ||
+      rawType === "advance" ||
+      /\b(kharch|kharchi|adv|advance|peshgi)\b/i.test(rawLower)
+        ? "kharch"
+        : rawType === "overtime" || /\b(overtime|ot|bhatta|bonus)\b/i.test(rawLower)
+          ? "overtime"
+          : "salary";
+    const rawMode = String(details.paymentMode || "").toUpperCase();
+    const paymentMode: "CASH" | "UPI" | "BANK" =
+      rawMode === "UPI" || /\b(upi|gpay|phonepe|paytm)\b/i.test(rawLower)
+        ? "UPI"
+        : rawMode === "BANK" || /\b(bank|neft|imps|rtgs|account)\b/i.test(rawLower)
+          ? "BANK"
+          : "CASH";
+    const staffNameHint = String(details.staffName || "").trim().toLowerCase();
+    const hintTokens = staffNameHint
+      .replace(/^(?:er\.|mr\.|ms\.|shri)\s+/i, "")
+      .split(/\s+/)
+      .filter((t) => t.length >= 3);
+
+    const matchesPayee = (stName: string) => {
+      const stLower = stName.toLowerCase();
+      const stClean = stLower.replace(/^(?:er\.|mr\.|ms\.|shri)\s+/i, "").trim();
+      const stTokens = stClean.split(/\s+/).filter((t) => t.length >= 3);
+      if (
+        staffNameHint &&
+        (stLower.includes(staffNameHint) ||
+          stClean.includes(staffNameHint) ||
+          (stClean.length >= 3 && staffNameHint.includes(stClean)) ||
+          hintTokens.some((ht) => stTokens.some((stTok) => stTok === ht || stTok.includes(ht))))
+      ) {
+        return true;
+      }
+      if (rawLower.includes(stLower) || (stClean.length >= 3 && rawLower.includes(stClean))) {
+        return true;
+      }
+      return stTokens.some((stTok) =>
+        new RegExp(`\\b${stTok.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(rawLower)
+      );
+    };
+
+    const matchedStaff =
+      prev.staff.find((st) => st.siteId === itemToApprove.siteId && matchesPayee(st.name)) ||
+      prev.staff.find((st) => matchesPayee(st.name));
+
+    const explicitDate = String(details.paymentDate || details.date || "").trim();
+    const resolvedPaymentDate = /^\d{4}-\d{2}-\d{2}$/.test(explicitDate)
+      ? explicitDate
+      : extractDateFromText(rawAndSummary, todayIsoDate).date;
+
+    if (matchedStaff && amt > 0) {
+      const paymentEntry = {
+        id: generateUniqueId(7),
+        date: resolvedPaymentDate,
+        type: paymentType,
+        amount: amt,
+        paymentMode,
+        note: String(details.note || itemToApprove.summary || "AI Chat Entry").slice(0, 140),
+      };
+      updatedStaff = prev.staff.map((st) => {
+        if (st.id !== matchedStaff.id) return st;
+        return {
+          ...st,
+          advancePaid: paymentType === "kharch" ? (st.advancePaid || 0) + amt : st.advancePaid,
+          overtimePay: paymentType === "overtime" ? (st.overtimePay || 0) + amt : st.overtimePay,
+          salaryPaid: paymentType === "salary" ? (st.salaryPaid || 0) + amt : st.salaryPaid,
+          salaryPayments: [paymentEntry, ...(st.salaryPayments || [])],
+        };
+      });
+    } else if (amt > 0) {
+      updatedExpenses = [
+        {
+          id: generateUniqueId(6),
+          title: `Staff ${paymentType === "kharch" ? "Kharch/Advance" : paymentType === "overtime" ? "Overtime" : "Salary"}: ${String(details.staffName || itemToApprove.summary || "Employee")}`,
+          category: "Staff Salary & Kharch",
+          amount: amt,
+          paymentMode,
+          date: resolvedPaymentDate,
+          branchName: itemToApprove.siteName,
+        },
+        ...updatedExpenses,
+      ];
+    }
   } else if (itemToApprove.entityType === "site_expense") {
     const amt = Number(details.totalAmount || details.amount || 1000);
     updatedExpenses = [

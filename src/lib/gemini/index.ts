@@ -1,4 +1,5 @@
 import { GoogleGenerativeAI } from "@google/generative-ai";
+import { extractDateFromText, formatLedgerDate } from "../data/mock-db";
 
 function readGeminiApiKey(): string {
   return (process.env.GEMINI_API_KEY || "")
@@ -175,13 +176,15 @@ function extractUnitAndQty(text: string): { qty: number; unit: string } {
 }
 
 function extractRupeeAmount(text: string): number {
+  const { cleanedText } = extractDateFromText(text, new Date().toISOString().split("T")[0]);
+  const src = cleanedText || text;
   const explicitRupee =
-    text.match(/(?:₹|rs\.?|inr|for|amount|worth|bill|of)\s*[:=-]?\s*(\d[\d,]*(?:\.\d+)?)/i) ||
-    text.match(/(\d[\d,]*)\s*(?:rs\.?|rupees?|rupay|inr|\/-)/i);
+    src.match(/(?:₹|rs\.?|inr|for|amount|worth|bill|of)\s*[:=-]?\s*(\d[\d,]*(?:\.\d+)?)/i) ||
+    src.match(/(\d[\d,]*)\s*(?:rs\.?|rupees?|rupay|inr|\/-)/i);
   if (explicitRupee) {
     return Math.round(Number(explicitRupee[1].replace(/,/g, "")) || 0);
   }
-  const allNums = Array.from(text.matchAll(/\b(\d[\d,]*)\b/g)).map((m) =>
+  const allNums = Array.from(src.matchAll(/\b(\d[\d,]*)\b/g)).map((m) =>
     Number(m[1].replace(/,/g, ""))
   );
   if (allNums.length >= 2) {
@@ -632,6 +635,49 @@ function mockFallbackParser<T>(prompt: string): T {
       } as unknown as T;
     }
 
+    // 4B-0. Staff Payment / Salary / Kharch Intent
+    const waMatchedStaff = matchBestFromList(ownerMsg, knownStaff);
+    const waHasStaffPayCue =
+      /\b(salary|pagar|tankhwah|tankha|wages?|kharchi|peshgi|staff\s+pay|employee\s+pay|worker\s+pay)\b/i.test(
+        ownerLower
+      ) ||
+      (Boolean(waMatchedStaff) &&
+        /\b(pay|paid|payment|give|gave|send|sent|diya|diye|dedo|bheja|kharch|kharchi|adv|advance|overtime|ot|bhatta|bonus|salary|upi|cash|₹|rs\.?)\b/i.test(
+          ownerLower
+        ));
+    if (waHasStaffPayCue && extractRupeeAmount(ownerMsg) > 0) {
+      const todayFallback = new Date().toISOString().split("T")[0];
+      const { date: paymentDate } = extractDateFromText(ownerMsg, todayFallback);
+      const amt = extractRupeeAmount(ownerMsg);
+      const paymentType: "salary" | "kharch" | "overtime" = /\b(kharch|kharchi|adv|advance|peshgi)\b/i.test(ownerLower)
+        ? "kharch"
+        : /\b(overtime|ot|bhatta|bonus)\b/i.test(ownerLower)
+          ? "overtime"
+          : "salary";
+      const paymentMode: "CASH" | "UPI" | "BANK" = /\b(upi|gpay|phonepe|paytm)\b/i.test(ownerLower)
+        ? "UPI"
+        : /\b(bank|neft|imps|rtgs|account)\b/i.test(ownerLower)
+          ? "BANK"
+          : "CASH";
+      const targetStaff = waMatchedStaff || knownStaff[0] || "Staff";
+      const typeWord = paymentType === "kharch" ? "Kharch/Advance" : paymentType === "overtime" ? "Overtime" : "Salary";
+      const dateLbl = formatLedgerDate(paymentDate);
+      const reply = wantsHinglishReply(ownerMsg)
+        ? `${dateLbl}: ${targetStaff} ko ₹${amt.toLocaleString("en-IN")} (${typeWord}, ${paymentMode}) record kar diya gaya hai.`
+        : `${dateLbl}: Recorded ₹${amt.toLocaleString("en-IN")} ${typeWord} (${paymentMode}) for ${targetStaff}.`;
+      return {
+        action: "add_staff_payment",
+        staffName: targetStaff,
+        paymentType,
+        paymentMode,
+        paymentDate,
+        amount: amt,
+        itemsSummary: ownerMsg,
+        replyText: reply,
+        replyMessage: reply,
+      } as unknown as T;
+    }
+
     // 4B. Expense Intent
     if (
       /\b(expense|kharch|kharcha|rent|kiraya|tea|chai|diesel|petrol|fuel|electricity|bijli|repair|freight|bhada)\b/i.test(
@@ -725,6 +771,61 @@ function mockFallbackParser<T>(prompt: string): T {
       extractedDetails: {},
       confidence: 0.96,
       responseToUser: summaryReply,
+    } as unknown as T;
+  }
+
+  // 5A-0. Staff Salary / Kharch / Advance / Overtime Payment (check BEFORE site_expense!)
+  const matchedPayee = matchBestFromList(rawInput, knownStaff);
+  const hasExplicitStaffPayKeyword =
+    /\b(salary|pagar|tankhwah|tankha|wages?|kharchi|peshgi|staff\s+pay(?:ment)?|employee\s+pay(?:ment)?|worker\s+pay(?:ment)?|payroll)\b/i.test(
+      rawLower
+    );
+  const hasPayActionWithKnownStaff =
+    Boolean(matchedPayee) &&
+    /\b(pay|paid|payment|give|gave|send|sent|transfer|diya|diye|de\s*do|dedo|bheja|kharch|kharchi|adv|advance|overtime|ot|bhatta|bonus|salary|upi|cash|₹|rs\.?)\b/i.test(
+      rawLower
+    );
+  if ((hasExplicitStaffPayKeyword || hasPayActionWithKnownStaff) && extractRupeeAmount(rawInput) > 0) {
+    const todayFallback = new Date().toISOString().split("T")[0];
+    const { date: paymentDate } = extractDateFromText(rawInput, todayFallback);
+    const dateLbl = formatLedgerDate(paymentDate);
+    const amt = extractRupeeAmount(rawInput);
+    const paymentType: "salary" | "kharch" | "overtime" = /\b(kharch|kharchi|adv|advance|peshgi)\b/i.test(rawLower)
+      ? "kharch"
+      : /\b(overtime|ot|bhatta|bonus)\b/i.test(rawLower)
+        ? "overtime"
+        : "salary";
+    const paymentMode: "CASH" | "UPI" | "BANK" = /\b(upi|gpay|phonepe|paytm)\b/i.test(rawLower)
+      ? "UPI"
+      : /\b(bank|neft|imps|rtgs|account)\b/i.test(rawLower)
+        ? "BANK"
+        : "CASH";
+    const fallbackStaffMatch =
+      rawInput.match(/\b(?:to|for)\s+([A-Za-z][A-Za-z\s.]{1,30}?)(?:\s+(?:for|salary|kharch|kharchi|advance|overtime|via|by|on|₹|rs|\d)|$)/i) ||
+      rawInput.match(/^([A-Za-z][A-Za-z\s.]{1,30}?)\s+(?:ko|ka|ki)\b/i);
+    const cleanedFallbackName = (fallbackStaffMatch?.[1] || "")
+      .replace(/\b(pay|paid|give|gave|send|sent|salary|kharch|kharchi|advance|overtime|employee|staff|worker|kal|aaj|yesterday|today)\b/gi, "")
+      .trim();
+    const staffName = matchedPayee || cleanedFallbackName || "Staff Member";
+    const typeLabel =
+      paymentType === "kharch" ? "KHARCH / ADVANCE" : paymentType === "overtime" ? "OVERTIME" : "SALARY PAY";
+    const hinglish = wantsHinglishReply(rawInput);
+    return {
+      entityType: "staff_payment",
+      summary: `${dateLbl} · ${typeLabel}: ₹${amt.toLocaleString("en-IN")} to ${staffName} (${paymentMode})`,
+      extractedDetails: {
+        staffName,
+        paymentType,
+        amount: amt,
+        totalAmount: amt,
+        paymentMode,
+        paymentDate,
+        note: rawInput,
+      },
+      confidence: 0.95,
+      responseToUser: hinglish
+        ? `${dateLbl}: ${staffName} ke liye ₹${amt.toLocaleString("en-IN")} (${paymentType === "kharch" ? "Kharch/Advance" : paymentType === "overtime" ? "Overtime" : "Salary"}, ${paymentMode}) Owner approval ke liye bhej diya gaya hai.`
+        : `${dateLbl}: Parsed ₹${amt.toLocaleString("en-IN")} ${paymentType} payment (${paymentMode}) for ${staffName}.`,
     } as unknown as T;
   }
 

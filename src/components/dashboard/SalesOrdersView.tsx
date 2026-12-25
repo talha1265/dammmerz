@@ -8,6 +8,7 @@ import {
   FileText,
   MapPin,
   Package,
+  Pencil,
   Phone,
   Plus,
   Printer,
@@ -17,10 +18,12 @@ import {
   ShoppingBag,
   Smartphone,
   Store,
+  Trash2,
   Truck,
   Users,
 } from "lucide-react";
-import { MockState, getSaleCollectibleDue } from "@/lib/data/mock-db";
+import { MockState, UserRole, getSaleCollectibleDue, getShopSaleCreditDue } from "@/lib/data/mock-db";
+import { buildUnifiedBillsList, getBillStatusBadgeClasses } from "@/lib/dashboard/billing-helpers";
 import { DashboardModalKey } from "@/components/dashboard/DashboardModals";
 import {
   exportCustomerKhataCsv,
@@ -33,8 +36,8 @@ export interface SalesOrdersViewProps {
   data: MockState;
   isSimpleMode: boolean;
   isProductBased: boolean;
-  salesTab: "orders" | "invoices" | "pos" | "customers" | "estimates";
-  setSalesTab: React.Dispatch<React.SetStateAction<"orders" | "invoices" | "pos" | "customers" | "estimates">>;
+  salesTab: "all" | "orders" | "invoices" | "pos" | "customers" | "estimates";
+  setSalesTab: React.Dispatch<React.SetStateAction<"all" | "orders" | "invoices" | "pos" | "customers" | "estimates">>;
   setModalOpen: React.Dispatch<React.SetStateAction<DashboardModalKey>>;
   totalSalesInr: number;
   totalDebtorsReceivablesInr: number;
@@ -50,6 +53,10 @@ export interface SalesOrdersViewProps {
   handleConvertOrderToSale: (orderId: number) => void;
   handleConvertQuotation?: (quoteId: number, target: "order" | "sale" | "site") => void;
   handleMarkShopSalePaid?: (saleId: number) => void;
+  handleDeleteSale?: (saleId: number, invoiceNumber: string) => void;
+  handleDeleteShopSale?: (saleId: number, billNumber: string) => void;
+  onOpenEditBill?: (bill: { kind: "pos" | "invoice"; id: number }) => void;
+  userRole?: UserRole;
   handleReleaseRetention?: (saleId: number) => void;
   onOpenReceiveCustomerPayment?: (customer: { name: string; phone?: string; dueAmount?: number }) => void;
   activeBranchLabel?: string | null;
@@ -80,6 +87,10 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
   handleConvertOrderToSale,
   handleConvertQuotation,
   handleMarkShopSalePaid,
+  handleDeleteSale,
+  handleDeleteShopSale,
+  onOpenEditBill,
+  userRole,
   handleReleaseRetention,
   onOpenReceiveCustomerPayment,
   activeBranchLabel,
@@ -92,11 +103,46 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
   >("all");
   const [posSearch, setPosSearch] = useState("");
   const [customerSearch, setCustomerSearch] = useState("");
+  const [allBillsSearch, setAllBillsSearch] = useState("");
+  const [allBillsStatusFilter, setAllBillsStatusFilter] = useState<"all" | "paid" | "partial" | "udhar" | "pending">("all");
+  const [allBillsTypeFilter, setAllBillsTypeFilter] = useState<"all" | "pos" | "invoice">("all");
+  const [allBillsFromDate, setAllBillsFromDate] = useState("");
+  const [allBillsToDate, setAllBillsToDate] = useState("");
 
   const orders = data.customerOrders || [];
   const shopSales = data.shopSales || [];
   const quotations = data.quotations || [];
   const salesReturns = (data.stockReturns || []).filter((r) => r.returnType === "sales_return");
+
+  const unifiedBills = useMemo(
+    () => buildUnifiedBillsList(shopSales, data.sales),
+    [shopSales, data.sales]
+  );
+
+  const filteredUnifiedBills = useMemo(() => {
+    const q = allBillsSearch.trim().toLowerCase();
+    return unifiedBills.filter((b) => {
+      if (allBillsTypeFilter !== "all" && b.kind !== allBillsTypeFilter) return false;
+      if (allBillsStatusFilter === "pending" && b.due <= 0) return false;
+      if (
+        allBillsStatusFilter !== "all" &&
+        allBillsStatusFilter !== "pending" &&
+        b.status !== allBillsStatusFilter
+      ) {
+        return false;
+      }
+      if (allBillsFromDate && b.date && b.date < allBillsFromDate) return false;
+      if (allBillsToDate && b.date && b.date > allBillsToDate) return false;
+      if (!q) return true;
+      return (
+        b.billNo.toLowerCase().includes(q) ||
+        b.party.toLowerCase().includes(q) ||
+        b.phone.toLowerCase().includes(q) ||
+        b.summary.toLowerCase().includes(q) ||
+        b.branch.toLowerCase().includes(q)
+      );
+    });
+  }, [unifiedBills, allBillsSearch, allBillsTypeFilter, allBillsStatusFilter, allBillsFromDate, allBillsToDate]);
 
   const customerKhataList = useMemo(() => {
     const map = new Map<
@@ -170,7 +216,7 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
         p.customerName,
         p.customerPhone,
         p.totalAmount,
-        p.paymentMode === "CREDIT" ? p.totalAmount : 0,
+        getShopSaleCreditDue(p),
         p.date
       )
     );
@@ -194,8 +240,7 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
     .reduce((acc, o) => acc + o.totalAmount, 0);
   const totalPosInr = shopSales.reduce((acc, b) => acc + b.totalAmount, 0);
   const posCreditTotal = shopSales
-    .filter((b) => b.paymentMode === "CREDIT")
-    .reduce((acc, b) => acc + b.totalAmount, 0);
+    .reduce((acc, b) => acc + getShopSaleCreditDue(b), 0);
   const combinedPendingReceivable = totalDebtorsReceivablesInr + posCreditTotal;
 
   const filteredOrders = orders.filter((o) => {
@@ -430,9 +475,12 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
         )}
 
         <div
-          onClick={() => setSalesTab("invoices")}
+          onClick={() => {
+            setAllBillsStatusFilter("all");
+            setSalesTab("all");
+          }}
           className={`p-3.5 sm:p-4 rounded-2xl border shadow-xs cursor-pointer transition ${
-            salesTab === "invoices" ? "bg-slate-50 border-slate-400" : "bg-white border-slate-200 hover:border-slate-300"
+            salesTab === "all" ? "bg-emerald-50/60 border-emerald-400" : "bg-white border-slate-200 hover:border-slate-300"
           }`}
         >
           <span className="text-[11px] font-semibold text-slate-500">
@@ -465,9 +513,10 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
         </div>
 
         <div
-          onClick={() =>
-            setSalesTab(totalDebtorsReceivablesInr === 0 && posCreditTotal > 0 ? "pos" : "invoices")
-          }
+          onClick={() => {
+            setAllBillsStatusFilter("pending");
+            setSalesTab("all");
+          }}
           className="bg-amber-50/80 p-3.5 sm:p-4 rounded-2xl border border-amber-200 shadow-xs cursor-pointer"
         >
           <span className="text-[11px] font-semibold text-amber-900">
@@ -484,6 +533,16 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
 
       {/* Sub-Tabs Bar */}
       <div className="flex items-center gap-2 border-b border-slate-200 pb-2 overflow-x-auto text-xs font-semibold">
+        <button
+          type="button"
+          onClick={() => setSalesTab("all")}
+          className={`px-3.5 py-2 rounded-xl whitespace-nowrap flex items-center gap-1.5 transition ${
+            salesTab === "all" ? "bg-slate-950 text-white shadow-sm" : "text-slate-600 hover:bg-slate-100"
+          }`}
+        >
+          <Receipt className="w-3.5 h-3.5" />
+          <span>All Bills &amp; History ({unifiedBills.length})</span>
+        </button>
         {(isProductBased || orders.length > 0) && (
           <button
             type="button"
@@ -550,6 +609,414 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
           </span>
         </button>
       </div>
+
+      {/* TAB 0: UNIFIED ALL BILLS & HISTORY */}
+      {salesTab === "all" && (() => {
+        const sumTotal = filteredUnifiedBills.reduce((a, b) => a + b.total, 0);
+        const sumPaid = filteredUnifiedBills.reduce((a, b) => a + b.paid, 0);
+        const sumDue = filteredUnifiedBills.reduce((a, b) => a + b.due, 0);
+        const hasFilters =
+          Boolean(allBillsSearch.trim()) ||
+          allBillsStatusFilter !== "all" ||
+          allBillsTypeFilter !== "all" ||
+          Boolean(allBillsFromDate) ||
+          Boolean(allBillsToDate);
+        return (
+          <div className="space-y-4">
+            <div className="bg-white rounded-2xl border border-slate-200 p-3.5 sm:p-4 shadow-xs space-y-3">
+              <div className="flex flex-col md:flex-row md:items-center gap-2.5">
+                <div className="relative flex-1">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={allBillsSearch}
+                    onChange={(e) => setAllBillsSearch(e.target.value)}
+                    placeholder="Search bill #, customer name, phone, item..."
+                    className="w-full pl-9 pr-3.5 py-2 rounded-xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-slate-900"
+                  />
+                </div>
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <input
+                    type="date"
+                    title="From date"
+                    value={allBillsFromDate}
+                    onChange={(e) => setAllBillsFromDate(e.target.value)}
+                    className="px-2.5 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-xs font-medium"
+                  />
+                  <span className="text-slate-400 font-bold">to</span>
+                  <input
+                    type="date"
+                    title="To date"
+                    value={allBillsToDate}
+                    onChange={(e) => setAllBillsToDate(e.target.value)}
+                    className="px-2.5 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-xs font-medium"
+                  />
+                  {hasFilters && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAllBillsSearch("");
+                        setAllBillsStatusFilter("all");
+                        setAllBillsTypeFilter("all");
+                        setAllBillsFromDate("");
+                        setAllBillsToDate("");
+                      }}
+                      className="px-2.5 py-1.5 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-100 font-bold"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {(
+                    [
+                      { key: "all", label: "All Status" },
+                      { key: "pending", label: "Pending Due" },
+                      { key: "partial", label: "Partial (Jama+Udhar)" },
+                      { key: "udhar", label: "Full Udhar" },
+                      { key: "paid", label: "Full Paid" },
+                    ] as const
+                  ).map((st) => (
+                    <button
+                      key={st.key}
+                      type="button"
+                      onClick={() => setAllBillsStatusFilter(st.key)}
+                      className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold border transition ${
+                        allBillsStatusFilter === st.key
+                          ? st.key === "partial"
+                            ? "bg-amber-500 text-white border-amber-500"
+                            : st.key === "udhar" || st.key === "pending"
+                              ? "bg-rose-600 text-white border-rose-600"
+                              : st.key === "paid"
+                                ? "bg-emerald-600 text-white border-emerald-600"
+                                : "bg-slate-900 text-white border-slate-900"
+                          : "bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100"
+                      }`}
+                    >
+                      {st.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="inline-flex p-0.5 rounded-lg bg-slate-100 text-[11px] font-bold">
+                  {(
+                    [
+                      { key: "all", label: "All Types" },
+                      { key: "pos", label: "POS Bills" },
+                      { key: "invoice", label: "Customer Bills" },
+                    ] as const
+                  ).map((tp) => (
+                    <button
+                      key={tp.key}
+                      type="button"
+                      onClick={() => setAllBillsTypeFilter(tp.key)}
+                      className={`px-2.5 py-1 rounded-md transition ${
+                        allBillsTypeFilter === tp.key ? "bg-white text-slate-950 shadow-xs" : "text-slate-500"
+                      }`}
+                    >
+                      {tp.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2 pt-2 border-t border-slate-100 text-center text-[11px]">
+                <div className="p-2 rounded-xl bg-slate-50 border border-slate-200">
+                  <span className="text-slate-500 block text-[10px]">Total ({filteredUnifiedBills.length} bills)</span>
+                  <b className="text-slate-950 text-xs sm:text-sm tabular-nums">₹{sumTotal.toLocaleString("en-IN")}</b>
+                </div>
+                <div className="p-2 rounded-xl bg-emerald-50 border border-emerald-200">
+                  <span className="text-emerald-700 block text-[10px]">Received (Jama)</span>
+                  <b className="text-emerald-800 text-xs sm:text-sm tabular-nums">₹{sumPaid.toLocaleString("en-IN")}</b>
+                </div>
+                <div className="p-2 rounded-xl bg-amber-50 border border-amber-200">
+                  <span className="text-amber-800 block text-[10px]">Udhar / Due Left</span>
+                  <b className="text-amber-900 text-xs sm:text-sm tabular-nums">₹{sumDue.toLocaleString("en-IN")}</b>
+                </div>
+              </div>
+            </div>
+
+            {filteredUnifiedBills.length === 0 ? (
+              <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center space-y-3">
+                <Receipt className="w-8 h-8 text-slate-300 mx-auto" />
+                <p className="text-sm font-bold text-slate-700">No bills match your filters</p>
+                <div className="flex items-center justify-center gap-2 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() => setModalOpen(isProductBased ? "pos_bill" : "sale")}
+                    className="px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 transition"
+                  >
+                    + Create Bill
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setModalOpen("sale")}
+                    className="px-4 py-2 rounded-xl border border-amber-300 bg-amber-50 text-amber-900 text-xs font-bold hover:bg-amber-100 transition"
+                  >
+                    + Add Credit / Partial Bill
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+                {/* Mobile Cards */}
+                <div className="md:hidden divide-y divide-slate-100">
+                  {filteredUnifiedBills.map((b) => {
+                    const waDigits = formatWaDigits(b.phone);
+                    const waText = encodeURIComponent(
+                      `Namaste ${b.party},\nBill: ${b.billNo} (${b.date || "Today"})\nTotal: ₹${b.total.toLocaleString("en-IN")}\nPaid: ₹${b.paid.toLocaleString("en-IN")}${b.partialPaidDate ? ` (${b.partialPaidDate})` : ""}\nBalance Due: ₹${b.due.toLocaleString("en-IN")}\nThank you — ${data.businessProfile?.companyName || "Dammerz"}`
+                    );
+                    return (
+                      <div key={b.key} className="p-4 space-y-2.5">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                              <span
+                                className={`font-bold px-1.5 py-0.5 rounded uppercase ${
+                                  b.kind === "pos"
+                                    ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                                    : "bg-slate-100 text-slate-700 border border-slate-200"
+                                }`}
+                              >
+                                {b.kind === "pos" ? "POS" : "BILL"}
+                              </span>
+                              <span className="font-mono font-bold text-slate-800">{b.billNo}</span>
+                              {b.date && <span className="text-slate-500 font-semibold">• {b.date}</span>}
+                            </div>
+                            <div className="font-bold text-sm text-slate-950 truncate mt-0.5">{b.party}</div>
+                            <div className="text-[11px] text-slate-500 truncate">{b.summary}</div>
+                          </div>
+                          <div className="text-right shrink-0">
+                            <div className="text-sm font-extrabold text-slate-950 tabular-nums">
+                              ₹{b.total.toLocaleString("en-IN")}
+                            </div>
+                            <span
+                              className={`inline-block mt-0.5 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase border ${getBillStatusBadgeClasses(b.status)}`}
+                            >
+                              {b.status === "paid" ? "Paid" : b.status === "partial" ? "Partial" : "Udhar"}
+                            </span>
+                          </div>
+                        </div>
+
+                        {b.due > 0 && (
+                          <div className="flex items-center justify-between text-[11px] px-3 py-1.5 rounded-xl bg-amber-50/70 border border-amber-200/80">
+                            <span className="font-bold text-emerald-700">
+                              Paid: ₹{b.paid.toLocaleString("en-IN")}
+                              {b.partialPaidDate ? ` (${b.partialPaidDate})` : ""}
+                            </span>
+                            <span className="font-extrabold text-amber-900">
+                              Due: ₹{b.due.toLocaleString("en-IN")}
+                            </span>
+                          </div>
+                        )}
+
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          {onOpenEditBill && (
+                            <button
+                              type="button"
+                              onClick={() => onOpenEditBill({ kind: b.kind, id: b.id })}
+                              className="inline-flex items-center gap-1 px-2.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold hover:bg-slate-800 transition"
+                            >
+                              <Pencil className="w-3 h-3" />
+                              <span>{b.due > 0 ? "Pay / Edit" : "History / Edit"}</span>
+                            </button>
+                          )}
+                          {b.due > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (b.kind === "pos" && handleMarkShopSalePaid) handleMarkShopSalePaid(b.id);
+                                else if (b.kind === "invoice") handleMarkSalePaid(b.id);
+                              }}
+                              className="px-2.5 py-2 rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-800 text-xs font-bold hover:bg-emerald-100 transition"
+                            >
+                              Mark Paid
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (b.kind === "pos") setSelectedShopBillForPrint(b.raw);
+                              else setSelectedInvoiceForBill(b.raw);
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-bold hover:bg-slate-50 transition"
+                          >
+                            <Printer className="w-3.5 h-3.5" />
+                            <span>Bill</span>
+                          </button>
+                          <a
+                            href={`https://wa.me/${waDigits}?text=${waText}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 px-2.5 py-2 rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-700 text-xs font-bold hover:bg-emerald-100 transition"
+                          >
+                            <Smartphone className="w-3.5 h-3.5" />
+                            <span>WA</span>
+                          </a>
+                          {userRole === "owner" && (handleDeleteSale || handleDeleteShopSale) && (
+                            <button
+                              type="button"
+                              title="Delete Bill"
+                              onClick={() => {
+                                if (b.kind === "pos" && handleDeleteShopSale) handleDeleteShopSale(b.id, b.billNo);
+                                else if (b.kind === "invoice" && handleDeleteSale) handleDeleteSale(b.id, b.billNo);
+                              }}
+                              className="p-2 rounded-xl border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 transition"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Desktop Table */}
+                <div className="hidden md:block overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-slate-50 text-slate-500 uppercase font-semibold border-b border-slate-200">
+                      <tr>
+                        <th className="px-4 py-3">Date</th>
+                        <th className="px-4 py-3">Bill #</th>
+                        <th className="px-4 py-3">Customer / Items</th>
+                        <th className="px-4 py-3 text-right">Total</th>
+                        <th className="px-4 py-3 text-right">Paid (Jama)</th>
+                        <th className="px-4 py-3 text-right">Due (Udhar)</th>
+                        <th className="px-4 py-3">Status</th>
+                        <th className="px-4 py-3 text-right">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {filteredUnifiedBills.map((b) => {
+                        const waDigits = formatWaDigits(b.phone);
+                        const waText = encodeURIComponent(
+                          `Namaste ${b.party},\nBill: ${b.billNo} (${b.date || "Today"})\nTotal: ₹${b.total.toLocaleString("en-IN")}\nPaid: ₹${b.paid.toLocaleString("en-IN")}${b.partialPaidDate ? ` (${b.partialPaidDate})` : ""}\nBalance Due: ₹${b.due.toLocaleString("en-IN")}\nThank you — ${data.businessProfile?.companyName || "Dammerz"}`
+                        );
+                        return (
+                          <tr key={b.key} className="hover:bg-slate-50/70 transition">
+                            <td className="px-4 py-3.5 whitespace-nowrap">
+                              <div className="font-bold text-slate-900">{b.date || "-"}</div>
+                              {b.kind === "invoice" && b.dueDate && b.dueDate !== b.date && b.due > 0 && (
+                                <div className="text-[10px] text-amber-700 font-semibold">Due: {b.dueDate}</div>
+                              )}
+                            </td>
+                            <td className="px-4 py-3.5 whitespace-nowrap">
+                              <div className="font-mono font-bold text-slate-900">{b.billNo}</div>
+                              <span
+                                className={`inline-block mt-0.5 text-[9px] font-bold px-1.5 py-0.5 rounded uppercase ${
+                                  b.kind === "pos"
+                                    ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                                    : "bg-slate-100 text-slate-700 border border-slate-200"
+                                }`}
+                              >
+                                {b.kind === "pos" ? "POS Bill" : "Customer Bill"}
+                              </span>
+                            </td>
+                            <td className="px-4 py-3.5 max-w-[260px]">
+                              <div className="font-bold text-slate-950 truncate">{b.party}</div>
+                              <div className="text-[11px] text-slate-500 truncate">{b.summary}</div>
+                            </td>
+                            <td className="px-4 py-3.5 text-right font-extrabold text-slate-950 tabular-nums whitespace-nowrap">
+                              ₹{b.total.toLocaleString("en-IN")}
+                            </td>
+                            <td className="px-4 py-3.5 text-right whitespace-nowrap">
+                              <div className="font-bold text-emerald-700 tabular-nums">
+                                ₹{b.paid.toLocaleString("en-IN")}
+                              </div>
+                              {b.paid > 0 && (
+                                <div className="text-[10px] text-slate-500">
+                                  {b.modeLabel}
+                                  {b.partialPaidDate ? ` · ${b.partialPaidDate}` : ""}
+                                  {b.paymentCount > 1 ? ` (${b.paymentCount}x)` : ""}
+                                </div>
+                              )}
+                            </td>
+                            <td className="px-4 py-3.5 text-right font-extrabold tabular-nums whitespace-nowrap">
+                              <span className={b.due > 0 ? "text-amber-800" : "text-slate-300"}>
+                                {b.due > 0 ? `₹${b.due.toLocaleString("en-IN")}` : "₹0"}
+                              </span>
+                            </td>
+                            <td className="px-4 py-3.5 whitespace-nowrap">
+                              <span
+                                className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase border ${getBillStatusBadgeClasses(b.status)}`}
+                              >
+                                {b.status === "paid" ? "Paid" : b.status === "partial" ? "Partial" : "Udhar"}
+                              </span>
+                            </td>
+                            <td className="px-4 py-3.5 text-right whitespace-nowrap">
+                              <div className="inline-flex items-center justify-end gap-1.5">
+                                {onOpenEditBill && (
+                                  <button
+                                    type="button"
+                                    title="Payments & Edit Bill"
+                                    onClick={() => onOpenEditBill({ kind: b.kind, id: b.id })}
+                                    className="px-2.5 py-1.5 rounded-lg bg-slate-900 text-white text-[11px] font-bold hover:bg-slate-800 transition inline-flex items-center gap-1"
+                                  >
+                                    <Pencil className="w-3 h-3" />
+                                    <span>{b.due > 0 ? "Pay / Edit" : "Edit"}</span>
+                                  </button>
+                                )}
+                                {b.due > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      if (b.kind === "pos" && handleMarkShopSalePaid) handleMarkShopSalePaid(b.id);
+                                      else if (b.kind === "invoice") handleMarkSalePaid(b.id);
+                                    }}
+                                    className="px-2 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-800 text-[11px] font-bold hover:bg-emerald-100 transition"
+                                  >
+                                    Paid
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  title="Print / View Bill"
+                                  onClick={() => {
+                                    if (b.kind === "pos") setSelectedShopBillForPrint(b.raw);
+                                    else setSelectedInvoiceForBill(b.raw);
+                                  }}
+                                  className="p-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 transition"
+                                >
+                                  <Printer className="w-3.5 h-3.5" />
+                                </button>
+                                <a
+                                  href={`https://wa.me/${waDigits}?text=${waText}`}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  title="Send on WhatsApp"
+                                  className="p-1.5 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 transition"
+                                >
+                                  <Smartphone className="w-3.5 h-3.5" />
+                                </a>
+                                {userRole === "owner" && (handleDeleteSale || handleDeleteShopSale) && (
+                                  <button
+                                    type="button"
+                                    title="Delete Bill"
+                                    onClick={() => {
+                                      if (b.kind === "pos" && handleDeleteShopSale) handleDeleteShopSale(b.id, b.billNo);
+                                      else if (b.kind === "invoice" && handleDeleteSale) handleDeleteSale(b.id, b.billNo);
+                                    }}
+                                    className="p-1.5 rounded-lg border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 transition"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {/* TAB 1: CUSTOMER ORDERS & DELIVERY PIPELINE */}
       {salesTab === "orders" && (
@@ -855,11 +1322,13 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
                       </div>
                       <div className="flex items-center justify-between text-[11px] text-slate-600 bg-slate-50 rounded-xl px-3 py-1.5">
                         <span>Base: ₹{sale.amount.toLocaleString("en-IN")}</span>
-                        <span>GST: ₹{sale.taxGst.toLocaleString("en-IN")}</span>
+                        <span>{sale.billDate ? `Date: ${sale.billDate}` : `GST: ₹${sale.taxGst.toLocaleString("en-IN")}`}</span>
                       </div>
                       {sale.paymentStatus !== "paid" && ((sale.paidAmount || 0) > 0 || (sale.retentionHeld || 0) > 0 || (sale.tdsDeducted || 0) > 0) && (
                         <div className="text-[11px] font-semibold text-emerald-700">
-                          {(sale.paidAmount || 0) > 0 ? `Paid ₹${(sale.paidAmount || 0).toLocaleString("en-IN")} • ` : ""}
+                          {(sale.paidAmount || 0) > 0
+                            ? `Paid ₹${(sale.paidAmount || 0).toLocaleString("en-IN")}${sale.partialPaidDate ? ` (${sale.partialPaidDate})` : ""} • `
+                            : ""}
                           Net Due ₹{netCollectibleDue.toLocaleString("en-IN")}
                         </div>
                       )}
@@ -956,6 +1425,9 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
                     <tr key={sale.id} className="hover:bg-slate-50/70 transition">
                       <td className="px-5 py-4">
                         <div className="font-mono font-bold text-slate-900">{sale.invoiceNumber}</div>
+                        {sale.billDate && (
+                          <div className="text-[10px] text-slate-500 font-medium">{sale.billDate}</div>
+                        )}
                         {billTypeBadge && (
                           <span className="inline-block mt-0.5 text-[10px] font-bold px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200">
                             {billTypeBadge}
@@ -999,7 +1471,9 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
                         )}
                         {sale.paymentStatus !== "paid" && ((sale.paidAmount || 0) > 0 || (sale.retentionHeld || 0) > 0 || (sale.tdsDeducted || 0) > 0) && (
                           <div className="text-[10px] font-semibold text-emerald-700">
-                            {(sale.paidAmount || 0) > 0 ? `Paid ₹${(sale.paidAmount || 0).toLocaleString("en-IN")} • ` : ""}
+                            {(sale.paidAmount || 0) > 0
+                              ? `Paid ₹${(sale.paidAmount || 0).toLocaleString("en-IN")}${sale.partialPaidDate ? ` (${sale.partialPaidDate})` : ""} • `
+                              : ""}
                             Net Due ₹{netCollectibleDue.toLocaleString("en-IN")}
                           </div>
                         )}
@@ -1073,6 +1547,26 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
                             <Printer className="w-3 h-3" />
                             <span>Bill</span>
                           </button>
+                          {onOpenEditBill && (
+                            <button
+                              type="button"
+                              onClick={() => onOpenEditBill({ kind: "invoice", id: sale.id })}
+                              className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 font-semibold hover:bg-slate-100 transition shadow-2xs"
+                            >
+                              <Pencil className="w-3 h-3" />
+                              <span>Edit</span>
+                            </button>
+                          )}
+                          {userRole === "owner" && handleDeleteSale && (
+                            <button
+                              type="button"
+                              title="Delete Bill"
+                              onClick={() => handleDeleteSale(sale.id, sale.invoiceNumber)}
+                              className="p-1.5 rounded-lg border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 transition"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -1146,8 +1640,23 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
                               : "bg-slate-100 text-slate-800"
                           }`}
                         >
-                          {s.paymentMode === "CREDIT" ? (isSimpleMode ? "CREDIT (Udhar)" : "CREDIT (Due)") : s.paymentMode}
+                          {s.paymentMode === "CREDIT"
+                            ? (s.paidAmount || 0) > 0
+                              ? "PARTIAL (Udhar)"
+                              : isSimpleMode
+                                ? "CREDIT (Udhar)"
+                                : "CREDIT (Due)"
+                            : s.paymentMode}
                         </span>
+                        {s.paymentMode === "CREDIT" && (s.paidAmount || 0) > 0 && (
+                          <div className="text-[10px] font-bold text-slate-600 mt-0.5">
+                            <span className="text-emerald-700">
+                              Paid ₹{(s.paidAmount || 0).toLocaleString("en-IN")}
+                              {s.partialPaidDate ? ` (${s.partialPaidDate})` : ""}
+                            </span> ·{" "}
+                            <span className="text-amber-800">Due ₹{getShopSaleCreditDue(s).toLocaleString("en-IN")}</span>
+                          </div>
+                        )}
                       </div>
                     </div>
                     <p className="text-xs text-slate-600 line-clamp-2">{s.itemsSummary}</p>
@@ -1170,6 +1679,24 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
                         <Printer className="w-3.5 h-3.5" />
                         <span>View Slip</span>
                       </button>
+                      {onOpenEditBill && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenEditBill({ kind: "pos", id: s.id })}
+                          className="p-2 rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 transition"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                      {userRole === "owner" && handleDeleteShopSale && (
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteShopSale(s.id, s.billNumber)}
+                          className="p-2 rounded-xl border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 transition"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
                     </div>
                   </div>
                 ))}
@@ -1229,8 +1756,23 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
                               : "bg-slate-100 text-slate-800"
                           }`}
                         >
-                          {s.paymentMode === "CREDIT" ? (isSimpleMode ? "CREDIT (Udhar)" : "CREDIT (Due)") : s.paymentMode}
+                          {s.paymentMode === "CREDIT"
+                            ? (s.paidAmount || 0) > 0
+                              ? "PARTIAL (Udhar)"
+                              : isSimpleMode
+                                ? "CREDIT (Udhar)"
+                                : "CREDIT (Due)"
+                            : s.paymentMode}
                         </span>
+                        {s.paymentMode === "CREDIT" && (s.paidAmount || 0) > 0 && (
+                          <div className="text-[10px] font-bold text-slate-600 mt-1">
+                            <span className="text-emerald-700">
+                              Paid ₹{(s.paidAmount || 0).toLocaleString("en-IN")}
+                              {s.partialPaidDate ? ` (${s.partialPaidDate})` : ""}
+                            </span> ·{" "}
+                            <span className="text-amber-800">Due ₹{getShopSaleCreditDue(s).toLocaleString("en-IN")}</span>
+                          </div>
+                        )}
                       </td>
                       <td
                         className={`px-5 py-4 font-extrabold ${
@@ -1259,6 +1801,25 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
                             <Printer className="w-3 h-3" />
                             <span>View Slip</span>
                           </button>
+                          {onOpenEditBill && (
+                            <button
+                              type="button"
+                              onClick={() => onOpenEditBill({ kind: "pos", id: s.id })}
+                              className="p-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 transition"
+                            >
+                              <Pencil className="w-3 h-3" />
+                            </button>
+                          )}
+                          {userRole === "owner" && handleDeleteShopSale && (
+                            <button
+                              type="button"
+                              title="Delete Bill"
+                              onClick={() => handleDeleteShopSale(s.id, s.billNumber)}
+                              className="p-1.5 rounded-lg border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 transition"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>

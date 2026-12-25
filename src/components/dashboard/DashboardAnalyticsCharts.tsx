@@ -10,7 +10,7 @@ import {
   TrendingUp,
   Users,
 } from "lucide-react";
-import { MockState, getBranchMeta } from "@/lib/data/mock-db";
+import { MockState, getBranchMeta, getSaleCollectibleDue, getShopSaleCreditDue } from "@/lib/data/mock-db";
 import { DashboardViewKey } from "@/components/dashboard/DashboardModals";
 
 export interface DashboardAnalyticsChartsProps {
@@ -21,7 +21,7 @@ export interface DashboardAnalyticsChartsProps {
   totalDebtorsReceivablesInr: number;
   totalCreditorsPayablesInr: number;
   setActiveView: React.Dispatch<React.SetStateAction<DashboardViewKey>>;
-  setSalesTab?: React.Dispatch<React.SetStateAction<"orders" | "invoices" | "pos" | "customers" | "estimates">>;
+  setSalesTab?: React.Dispatch<React.SetStateAction<"all" | "orders" | "invoices" | "pos" | "customers" | "estimates">>;
   focusLens?: "all" | "money" | "stock";
   totalExpensesInr?: number;
 }
@@ -69,18 +69,28 @@ export const DashboardAnalyticsCharts: React.FC<DashboardAnalyticsChartsProps> =
     const posTotal = isProduct ? shopSales.reduce((acc, s) => acc + s.totalAmount, 0) : 0;
     const grossRevenue = totalSalesInr + posTotal;
 
-    const upiTotal = shopSales
-      .filter((s) => s.paymentMode === "UPI")
-      .reduce((acc, s) => acc + s.totalAmount, 0);
-    const cashTotal = shopSales
-      .filter((s) => s.paymentMode === "CASH")
-      .reduce((acc, s) => acc + s.totalAmount, 0);
-    const cardTotal = shopSales
-      .filter((s) => s.paymentMode === "CARD")
-      .reduce((acc, s) => acc + s.totalAmount, 0);
-    const posCreditTotal = shopSales
-      .filter((s) => s.paymentMode === "CREDIT")
-      .reduce((acc, s) => acc + s.totalAmount, 0);
+    const upiTotal = shopSales.reduce((acc, s) => {
+      if (s.paymentMode === "UPI") return acc + s.totalAmount;
+      if (s.paymentMode === "CREDIT" && (s.paidAmount || 0) > 0 && (!s.partialMode || s.partialMode === "UPI")) {
+        return acc + Math.min(s.totalAmount, s.paidAmount || 0);
+      }
+      return acc;
+    }, 0);
+    const cashTotal = shopSales.reduce((acc, s) => {
+      if (s.paymentMode === "CASH") return acc + s.totalAmount;
+      if (s.paymentMode === "CREDIT" && (s.paidAmount || 0) > 0 && s.partialMode === "CASH") {
+        return acc + Math.min(s.totalAmount, s.paidAmount || 0);
+      }
+      return acc;
+    }, 0);
+    const cardTotal = shopSales.reduce((acc, s) => {
+      if (s.paymentMode === "CARD") return acc + s.totalAmount;
+      if (s.paymentMode === "CREDIT" && (s.paidAmount || 0) > 0 && s.partialMode === "CARD") {
+        return acc + Math.min(s.totalAmount, s.paidAmount || 0);
+      }
+      return acc;
+    }, 0);
+    const posCreditTotal = shopSales.reduce((acc, s) => acc + getShopSaleCreditDue(s), 0);
     const invoicePaidTotal = Math.max(0, totalSalesInr - totalDebtorsReceivablesInr);
 
     const creditTotal = totalDebtorsReceivablesInr + posCreditTotal;
@@ -163,7 +173,7 @@ export const DashboardAnalyticsCharts: React.FC<DashboardAnalyticsChartsProps> =
 
     data.sales.forEach((s) => {
       if (s.paymentStatus === "unpaid" || s.paymentStatus === "partial") {
-        addDebtor(s.clientName, s.totalAmount);
+        addDebtor(s.clientName, getSaleCollectibleDue(s));
       }
     });
     orders.forEach((o) => {
@@ -177,7 +187,7 @@ export const DashboardAnalyticsCharts: React.FC<DashboardAnalyticsChartsProps> =
     });
     shopSales.forEach((b) => {
       if (b.paymentMode === "CREDIT") {
-        addDebtor(b.customerName, b.totalAmount, b.customerPhone || "");
+        addDebtor(b.customerName, getShopSaleCreditDue(b), b.customerPhone || "");
       }
     });
 
@@ -212,8 +222,8 @@ export const DashboardAnalyticsCharts: React.FC<DashboardAnalyticsChartsProps> =
     };
 
     shopSales.forEach((b) => {
-      if (b.paymentMode === "CREDIT") pushBucket(b.date, 0, b.totalAmount);
-      else pushBucket(b.date, b.totalAmount, 0);
+      const creditDue = getShopSaleCreditDue(b);
+      pushBucket(b.date, Math.max(0, b.totalAmount - creditDue), creditDue);
     });
     orders.forEach((o) => {
       if (o.orderStatus !== "cancelled" && !o.convertedToInvoice) {
@@ -223,27 +233,32 @@ export const DashboardAnalyticsCharts: React.FC<DashboardAnalyticsChartsProps> =
     });
     data.sales.forEach((s) => {
       if (s.paymentStatus === "paid") pushBucket(s.dueDate, s.totalAmount, 0);
-      else pushBucket(s.dueDate, 0, s.totalAmount);
+      else {
+        const creditDue = getSaleCollectibleDue(s);
+        pushBucket(s.dueDate, Math.max(0, s.totalAmount - creditDue), creditDue);
+      }
     });
 
     let salesBars = Array.from(dateMap.values()).sort((a, b) => a.key.localeCompare(b.key)).slice(-7);
     if (salesBars.length === 1) {
       const entryBars: BarBucket[] = [];
       shopSales.slice(-4).forEach((b) => {
+        const creditDue = getShopSaleCreditDue(b);
         entryBars.push({
           key: `POS-${b.id}`,
           label: b.customerName.split(" ")[0].slice(0, 8) || b.billNumber.slice(-4),
-          collected: b.paymentMode === "CREDIT" ? 0 : b.totalAmount,
-          credit: b.paymentMode === "CREDIT" ? b.totalAmount : 0,
+          collected: Math.max(0, b.totalAmount - creditDue),
+          credit: creditDue,
           total: b.totalAmount,
         });
       });
       data.sales.slice(-3).forEach((s) => {
+        const creditDue = s.paymentStatus === "paid" ? 0 : getSaleCollectibleDue(s);
         entryBars.push({
           key: `INV-${s.id}`,
           label: s.clientName.split(" ")[0].slice(0, 8) || s.invoiceNumber.slice(-4),
-          collected: s.paymentStatus === "paid" ? s.totalAmount : 0,
-          credit: s.paymentStatus === "paid" ? 0 : s.totalAmount,
+          collected: Math.max(0, s.totalAmount - creditDue),
+          credit: creditDue,
           total: s.totalAmount,
         });
       });

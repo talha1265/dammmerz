@@ -10,6 +10,7 @@ import { listWorkspacePayuTransactions } from "@/lib/payu/transactions";
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
+  try {
   const session = getSessionFromRequest(req);
   const resume = verifyCheckoutResumeToken(
     req.cookies.get(CHECKOUT_RESUME_COOKIE_NAME)?.value
@@ -74,4 +75,11 @@ export async function GET(req: NextRequest) {
     },
     { headers: { "Cache-Control": "no-store" } }
   );
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : "Failed to load pending checkout";
+    return NextResponse.json(
+      { success: false, error: message },
+      { status: 500, headers: { "Cache-Control": "no-store" } }
+    );
+  }
 }

@@ -10,13 +10,16 @@ import {
   HardHat,
   Mic,
   Package,
+  Pencil,
   Plus,
+  Printer,
   Receipt,
   ShieldAlert,
   ShoppingCart,
   Smartphone,
   Sparkles,
   Store,
+  Trash2,
   TrendingUp,
   Users,
   Volume2,
@@ -26,7 +29,8 @@ import {
   WifiOff,
   Wrench,
 } from "lucide-react";
-import { MockState, UserRole, getBranchMeta } from "@/lib/data/mock-db";
+import { MockState, UserRole, getBranchMeta, getShopSaleCreditDue } from "@/lib/data/mock-db";
+import { buildUnifiedBillsList, getBillStatusBadgeClasses } from "@/lib/dashboard/billing-helpers";
 import { DashboardModalKey, DashboardViewKey } from "@/components/dashboard/DashboardModals";
 import { DashboardAnalyticsCharts } from "@/components/dashboard/DashboardAnalyticsCharts";
 
@@ -42,9 +46,16 @@ export interface SmallBusinessOverviewProps {
   totalExpensesInr?: number;
   pendingApprovalsCount: number;
   setActiveView: React.Dispatch<React.SetStateAction<DashboardViewKey>>;
-  setSalesTab: React.Dispatch<React.SetStateAction<"orders" | "invoices" | "pos" | "customers" | "estimates">>;
+  setSalesTab: React.Dispatch<React.SetStateAction<"all" | "orders" | "invoices" | "pos" | "customers" | "estimates">>;
   setModalOpen: React.Dispatch<React.SetStateAction<DashboardModalKey>>;
+  setSelectedInvoiceForBill?: React.Dispatch<React.SetStateAction<MockState["sales"][0] | null>>;
+  setSelectedShopBillForPrint?: React.Dispatch<React.SetStateAction<MockState["shopSales"][0] | null>>;
+  handleMarkSalePaid?: (saleId: number) => void;
+  handleMarkShopSalePaid?: (saleId: number) => void;
+  onOpenEditBill?: (bill: { kind: "pos" | "invoice"; id: number }) => void;
   handleLoadSampleTemplate: () => void;
+  handleClearAllData: () => void;
+  hasDemoData?: boolean;
   handleApprovalAction: (id: number, decision: "approve" | "reject") => void;
   handleQuickCashOrUdhar: (payload: {
     partyName: string;
@@ -72,7 +83,14 @@ export const SmallBusinessOverview: React.FC<SmallBusinessOverviewProps> = ({
   setActiveView,
   setSalesTab,
   setModalOpen,
+  setSelectedInvoiceForBill,
+  setSelectedShopBillForPrint,
+  handleMarkSalePaid,
+  handleMarkShopSalePaid,
+  onOpenEditBill,
   handleLoadSampleTemplate,
+  handleClearAllData,
+  hasDemoData = false,
   handleApprovalAction,
   handleQuickCashOrUdhar,
   onOpenCreateShop,
@@ -87,6 +105,7 @@ export const SmallBusinessOverview: React.FC<SmallBusinessOverviewProps> = ({
   const [quickParty, setQuickParty] = useState("");
   const [quickAmount, setQuickAmount] = useState("");
   const [quickType, setQuickType] = useState<"cash" | "upi" | "udhar" | "expense">("upi");
+  const [recentBillFilter, setRecentBillFilter] = useState<"all" | "partial" | "udhar" | "paid">("all");
   const [isListeningVoice, setIsListeningVoice] = useState(false);
   const [chartLens, setChartLens] = useState<"all" | "money" | "stock">("all");
   const quickAmountRef = useRef<HTMLInputElement | null>(null);
@@ -150,7 +169,7 @@ export const SmallBusinessOverview: React.FC<SmallBusinessOverviewProps> = ({
   const netSurplusInr = totalKamaiInr - totalPurchasesInr - totalExpensesInr;
 
   const posCreditTotal = isProductAccount
-    ? shopSales.filter((b) => b.paymentMode === "CREDIT").reduce((a, b) => a + b.totalAmount, 0)
+    ? shopSales.reduce((a, b) => a + getShopSaleCreditDue(b), 0)
     : 0;
   const totalReceivableInr = totalDebtorsReceivablesInr + posCreditTotal;
   const collectedInr = Math.max(0, totalKamaiInr - totalReceivableInr);
@@ -171,7 +190,20 @@ export const SmallBusinessOverview: React.FC<SmallBusinessOverviewProps> = ({
   }).length;
 
   const totalBillsCount = shopSales.length + data.sales.length;
-  const recentSavedEntries = [...shopSales].sort((a, b) => b.id - a.id).slice(0, 3);
+
+  const allBillsHistory = useMemo(
+    () => buildUnifiedBillsList(shopSales, data.sales),
+    [shopSales, data.sales]
+  );
+
+  const recentSavedEntries = allBillsHistory.slice(0, 3);
+  const filteredRecentBills = useMemo(
+    () =>
+      allBillsHistory
+        .filter((b) => (recentBillFilter === "all" ? true : b.status === recentBillFilter))
+        .slice(0, 6),
+    [allBillsHistory, recentBillFilter]
+  );
 
   // 1-Tap Repeat Customer Chips (so user doesn't have to type common names)
   const quickPartySuggestions = useMemo(() => {
@@ -322,6 +354,26 @@ export const SmallBusinessOverview: React.FC<SmallBusinessOverviewProps> = ({
           </div>
         )}
 
+      {/* Mobile Clear Demo Data Banner (shown after loading sample data) */}
+      {userRole === "owner" && hasDemoData && (
+        <div className="md:hidden rounded-2xl border border-amber-200 bg-amber-50/70 p-3.5 flex items-center justify-between gap-3 shadow-2xs">
+          <div className="min-w-0">
+            <p className="text-xs font-extrabold text-amber-950">Sample Demo Data Active</p>
+            <p className="text-[11px] text-amber-800/90 mt-0.5">
+              Clear sample records anytime to start with a clean workspace.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={handleClearAllData}
+            className="shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-red-200 text-red-700 text-xs font-bold hover:bg-red-50 active:scale-95 transition shadow-2xs"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            <span>Clear Demo Data</span>
+          </button>
+        </div>
+      )}
+
       {/* 1. CALM, BRIGHT WELCOME CARD */}
       <div className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="space-y-1">
@@ -447,7 +499,10 @@ export const SmallBusinessOverview: React.FC<SmallBusinessOverviewProps> = ({
       {/* 3. FOUR BIG CLEAR NUMBER CARDS */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
         <div
-          onClick={() => setActiveView("sales")}
+          onClick={() => {
+            setSalesTab("all");
+            setActiveView("sales");
+          }}
           className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 border-t-4 border-t-emerald-500 hover:border-emerald-300 hover:-translate-y-0.5 hover:shadow-md active:scale-[0.98] shadow-xs cursor-pointer transition-all space-y-1.5 sm:space-y-2"
         >
           <p className="text-[11px] sm:text-xs font-semibold text-slate-500 truncate">Total Sales (Bikri)</p>
@@ -791,21 +846,234 @@ export const SmallBusinessOverview: React.FC<SmallBusinessOverviewProps> = ({
             <span className="text-slate-400 font-semibold">Last Saved:</span>
             {recentSavedEntries.map((entry) => (
               <button
-                key={entry.id}
+                key={entry.key}
                 type="button"
                 onClick={() => {
-                  setSalesTab("pos");
-                  setActiveView("sales");
+                  if (entry.kind === "pos" && setSelectedShopBillForPrint) {
+                    setSelectedShopBillForPrint(entry.raw);
+                  } else if (entry.kind === "invoice" && setSelectedInvoiceForBill) {
+                    setSelectedInvoiceForBill(entry.raw);
+                  } else {
+                    setSalesTab("all");
+                    setActiveView("sales");
+                  }
                 }}
                 className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-700 font-medium"
               >
-                <span>{entry.customerName}</span>
-                <b className="text-slate-950 tabular-nums">₹{entry.totalAmount.toLocaleString("en-IN")}</b>
+                <span className={`text-[9px] font-bold px-1 rounded ${entry.kind === "pos" ? "bg-emerald-100 text-emerald-800" : "bg-slate-200 text-slate-700"}`}>
+                  {entry.kind === "pos" ? "POS" : "BILL"}
+                </span>
+                <span className="max-w-[120px] truncate">{entry.party}</span>
+                <b className="text-slate-950 tabular-nums">₹{entry.total.toLocaleString("en-IN")}</b>
+                {entry.status === "partial" && (
+                  <span className="text-[10px] font-bold text-amber-700">Due ₹{entry.due.toLocaleString("en-IN")}</span>
+                )}
+                {entry.status === "udhar" && (
+                  <span className="text-[10px] font-bold text-rose-700">Udhar</span>
+                )}
               </button>
             ))}
+            <button
+              type="button"
+              onClick={() => {
+                setSalesTab("all");
+                setActiveView("sales");
+              }}
+              className="ml-auto text-[11px] font-bold text-emerald-700 hover:text-emerald-800 underline underline-offset-2"
+            >
+              See all {totalBillsCount} bills →
+            </button>
           </div>
         )}
       </form>
+
+      {/* 5B. UNIFIED RECENT BILLS & HISTORY CARD (BOTH POS + CUSTOMER/CREDIT BILLS) */}
+      <div className="bg-white rounded-3xl border border-slate-200 shadow-xs overflow-hidden">
+        <div className="p-4 sm:p-5 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base font-bold text-slate-950 flex items-center gap-2">
+              <Receipt className="w-4 h-4 text-emerald-600" />
+              <span>Recent Bills &amp; History</span>
+              <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">
+                {allBillsHistory.length}
+              </span>
+            </h2>
+            <p className="text-[11px] text-slate-500 mt-0.5">
+              All Counter POS &amp; Customer / Credit bills in one place with date, paid &amp; udhar balance.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(
+              [
+                { key: "all", label: "All" },
+                { key: "partial", label: "Partial" },
+                { key: "udhar", label: "Udhar" },
+                { key: "paid", label: "Paid" },
+              ] as const
+            ).map((f) => (
+              <button
+                key={f.key}
+                type="button"
+                onClick={() => setRecentBillFilter(f.key)}
+                className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold border transition ${
+                  recentBillFilter === f.key
+                    ? f.key === "partial"
+                      ? "bg-amber-500 text-white border-amber-500"
+                      : f.key === "udhar"
+                        ? "bg-rose-600 text-white border-rose-600"
+                        : f.key === "paid"
+                          ? "bg-emerald-600 text-white border-emerald-600"
+                          : "bg-slate-900 text-white border-slate-900"
+                    : "bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100"
+                }`}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {filteredRecentBills.length === 0 ? (
+          <div className="p-8 text-center space-y-3">
+            <p className="text-xs text-slate-500 font-medium">
+              {allBillsHistory.length === 0
+                ? "No bills created yet. Create a bill with full paid, partial (Paid + Udhar), or credit."
+                : `No ${recentBillFilter} bills right now.`}
+            </p>
+            {allBillsHistory.length === 0 && (
+              <button
+                type="button"
+                onClick={() => setModalOpen(isProductAccount ? "pos_bill" : "sale")}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 transition"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Create First Bill</span>
+              </button>
+            )}
+          </div>
+        ) : (
+          <div className="divide-y divide-slate-100">
+            {filteredRecentBills.map((b) => (
+              <div
+                key={b.key}
+                className="p-3.5 sm:px-5 sm:py-3.5 hover:bg-slate-50/70 transition flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                    <span
+                      className={`font-bold px-1.5 py-0.5 rounded uppercase ${
+                        b.kind === "pos"
+                          ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                          : "bg-slate-100 text-slate-700 border border-slate-200"
+                      }`}
+                    >
+                      {b.kind === "pos" ? "POS Bill" : "Customer Bill"}
+                    </span>
+                    <span className="font-mono font-bold text-slate-700">{b.billNo}</span>
+                    {b.date && <span className="text-slate-500 font-semibold">• {b.date}</span>}
+                  </div>
+                  <div className="flex items-center gap-2 mt-1">
+                    <span className="font-bold text-sm text-slate-950 truncate">{b.party}</span>
+                    <span
+                      className={`shrink-0 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase border ${getBillStatusBadgeClasses(b.status)}`}
+                    >
+                      {b.status === "paid" ? "Paid" : b.status === "partial" ? "Partial" : "Udhar"}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-500 truncate mt-0.5">{b.summary}</p>
+                </div>
+
+                <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
+                  <div className="sm:text-right">
+                    <div className="text-sm font-extrabold text-slate-950 tabular-nums">
+                      ₹{b.total.toLocaleString("en-IN")}
+                    </div>
+                    {b.status === "partial" && (
+                      <div className="text-[10.5px] font-bold whitespace-nowrap">
+                        <span className="text-emerald-700">
+                          Paid ₹{b.paid.toLocaleString("en-IN")}
+                          {b.partialPaidDate ? ` (${b.partialPaidDate})` : ""}
+                        </span>{" "}
+                        · <span className="text-amber-800">Due ₹{b.due.toLocaleString("en-IN")}</span>
+                      </div>
+                    )}
+                    {b.status === "udhar" && (
+                      <div className="text-[10.5px] font-bold text-rose-700 whitespace-nowrap">
+                        Due ₹{b.due.toLocaleString("en-IN")}
+                      </div>
+                    )}
+                    {b.status === "paid" && (
+                      <div className="text-[10.5px] font-semibold text-emerald-700 whitespace-nowrap">
+                        {b.modeLabel}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    {b.due > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (b.kind === "pos" && handleMarkShopSalePaid) handleMarkShopSalePaid(b.id);
+                          else if (b.kind === "invoice" && handleMarkSalePaid) handleMarkSalePaid(b.id);
+                        }}
+                        className="px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white text-[11px] font-bold hover:bg-emerald-700 transition whitespace-nowrap inline-flex items-center gap-1"
+                      >
+                        <CheckCircle2 className="w-3 h-3" />
+                        <span>Paid</span>
+                      </button>
+                    )}
+                    {onOpenEditBill && (
+                      <button
+                        type="button"
+                        title="Payment History / Edit Bill"
+                        onClick={() => onOpenEditBill({ kind: b.kind, id: b.id })}
+                        className="p-2 rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 transition"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      title="View / Print / WhatsApp"
+                      onClick={() => {
+                        if (b.kind === "pos" && setSelectedShopBillForPrint) {
+                          setSelectedShopBillForPrint(b.raw);
+                        } else if (b.kind === "invoice" && setSelectedInvoiceForBill) {
+                          setSelectedInvoiceForBill(b.raw);
+                        } else {
+                          setSalesTab("all");
+                          setActiveView("sales");
+                        }
+                      }}
+                      className="p-2 rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 transition"
+                    >
+                      <Printer className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        <div className="px-4 py-3 sm:px-5 bg-slate-50 border-t border-slate-100 flex items-center justify-between gap-2 text-xs">
+          <span className="text-slate-500 font-medium">
+            Showing {filteredRecentBills.length} of {allBillsHistory.length} total bills
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              setSalesTab("all");
+              setActiveView("sales");
+            }}
+            className="font-bold text-slate-900 hover:text-emerald-700 inline-flex items-center gap-1 transition"
+          >
+            <span>View All Bill History</span>
+            <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </div>
 
       {/* 6. CLEAN BUSINESS CHARTS WITH SIMPLE FOCUS PILLS */}
       <div className="space-y-4">

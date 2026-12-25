@@ -4,6 +4,7 @@ import { whatsappService } from "@/lib/whatsapp";
 import { generateGeminiJson } from "@/lib/gemini";
 import { applyApprovalToState, computeStockStatus } from "@/lib/crm/approvals";
 import { saveWorkspaceState, findWorkspaceByPhone } from "@/lib/db/workspace-store";
+import { extractDateFromText, formatLedgerDate } from "@/lib/data/mock-db";
 
 interface OwnerWhatsAppIntent {
   action:
@@ -14,6 +15,7 @@ interface OwnerWhatsAppIntent {
     | "add_sale"
     | "add_purchase"
     | "add_expense"
+    | "add_staff_payment"
     | "mark_attendance"
     | "query_summary"
     | "general_command";
@@ -28,6 +30,9 @@ interface OwnerWhatsAppIntent {
   category?: string;
   description?: string;
   staffName?: string;
+  paymentType?: "salary" | "kharch" | "overtime";
+  paymentMode?: "CASH" | "UPI" | "BANK";
+  paymentDate?: string;
   attendanceStatus?: "present" | "half_day" | "absent";
   replyText?: string;
   replyMessage?: string;
@@ -134,7 +139,8 @@ Classify "action" as ONE of:
 - "add_inventory": owner wants to add/receive stock OR deduct/issue used stock (positive quantity for inward, negative quantity for outward/used/deduct; set itemName, quantity, unit, unitCost)
 - "add_sale": owner wants to log/add a sale/bill (set partyName, amount, itemsSummary)
 - "add_purchase": owner wants to log/add a purchase (set partyName, amount, itemsSummary)
-- "add_expense": owner wants to log an expense (set category, amount, description)
+- "add_staff_payment": owner wants to pay salary, advance, kharch/kharchi, or overtime to an employee (set staffName, paymentType: "salary"|"kharch"|"overtime", amount, paymentMode: "CASH"|"UPI"|"BANK", paymentDate: "YYYY-MM-DD" if mentioned)
+- "add_expense": owner wants to log a non-employee expense (set category, amount, description)
 - "mark_attendance": owner wants to mark staff present/half_day/absent (set staffName or "ALL", attendanceStatus)
 - "query_summary" or "general_command": owner is asking a question, Hinglish/English business summary, attendance summary, stock check, or greeting
 
@@ -260,6 +266,47 @@ Provide a crisp, friendly WhatsApp "replyText" using real numbers from Live Busi
         };
         await saveWorkspaceState(workspaceId, { ...state, purchases: [newPurchase, ...state.purchases] });
         replyMessage = `🛒 *Purchase Logged!*\nPO: *${poNum}*\nVendor: ${newPurchase.vendorName}\nAmount: *₹${totalAmt.toLocaleString("en-IN")}*\nSynced to Dammerz Business Management Application!`;
+      } else if (ownerIntent.action === "add_staff_payment" && ownerIntent.amount) {
+        const amt = Math.abs(Number(ownerIntent.amount) || 0);
+        if (amt > 0) {
+          const pType = ownerIntent.paymentType || "salary";
+          const pMode = ownerIntent.paymentMode || "CASH";
+          const pDate =
+            ownerIntent.paymentDate && /^\d{4}-\d{2}-\d{2}$/.test(ownerIntent.paymentDate)
+              ? ownerIntent.paymentDate
+              : extractDateFromText(text, new Date().toISOString().split("T")[0]).date;
+          const dateLbl = formatLedgerDate(pDate);
+          const synthId = Date.now() + 98;
+          const synthItem = {
+            id: synthId,
+            entityType: "staff_payment" as const,
+            siteId: loc.id,
+            siteName: loc.name,
+            submitterName: "Owner",
+            submitterRole: "Owner",
+            rawAiInput: text,
+            summary: `${dateLbl} · ${pType.toUpperCase()}: ₹${amt.toLocaleString("en-IN")} to ${ownerIntent.staffName || "Staff"} (${pMode})`,
+            details: {
+              staffName: ownerIntent.staffName || "",
+              paymentType: pType,
+              amount: amt,
+              totalAmount: amt,
+              paymentMode: pMode,
+              paymentDate: pDate,
+              note: text,
+            },
+            aiConfidence: 0.96,
+            status: "approved" as const,
+            timestamp: "Just now",
+          };
+          const nextState = applyApprovalToState(
+            { ...state, approvalQueue: [synthItem, ...state.approvalQueue] },
+            synthId,
+            "approve"
+          );
+          await saveWorkspaceState(workspaceId, nextState);
+          replyMessage = `💸 *Staff ${pType === "kharch" ? "Kharch / Advance" : pType === "overtime" ? "Overtime" : "Salary"} Logged!*\nDate: *${dateLbl}*\n₹${amt.toLocaleString("en-IN")} (${pMode}) for ${ownerIntent.staffName || "Staff"} saved.`;
+        }
       } else if (ownerIntent.action === "add_expense" && ownerIntent.amount) {
         const amountNum = Number(ownerIntent.amount) || 0;
         if (amountNum > 0) {
@@ -346,7 +393,7 @@ Provide a crisp, friendly WhatsApp "replyText" using real numbers from Live Busi
         `Analyze this WhatsApp update from an Employee/Site Staff (${contactName}). Input: "${text}".
 CatalogItems: "${state.inventory.map((i) => i.name).filter(Boolean).slice(0, 35).join(" | ")}"
 StaffList: "${state.staff.map((s) => s.name).filter(Boolean).slice(0, 35).join(" | ")}"
-Classify entityType as "inventory_log", "attendance", "daily_progress", "purchase_order", "sales", or "site_expense", extract structured details (item, quantity, unit, type, totalAmount, staffName, dayOfMonth, attendanceStatus), and write a 1-line summary for Owner approval.`
+Classify entityType as "inventory_log", "attendance", "staff_payment", "daily_progress", "purchase_order", "sales", or "site_expense", extract structured details (item, quantity, unit, type, totalAmount, amount, paymentType, paymentMode, staffName, dayOfMonth, attendanceStatus), and write a 1-line summary for Owner approval.`
       );
 
       const queuedId = Math.floor(1000 + Math.random() * 9000);
