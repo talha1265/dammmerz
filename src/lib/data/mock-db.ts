@@ -395,7 +395,15 @@ export interface MockState {
   }>;
   approvalQueue: Array<{
     id: number;
-    entityType: "inventory_log" | "attendance" | "daily_progress" | "purchase_order" | "sales" | "site_expense" | "staff_payment";
+    entityType:
+      | "inventory_log"
+      | "attendance"
+      | "daily_progress"
+      | "purchase_order"
+      | "sales"
+      | "site_expense"
+      | "staff_payment"
+      | "staff_theka";
     siteId: number;
     siteName: string;
     submitterName: string;
@@ -1795,6 +1803,60 @@ export function formatLedgerDate(isoDate?: string): string {
   const mo = Number(m[2]) - 1;
   const dy = Number(m[3]);
   return `${String(dy).padStart(2, "0")} ${LEDGER_MONTHS[mo] || m[2]} ${yr}`;
+}
+
+/**
+ * Extract a Theka reference number from English or Hinglish text:
+ * e.g. "3 no theka", "theka no. 3", "THK-003", "theka #2", "2nd theka", "teesra theka".
+ */
+export function extractThekaNoFromText(text: string): {
+  thekaNo: string | null;
+  thekaNum: number | null;
+  cleanedText: string;
+} {
+  if (!text) return { thekaNo: null, thekaNum: null, cleanedText: "" };
+
+  const wordMap: Array<[RegExp, number]> = [
+    [/\b(?:pehla|pehle|first)\s+theka\b/i, 1],
+    [/\b(?:doosra|dusra|second)\s+theka\b/i, 2],
+    [/\b(?:teesra|tisra|third)\s+theka\b/i, 3],
+    [/\b(?:chautha|fourth)\s+theka\b/i, 4],
+    [/\b(?:panchwa|paanchwa|fifth)\s+theka\b/i, 5],
+  ];
+  for (const [re, num] of wordMap) {
+    const m = text.match(re);
+    if (m) {
+      return {
+        thekaNo: `THK-${String(num).padStart(3, "0")}`,
+        thekaNum: num,
+        cleanedText: text.replace(m[0], " ").replace(/\s+/g, " ").trim(),
+      };
+    }
+  }
+
+  const patterns: RegExp[] = [
+    /\bthk[\s#-]*0*(\d{1,4})\b/i,
+    /\btheka\s*(?:no\.?|number|num|#)\s*0*(\d{1,4})\b/i,
+    /\b0*(\d{1,4})\s*(?:no\.?|number|num)\s*(?:waala|wala|wali|ka|ke|ki)?\s*theka\b/i,
+    /\b0*(\d{1,3})(?:st|nd|rd|th)\s+theka\b/i,
+    /\btheka\s+0*(\d{1,2})\b(?!\s*(?:rs\.?|rupees?|rupaye|rupaya|rupay|inr|\/-|k\b|hazar|hazaar))/i,
+  ];
+
+  for (const re of patterns) {
+    const m = text.match(re);
+    if (m) {
+      const n = Number(m[1]);
+      if (n >= 1 && n <= 9999) {
+        return {
+          thekaNo: `THK-${String(n).padStart(3, "0")}`,
+          thekaNum: n,
+          cleanedText: text.replace(m[0], " ").replace(/\s+/g, " ").trim(),
+        };
+      }
+    }
+  }
+
+  return { thekaNo: null, thekaNum: null, cleanedText: text };
 }
 
 export interface StaffPaymentLedgerEntry {

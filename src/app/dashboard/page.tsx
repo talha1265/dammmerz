@@ -1903,6 +1903,7 @@ function DashboardContent() {
               paymentType?: "salary" | "kharch" | "overtime";
               paymentMode?: "CASH" | "UPI" | "BANK";
               paymentDate?: string;
+              thekaNo?: string;
               amount?: number;
               itemsSummary?: string;
             };
@@ -1930,6 +1931,7 @@ function DashboardContent() {
                     totalAmount: amountNum,
                     paymentMode: pMode,
                     paymentDate: pDate,
+                    ...(payMut.thekaNo ? { thekaNo: payMut.thekaNo } : {}),
                     note: payMut.itemsSummary || "Logged via WhatsApp Agent",
                   },
                   aiConfidence: 0.96,
@@ -5126,7 +5128,8 @@ function DashboardContent() {
                   <input
                     required={!googleSignupToken}
                     type="password"
-                    placeholder={googleSignupToken ? "Optional backup password" : "Min 4 characters"}
+                    minLength={googleSignupToken ? undefined : 6}
+                    placeholder={googleSignupToken ? "Optional backup password" : "Min 6 characters"}
                     value={regForm.password}
                     onChange={(e) => setRegForm({ ...regForm, password: e.target.value })}
                     className="w-full px-3 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
@@ -5313,41 +5316,43 @@ function DashboardContent() {
             </form>
           )}
 
-          <div className="pt-4 border-t border-slate-100 space-y-2.5">
-            <p className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
-              Active Accounts (Click to Autofill)
-            </p>
-            <div className="grid grid-cols-1 gap-1.5 max-h-44 overflow-y-auto pr-1">
-              {availableUsers
-                .filter((u) => u.status === "active")
-                .map((u) => (
-                  <button
-                    key={u.id}
-                    type="button"
-                    onClick={() => {
-                      const isHashed = !u.password || u.password === "__HASHED__" || u.password.startsWith("scrypt$");
-                      setLoginUsername(u.username);
-                      setLoginPassword(isHashed ? "" : u.password);
-                      setLoginError(isHashed ? "Account selected. Enter your password above or sign in with Google." : "");
-                    }}
-                    className="flex items-center justify-between px-3 py-2 rounded-xl border border-slate-200 hover:border-slate-900 hover:bg-slate-50 transition text-left"
-                  >
-                    <div>
-                      <div className="text-xs font-bold text-slate-900">{u.name}</div>
-                      <div className="text-[10px] text-slate-500 font-mono">{u.username}</div>
-                    </div>
-                    <span
-                      className={`text-[10px] px-2 py-0.5 rounded-full font-bold uppercase ${u.role === "owner"
-                        ? "bg-slate-900 text-white"
-                        : "bg-blue-50 text-blue-700 border border-blue-200"
-                        }`}
-                    >
-                      {u.role.replace("_", " ")}
-                    </span>
-                  </button>
-                ))}
-            </div>
-          </div>
+          {workspaceId === "default" &&
+            !availableUsers.some((u) => u.password === "__HASHED__" || u.password.startsWith("scrypt$")) && (
+              <div className="pt-4 border-t border-slate-100 space-y-2.5">
+                <p className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                  Demo Workspace Accounts
+                </p>
+                <div className="grid grid-cols-1 gap-1.5 max-h-44 overflow-y-auto pr-1">
+                  {availableUsers
+                    .filter((u) => u.status === "active")
+                    .map((u) => (
+                      <button
+                        key={u.id}
+                        type="button"
+                        onClick={() => {
+                          setLoginUsername(u.username);
+                          setLoginPassword("");
+                          setLoginError("Enter the password for this account above to sign in.");
+                        }}
+                        className="flex items-center justify-between px-3 py-2 rounded-xl border border-slate-200 hover:border-slate-900 hover:bg-slate-50 transition text-left"
+                      >
+                        <div>
+                          <div className="text-xs font-bold text-slate-900">{u.name}</div>
+                          <div className="text-[10px] text-slate-500 font-mono">{u.username}</div>
+                        </div>
+                        <span
+                          className={`text-[10px] px-2 py-0.5 rounded-full font-bold uppercase ${u.role === "owner"
+                            ? "bg-slate-900 text-white"
+                            : "bg-blue-50 text-blue-700 border border-blue-200"
+                            }`}
+                        >
+                          {u.role.replace("_", " ")}
+                        </span>
+                      </button>
+                    ))}
+                </div>
+              </div>
+            )}
         </div>
       </div>
     );

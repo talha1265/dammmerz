@@ -1,4 +1,4 @@
-import { extractDateFromText, type MockState } from "@/lib/data/mock-db";
+import { extractDateFromText, extractThekaNoFromText, getNextThekaNo, type MockState } from "@/lib/data/mock-db";
 
 export function computeStockStatus(
   stock: number,
@@ -61,7 +61,7 @@ export function applyApprovalToState(
     const qty = Number(details.quantity || details.qty || (qtyMatch ? qtyMatch[1] : 50)) || 50;
     const isOutward =
       String(details.type || "").toLowerCase() === "outward" ||
-      /\b(outward|issued|used|dispatched|lag gaya|nikala)\b/i.test(rawText);
+      /\b(outward|issued|used|dispatched|lag\s*gaya|nikala|nikaala|gaya|gaye|bika|biki|khatam|deduct|minus|remove)\b/i.test(rawText);
     const itemNameRaw = String(
       details.item || details.itemName || details.material || itemToApprove.summary || "Material Item"
     ).trim();
@@ -136,11 +136,33 @@ export function applyApprovalToState(
     } else {
       const unitStr = String(
         details.unit ||
-          (rawText.toLowerCase().includes("ton")
+          (/\b(ton|tonne)/i.test(rawText)
             ? "Tons"
-            : rawText.toLowerCase().includes("bag")
+            : /\b(bag|bori)/i.test(rawText)
               ? "Bags"
-              : "Units")
+              : /\b(kg|kilo)/i.test(rawText)
+                ? "Kg"
+                : /\b(ltr|liter|litre)/i.test(rawText)
+                  ? "Liters"
+                  : /\b(pc|piece|nag)/i.test(rawText)
+                    ? "Pcs"
+                    : /\b(box|peti)/i.test(rawText)
+                      ? "Boxes"
+                      : /\b(sqft|sq\.?\s*ft)/i.test(rawText)
+                        ? "Sqft"
+                        : /\b(meter|mtr)/i.test(rawText)
+                          ? "Meters"
+                          : /\b(packet|pkt)/i.test(rawText)
+                            ? "Packets"
+                            : /\b(roll)/i.test(rawText)
+                              ? "Rolls"
+                              : /\b(sheet)/i.test(rawText)
+                                ? "Sheets"
+                                : /\b(bundle)/i.test(rawText)
+                                  ? "Bundles"
+                                  : /\b(dozen)/i.test(rawText)
+                                    ? "Dozen"
+                                    : "Units")
       );
       const newStock = isOutward ? 0 : qty;
       const minThr = Math.max(10, Math.round(qty * 0.2));
@@ -326,11 +348,77 @@ export function applyApprovalToState(
       },
       ...prev.dailyReports,
     ];
+  } else if (itemToApprove.entityType === "staff_theka") {
+    const rawAndSummary = `${itemToApprove.rawAiInput || ""} ${itemToApprove.summary || ""}`;
+    const rawLower = rawAndSummary.toLowerCase();
+    const { cleanedText: noDateText } = extractDateFromText(rawAndSummary, todayIsoDate);
+    const { cleanedText: cleanForAmt } = extractThekaNoFromText(noDateText);
+    const amt = Math.abs(
+      Number(details.amount || details.totalAmount || cleanForAmt.match(/\b(\d[\d,]*)\b/)?.[1]?.replace(/,/g, "") || 0)
+    );
+    const staffNameHint = String(details.staffName || "").trim().toLowerCase();
+    const hintTokens = staffNameHint
+      .replace(/^(?:er\.|mr\.|ms\.|shri)\s+/i, "")
+      .split(/\s+/)
+      .filter((t) => t.length >= 3);
+    const matchesWorker = (stName: string) => {
+      const stLower = stName.toLowerCase();
+      const stClean = stLower.replace(/^(?:er\.|mr\.|ms\.|shri)\s+/i, "").trim();
+      const stTokens = stClean.split(/\s+/).filter((t) => t.length >= 3);
+      if (
+        staffNameHint &&
+        (stLower.includes(staffNameHint) ||
+          stClean.includes(staffNameHint) ||
+          (stClean.length >= 3 && staffNameHint.includes(stClean)) ||
+          hintTokens.some((ht) => stTokens.some((stTok) => stTok === ht || stTok.includes(ht))))
+      ) {
+        return true;
+      }
+      if (rawLower.includes(stLower) || (stClean.length >= 3 && rawLower.includes(stClean))) return true;
+      return stTokens.some((stTok) =>
+        new RegExp(`\\b${stTok.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(rawLower)
+      );
+    };
+    const matchedStaff =
+      prev.staff.find((st) => st.siteId === itemToApprove.siteId && matchesWorker(st.name)) ||
+      prev.staff.find((st) => matchesWorker(st.name));
+
+    const explicitDate = String(details.thekaDate || details.date || "").trim();
+    const resolvedDate = /^\d{4}-\d{2}-\d{2}$/.test(explicitDate)
+      ? explicitDate
+      : extractDateFromText(rawAndSummary, todayIsoDate).date;
+
+    if (matchedStaff && amt > 0) {
+      updatedStaff = prev.staff.map((st) => {
+        if (st.id !== matchedStaff.id) return st;
+        const nextNo = String(details.thekaNo || "").trim().toUpperCase() || getNextThekaNo(st);
+        const newEntry = {
+          id: generateUniqueId(8),
+          thekaNo: nextNo,
+          description: String(details.description || itemToApprove.summary || "New Theka").slice(0, 120),
+          amount: amt,
+          date: resolvedDate,
+          status: "active" as const,
+        };
+        return {
+          ...st,
+          salaryType: "theka" as const,
+          thekaEntries: [newEntry, ...(st.thekaEntries || [])],
+        };
+      });
+    }
   } else if (itemToApprove.entityType === "staff_payment") {
     const rawAndSummary = `${itemToApprove.rawAiInput || ""} ${itemToApprove.summary || ""}`;
     const rawLower = rawAndSummary.toLowerCase();
+    const { cleanedText: noDateText } = extractDateFromText(rawAndSummary, todayIsoDate);
+    const extractedTheka = extractThekaNoFromText(noDateText);
+    const explicitThekaRaw = String(details.thekaNo || "").trim();
+    const explicitThekaParsed = explicitThekaRaw ? extractThekaNoFromText(explicitThekaRaw) : { thekaNo: null, thekaNum: null };
+    const resolvedThekaNo = explicitThekaParsed.thekaNo || (/^THK-\d+$/i.test(explicitThekaRaw) ? explicitThekaRaw.toUpperCase() : extractedTheka.thekaNo);
+    const resolvedThekaNum = explicitThekaParsed.thekaNum || extractedTheka.thekaNum;
+
     const amt = Math.abs(
-      Number(details.amount || details.totalAmount || rawAndSummary.match(/\b(\d[\d,]*)\b/)?.[1]?.replace(/,/g, "") || 0)
+      Number(details.amount || details.totalAmount || extractedTheka.cleanedText.match(/\b(\d[\d,]*)\b/)?.[1]?.replace(/,/g, "") || 0)
     );
     const rawType = String(details.paymentType || "").toLowerCase();
     const paymentType: "salary" | "kharch" | "overtime" =
@@ -385,13 +473,41 @@ export function applyApprovalToState(
       : extractDateFromText(rawAndSummary, todayIsoDate).date;
 
     if (matchedStaff && amt > 0) {
+      const staffThekas = matchedStaff.thekaEntries || [];
+      let matchedTheka =
+        resolvedThekaNo
+          ? staffThekas.find((t) => String(t.thekaNo || "").trim().toUpperCase() === resolvedThekaNo) ||
+            (resolvedThekaNum
+              ? staffThekas.find((t) => {
+                  const m = String(t.thekaNo || "").match(/(\d+)\s*$/);
+                  return m && Number(m[1]) === resolvedThekaNum;
+                })
+              : undefined)
+          : undefined;
+      if (!matchedTheka && resolvedThekaNum && staffThekas.length >= resolvedThekaNum) {
+        const orderedAsc = [...staffThekas].sort((a, b) => (a.date || "").localeCompare(b.date || "") || a.id - b.id);
+        matchedTheka = orderedAsc[resolvedThekaNum - 1];
+      }
+      if (!matchedTheka && details.thekaId) {
+        matchedTheka = staffThekas.find((t) => String(t.id) === String(details.thekaId));
+      }
+
+      const thekaTag = matchedTheka
+        ? `[${matchedTheka.thekaNo || resolvedThekaNo || "THEKA"} · ${matchedTheka.description}] `
+        : resolvedThekaNo
+          ? `[${resolvedThekaNo}] `
+          : "";
+      const baseNote = String(details.note || itemToApprove.summary || "AI Chat Entry").slice(0, 120);
+      const finalNote = thekaTag && !baseNote.includes(thekaTag.trim()) ? `${thekaTag}${baseNote}`.slice(0, 160) : baseNote;
+
       const paymentEntry = {
         id: generateUniqueId(7),
         date: resolvedPaymentDate,
         type: paymentType,
         amount: amt,
         paymentMode,
-        note: String(details.note || itemToApprove.summary || "AI Chat Entry").slice(0, 140),
+        ...(matchedTheka ? { thekaId: matchedTheka.id } : {}),
+        note: finalNote,
       };
       updatedStaff = prev.staff.map((st) => {
         if (st.id !== matchedStaff.id) return st;
@@ -404,10 +520,11 @@ export function applyApprovalToState(
         };
       });
     } else if (amt > 0) {
+      const thekaSuffix = resolvedThekaNo ? ` (${resolvedThekaNo})` : "";
       updatedExpenses = [
         {
           id: generateUniqueId(6),
-          title: `Staff ${paymentType === "kharch" ? "Kharch/Advance" : paymentType === "overtime" ? "Overtime" : "Salary"}: ${String(details.staffName || itemToApprove.summary || "Employee")}`,
+          title: `Staff ${paymentType === "kharch" ? "Kharch/Advance" : paymentType === "overtime" ? "Overtime" : "Salary"}${thekaSuffix}: ${String(details.staffName || itemToApprove.summary || "Employee")}`,
           category: "Staff Salary & Kharch",
           amount: amt,
           paymentMode,

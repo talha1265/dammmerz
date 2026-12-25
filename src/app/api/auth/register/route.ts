@@ -20,9 +20,45 @@ import {
   verifyPassword,
 } from "@/lib/auth";
 import { sql } from "@/lib/db";
+import {
+  checkRateLimit,
+  getClientIp,
+  isSafeSameOrigin,
+  isValidEmail,
+  isValidGstin,
+  isValidPhone,
+  sanitizeText,
+  validatePasswordStrength,
+} from "@/lib/security/validation";
+
+function redactStateUsers(state: MockState): MockState {
+  return {
+    ...state,
+    users: (state.users || []).map((u) => ({
+      ...u,
+      password: u.password && u.password.startsWith("scrypt$") ? "__HASHED__" : "",
+    })),
+  };
+}
 
 export async function POST(req: NextRequest) {
   try {
+    if (!isSafeSameOrigin(req)) {
+      return NextResponse.json({ success: false, error: "Forbidden cross-origin request." }, { status: 403 });
+    }
+
+    const ip = getClientIp(req);
+    const limit = checkRateLimit(`register:${ip}`, 8, 15 * 60 * 1000);
+    if (!limit.allowed) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: `Too many registration attempts. Please try again in ${limit.retryAfterSec} seconds.`,
+        },
+        { status: 429, headers: { "Retry-After": String(limit.retryAfterSec) } }
+      );
+    }
+
     const body = (await req.json()) as {
       companyName?: string;
       ownerName?: string;
@@ -40,17 +76,40 @@ export async function POST(req: NextRequest) {
       pendingPayment?: boolean;
     };
 
-    const companyName = (body.companyName || "").trim();
-    const ownerName = (body.ownerName || "").trim();
-    const email = (body.email || "").trim().toLowerCase();
-    const password = body.password || "";
+    const companyName = sanitizeText(body.companyName, 100);
+    const ownerName = sanitizeText(body.ownerName, 80);
+    const email = sanitizeText(body.email, 160).toLowerCase();
+    const password = typeof body.password === "string" ? body.password : "";
     const googlePayload = body.googleSignupToken
       ? verifyGoogleSignupToken(body.googleSignupToken)
       : null;
 
-    if (!companyName || !ownerName || !email) {
+    if (!companyName || companyName.length < 2 || !ownerName || ownerName.length < 2 || !email) {
       return NextResponse.json(
-        { success: false, error: "Business Name, Owner Name, and Email are required." },
+        { success: false, error: "Valid Business Name, Owner Name, and Email are required." },
+        { status: 400 }
+      );
+    }
+
+    if (!isValidEmail(email)) {
+      return NextResponse.json(
+        { success: false, error: "Please enter a valid email address." },
+        { status: 400 }
+      );
+    }
+
+    const rawPhoneInput = sanitizeText(body.phone, 24);
+    if (rawPhoneInput && !isValidPhone(rawPhoneInput)) {
+      return NextResponse.json(
+        { success: false, error: "Please enter a valid 10–15 digit phone number." },
+        { status: 400 }
+      );
+    }
+
+    const rawGstinInput = sanitizeText(body.gstin, 20).toUpperCase();
+    if (rawGstinInput && !isValidGstin(rawGstinInput)) {
+      return NextResponse.json(
+        { success: false, error: "GSTIN must be a valid 15-character Indian GST number." },
         { status: 400 }
       );
     }
@@ -59,11 +118,11 @@ export async function POST(req: NextRequest) {
       googlePayload && googlePayload.email.trim().toLowerCase() === email
     );
 
-    if (!isGoogleVerified && password.length < 4) {
-      return NextResponse.json(
-        { success: false, error: "Please create a password (minimum 4 characters)." },
-        { status: 400 }
-      );
+    if (!isGoogleVerified) {
+      const pwCheck = validatePasswordStrength(password, 6);
+      if (!pwCheck.ok) {
+        return NextResponse.json({ success: false, error: pwCheck.error }, { status: 400 });
+      }
     }
 
     // Prevent duplicate workspace registration for an already-registered active login email,
@@ -124,7 +183,7 @@ export async function POST(req: NextRequest) {
           workspaceId: existing.workspaceId,
           pendingPayment: true,
           user: { ...existingOwner, password: "" },
-          state: refreshedState,
+          state: redactStateUsers(refreshedState),
         });
         retryRes.cookies.set(CHECKOUT_RESUME_COOKIE_NAME, resumeToken, {
           httpOnly: true,
@@ -232,7 +291,7 @@ export async function POST(req: NextRequest) {
         workspaceId,
         pendingPayment: true,
         user: safeUser,
-        state: newState,
+        state: redactStateUsers(newState),
       });
       pendingRes.cookies.set(CHECKOUT_RESUME_COOKIE_NAME, resumeToken, {
         httpOnly: true,
@@ -257,7 +316,7 @@ export async function POST(req: NextRequest) {
       success: true,
       workspaceId,
       user: safeUser,
-      state: newState,
+      state: redactStateUsers(newState),
     });
     res.cookies.set(SESSION_COOKIE_NAME, token, {
       httpOnly: true,

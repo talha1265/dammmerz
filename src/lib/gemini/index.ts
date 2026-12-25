@@ -1,5 +1,5 @@
 import { GoogleGenerativeAI } from "@google/generative-ai";
-import { extractDateFromText, formatLedgerDate } from "../data/mock-db";
+import { extractDateFromText, extractThekaNoFromText, formatLedgerDate } from "../data/mock-db";
 
 function readGeminiApiKey(): string {
   return (process.env.GEMINI_API_KEY || "")
@@ -145,16 +145,16 @@ const STOP_TOKENS = new Set([
 
 function extractUnitAndQty(text: string): { qty: number; unit: string } {
   const unitRegex =
-    /(\d+(?:\.\d+)?)\s*(bags?|pcs?|pieces?|boxes?|cartons?|tons?|tonnes?|kg|kgs|kilo|liters?|litres?|ltrs?|l|mtrs?|meters?|sqft|brass|units?|packets?|pkts?|bundles?|bottles?|drums?|rolls?|sheets?)\b/i;
+    /(\d+(?:\.\d+)?)\s*(bags?|bori|pcs?|pieces?|nag|boxes?|peti|cartons?|tons?|tonnes?|kg|kgs|kilo|grams?|gm|liters?|litres?|ltrs?|ltr|ml|l|mtrs?|meters?|sqft|sq\.?\s*ft|feet|ft|brass|units?|packets?|pkts?|bundles?|bottles?|drums?|cans?|rolls?|sheets?|pairs?|sets?|dozen|tray)\b/i;
   const m = text.match(unitRegex);
   if (m) {
     const rawUnit = m[2];
     const normUnit =
-      /^bag/i.test(rawUnit)
+      /^(bag|bori)/i.test(rawUnit)
         ? "Bags"
-        : /^(pc|piece)/i.test(rawUnit)
+        : /^(pc|piece|nag)/i.test(rawUnit)
           ? "Pcs"
-          : /^box/i.test(rawUnit)
+          : /^(box|peti)/i.test(rawUnit)
             ? "Boxes"
             : /^carton/i.test(rawUnit)
               ? "Cartons"
@@ -162,13 +162,21 @@ function extractUnitAndQty(text: string): { qty: number; unit: string } {
                 ? "Tons"
                 : /^kg|kilo/i.test(rawUnit)
                   ? "Kg"
-                  : /^(lit|ltr|l$)/i.test(rawUnit)
-                    ? "Liters"
-                    : /^(mtr|meter)/i.test(rawUnit)
-                      ? "Meters"
-                      : /^pack|pkt/i.test(rawUnit)
-                        ? "Packets"
-                        : rawUnit.charAt(0).toUpperCase() + rawUnit.slice(1);
+                  : /^(gm|gram)/i.test(rawUnit)
+                    ? "Grams"
+                    : /^(lit|ltr|l$)/i.test(rawUnit)
+                      ? "Liters"
+                      : /^ml$/i.test(rawUnit)
+                        ? "ml"
+                        : /^(mtr|meter)/i.test(rawUnit)
+                          ? "Meters"
+                          : /^sq/i.test(rawUnit)
+                            ? "Sqft"
+                            : /^(ft|feet)/i.test(rawUnit)
+                              ? "Feet"
+                              : /^pack|pkt/i.test(rawUnit)
+                                ? "Packets"
+                                : rawUnit.charAt(0).toUpperCase() + rawUnit.slice(1);
     return { qty: Number(m[1]) || 1, unit: normUnit };
   }
   const anyNum = text.match(/\b(\d+(?:\.\d+)?)\b/);
@@ -176,11 +184,11 @@ function extractUnitAndQty(text: string): { qty: number; unit: string } {
 }
 
 function extractRupeeAmount(text: string): number {
-  const { cleanedText } = extractDateFromText(text, new Date().toISOString().split("T")[0]);
-  const src = cleanedText || text;
+  const { cleanedText: noDateText } = extractDateFromText(text, new Date().toISOString().split("T")[0]);
+  const { cleanedText: src } = extractThekaNoFromText(noDateText || text);
   const explicitRupee =
     src.match(/(?:₹|rs\.?|inr|for|amount|worth|bill|of)\s*[:=-]?\s*(\d[\d,]*(?:\.\d+)?)/i) ||
-    src.match(/(\d[\d,]*)\s*(?:rs\.?|rupees?|rupay|inr|\/-)/i);
+    src.match(/(\d[\d,]*)\s*(?:rs\.?|rupees?|rupaye|rupaya|rupay|inr|\/-)/i);
   if (explicitRupee) {
     return Math.round(Number(explicitRupee[1].replace(/,/g, "")) || 0);
   }
@@ -200,7 +208,7 @@ function matchBestFromList(text: string, candidates: string[]): string | null {
   const lower = text.toLowerCase();
   // Exact full or stripped title match first
   for (const cand of candidates) {
-    const clean = cand.replace(/\s*\([^)]*\)\s*/g, "").trim();
+    const clean = cand.replace(/\s*\[[^\]]*\]\s*/g, "").replace(/\s*\([^)]*\)\s*/g, "").trim();
     const stripped = clean.replace(/^(er\.|mr\.|ms\.|dr\.)\s*/i, "").trim();
     if (clean.length >= 3 && lower.includes(clean.toLowerCase())) return clean;
     if (stripped.length >= 3 && lower.includes(stripped.toLowerCase())) return clean;
@@ -213,7 +221,7 @@ function matchBestFromList(text: string, candidates: string[]): string | null {
 
   let best: { name: string; score: number } | null = null;
   for (const cand of candidates) {
-    const clean = cand.replace(/\s*\([^)]*\)\s*/g, "").trim();
+    const clean = cand.replace(/\s*\[[^\]]*\]\s*/g, "").replace(/\s*\([^)]*\)\s*/g, "").trim();
     const candTokens = clean
       .toLowerCase()
       .replace(/[^a-z0-9\s]/g, " ")
@@ -300,7 +308,7 @@ function parseInventoryCommand(
 } {
   const lower = rawText.toLowerCase();
   const isOutward =
-    /\b(outward|out|used|use|issued|issue|deduct|subtract|reduce|remove|minus|lag\s*gaya|khatam|nikal|nikala|kharch)\b/i.test(
+    /\b(outward|out|used|use|issued|issue|deduct|subtract|reduce|remove|minus|lag\s*gaya|khatam|nikal|nikala|nikaala|gaya|gaye|bika|biki|kharch|kat)\b/i.test(
       lower
     ) || /\b-\s*\d+/.test(lower);
   const type: "inward" | "outward" = isOutward ? "outward" : "inward";
@@ -318,7 +326,7 @@ function parseInventoryCommand(
     else {
       itemName = rawText
         .replace(
-          /\b(\d+(?:\.\d+)?|bags?|pcs?|pieces?|boxes?|cartons?|tons?|tonnes?|kg|kgs|kilo|liters?|litres?|ltrs?|mtrs?|meters?|sqft|brass|units?|packets?|pkts?|bundles?|bottles?|drums?|rolls?|sheets?|add|update|mark|log|stock|inventory|maal|receive|received|inward|outward|out|used|use|issued|issue|deduct|remove|minus|to|in|into|from|se|ka|ki|ke|mein|me|godown|warehouse|shop|store|site|today|aaj|hua|hui|hai|hain|challan\s*\w*)\b/gi,
+          /\b(\d+(?:\.\d+)?|bags?|bori|pcs?|pieces?|nag|boxes?|peti|cartons?|tons?|tonnes?|kg|kgs|kilo|grams?|gm|liters?|litres?|ltrs?|ltr|ml|mtrs?|meters?|sqft|feet|ft|brass|units?|packets?|pkts?|bundles?|bottles?|drums?|cans?|rolls?|sheets?|pairs?|sets?|dozen|tray|add|update|mark|log|stock|inventory|maal|receive|received|inward|outward|out|used|use|issued|issue|deduct|remove|minus|aaya|aaye|mila|mili|gaya|gaye|nikala|nikaala|bika|biki|khatam|kerde|karde|krdo|kardo|daal|daalde|to|in|into|from|se|ka|ki|ke|mein|me|godown|warehouse|shop|store|site|today|aaj|hua|hui|hai|hain|usme|isme|challan\s*\w*)\b/gi,
           " "
         )
         .replace(/\b(?:by|at|for|rs\.?|₹)\s*.*$/i, "")
@@ -635,14 +643,17 @@ function mockFallbackParser<T>(prompt: string): T {
       } as unknown as T;
     }
 
-    // 4B-0. Staff Payment / Salary / Kharch Intent
+    // 4B-0. Staff Payment / Salary / Kharch / Theka Payment Intent
     const waMatchedStaff = matchBestFromList(ownerMsg, knownStaff);
+    const waTheka = extractThekaNoFromText(ownerMsg);
+    const waHasThekaWord = /\b(theka|thk)\b/i.test(ownerLower);
     const waHasStaffPayCue =
       /\b(salary|pagar|tankhwah|tankha|wages?|kharchi|peshgi|staff\s+pay|employee\s+pay|worker\s+pay)\b/i.test(
         ownerLower
       ) ||
+      waHasThekaWord ||
       (Boolean(waMatchedStaff) &&
-        /\b(pay|paid|payment|give|gave|send|sent|diya|diye|dedo|bheja|kharch|kharchi|adv|advance|overtime|ot|bhatta|bonus|salary|upi|cash|₹|rs\.?)\b/i.test(
+        /\b(pay|paid|payment|give|gave|send|sent|diya|diye|dedo|bheja|kharch|kharchi|adv|advance|overtime|ot|bhatta|bonus|salary|rupee|rupaye|rupaya|upi|cash|₹|rs\.?)\b/i.test(
           ownerLower
         ));
     if (waHasStaffPayCue && extractRupeeAmount(ownerMsg) > 0) {
@@ -659,8 +670,18 @@ function mockFallbackParser<T>(prompt: string): T {
         : /\b(bank|neft|imps|rtgs|account)\b/i.test(ownerLower)
           ? "BANK"
           : "CASH";
-      const targetStaff = waMatchedStaff || knownStaff[0] || "Staff";
-      const typeWord = paymentType === "kharch" ? "Kharch/Advance" : paymentType === "overtime" ? "Overtime" : "Salary";
+      const waFallbackName =
+        ownerMsg.match(/^([A-Za-z][A-Za-z\s.]{1,30}?)\s+(?:ko|ka|ki)\b/i)?.[1]?.trim() ||
+        ownerMsg.match(/\b(?:to|for)\s+([A-Za-z][A-Za-z\s.]{1,30}?)(?:\s+(?:for|salary|kharch|theka|₹|rs|\d)|$)/i)?.[1]?.trim() ||
+        "";
+      const targetStaff = waMatchedStaff || waFallbackName || knownStaff[0] || "Staff";
+      const typeWord = waTheka.thekaNo
+        ? `Theka ${waTheka.thekaNo}`
+        : paymentType === "kharch"
+          ? "Kharch/Advance"
+          : paymentType === "overtime"
+            ? "Overtime"
+            : "Salary";
       const dateLbl = formatLedgerDate(paymentDate);
       const reply = wantsHinglishReply(ownerMsg)
         ? `${dateLbl}: ${targetStaff} ko ₹${amt.toLocaleString("en-IN")} (${typeWord}, ${paymentMode}) record kar diya gaya hai.`
@@ -671,6 +692,7 @@ function mockFallbackParser<T>(prompt: string): T {
         paymentType,
         paymentMode,
         paymentDate,
+        ...(waTheka.thekaNo ? { thekaNo: waTheka.thekaNo } : {}),
         amount: amt,
         itemsSummary: ownerMsg,
         replyText: reply,
@@ -728,7 +750,7 @@ function mockFallbackParser<T>(prompt: string): T {
     const matchedExistingItem = matchBestFromList(ownerMsg, knownInventory);
     if (
       matchedExistingItem ||
-      /\b(add|stock|maal|inward|outward|deduct|remove|minus|used|issued|received|receive|bags?|pcs?|pieces?|boxes?|cartons?|tons?|kg|liters?|ltrs?|packets?)\b/i.test(
+      /\b(add|stock|maal|inward|outward|deduct|remove|minus|used|issued|received|receive|aaya|aaye|mila|mili|gaya|gaye|nikala|nikaala|bags?|bori|pcs?|pieces?|nag|boxes?|peti|cartons?|tons?|kg|liters?|ltrs?|packets?|sqft|feet|rolls?|sheets?|bundles?|dozen)\b/i.test(
         ownerLower
       )
     ) {
@@ -774,15 +796,48 @@ function mockFallbackParser<T>(prompt: string): T {
     } as unknown as T;
   }
 
-  // 5A-0. Staff Salary / Kharch / Advance / Overtime Payment (check BEFORE site_expense!)
-  const matchedPayee = matchBestFromList(rawInput, knownStaff);
+  // 5A-00. New Theka Assignment via AI Chat ("shivam ko 15000 ka naya theka sofa banane ka")
+  const matchedThekaWorker = matchBestFromList(rawInput, knownStaff);
+  const chatThekaRef = extractThekaNoFromText(rawInput);
+  const isNewThekaIntent =
+    /\b(new|naya|nayi|add)\s+(?:theka|contract)\b/i.test(rawLower) &&
+    extractRupeeAmount(rawInput) > 0;
+  if (isNewThekaIntent) {
+    const todayFallback = new Date().toISOString().split("T")[0];
+    const { date: thekaDate } = extractDateFromText(rawInput, todayFallback);
+    const amt = extractRupeeAmount(rawInput);
+    const nameMatch =
+      rawInput.match(/^([A-Za-z][A-Za-z\s.]{1,30}?)\s+(?:ko|ka|ki)\b/i) ||
+      rawInput.match(/\b(?:to|for)\s+([A-Za-z][A-Za-z\s.]{1,30}?)(?:\s+(?:new|naya|theka|₹|rs|\d)|$)/i);
+    const staffName = matchedThekaWorker || nameMatch?.[1]?.trim() || "Worker";
+    return {
+      entityType: "staff_theka",
+      summary: `${formatLedgerDate(thekaDate)} · NEW THEKA${chatThekaRef.thekaNo ? ` [${chatThekaRef.thekaNo}]` : ""}: ${staffName} — ₹${amt.toLocaleString("en-IN")}`,
+      extractedDetails: {
+        staffName,
+        amount: amt,
+        totalAmount: amt,
+        thekaDate,
+        ...(chatThekaRef.thekaNo ? { thekaNo: chatThekaRef.thekaNo } : {}),
+        description: rawInput.slice(0, 120),
+      },
+      confidence: 0.94,
+      responseToUser: wantsHinglishReply(rawInput)
+        ? `${staffName} ke liye naya Theka ₹${amt.toLocaleString("en-IN")} Owner approval ke liye bhej diya gaya hai.`
+        : `New Theka of ₹${amt.toLocaleString("en-IN")} for ${staffName} queued for Owner approval.`,
+    } as unknown as T;
+  }
+
+  // 5A-0. Staff Salary / Kharch / Advance / Overtime / Theka Payment (check BEFORE site_expense!)
+  const matchedPayee = matchedThekaWorker;
+  const hasThekaPayCue = /\b(theka|thk)\b/i.test(rawLower) || Boolean(chatThekaRef.thekaNo);
   const hasExplicitStaffPayKeyword =
     /\b(salary|pagar|tankhwah|tankha|wages?|kharchi|peshgi|staff\s+pay(?:ment)?|employee\s+pay(?:ment)?|worker\s+pay(?:ment)?|payroll)\b/i.test(
       rawLower
-    );
+    ) || hasThekaPayCue;
   const hasPayActionWithKnownStaff =
     Boolean(matchedPayee) &&
-    /\b(pay|paid|payment|give|gave|send|sent|transfer|diya|diye|de\s*do|dedo|bheja|kharch|kharchi|adv|advance|overtime|ot|bhatta|bonus|salary|upi|cash|₹|rs\.?)\b/i.test(
+    /\b(pay|paid|payment|give|gave|send|sent|transfer|diya|diye|de\s*do|dedo|dediya|bheja|kharch|kharchi|adv|advance|overtime|ot|bhatta|bonus|salary|rupee|rupees|rupaye|rupaya|upi|cash|₹|rs\.?)\b/i.test(
       rawLower
     );
   if ((hasExplicitStaffPayKeyword || hasPayActionWithKnownStaff) && extractRupeeAmount(rawInput) > 0) {
@@ -801,14 +856,20 @@ function mockFallbackParser<T>(prompt: string): T {
         ? "BANK"
         : "CASH";
     const fallbackStaffMatch =
-      rawInput.match(/\b(?:to|for)\s+([A-Za-z][A-Za-z\s.]{1,30}?)(?:\s+(?:for|salary|kharch|kharchi|advance|overtime|via|by|on|₹|rs|\d)|$)/i) ||
+      rawInput.match(/\b(?:to|for)\s+([A-Za-z][A-Za-z\s.]{1,30}?)(?:\s+(?:for|salary|kharch|kharchi|advance|overtime|theka|via|by|on|₹|rs|\d)|$)/i) ||
       rawInput.match(/^([A-Za-z][A-Za-z\s.]{1,30}?)\s+(?:ko|ka|ki)\b/i);
     const cleanedFallbackName = (fallbackStaffMatch?.[1] || "")
-      .replace(/\b(pay|paid|give|gave|send|sent|salary|kharch|kharchi|advance|overtime|employee|staff|worker|kal|aaj|yesterday|today)\b/gi, "")
+      .replace(/\b(pay|paid|give|gave|send|sent|salary|kharch|kharchi|advance|overtime|theka|employee|staff|worker|kal|aaj|yesterday|today)\b/gi, "")
       .trim();
     const staffName = matchedPayee || cleanedFallbackName || "Staff Member";
-    const typeLabel =
-      paymentType === "kharch" ? "KHARCH / ADVANCE" : paymentType === "overtime" ? "OVERTIME" : "SALARY PAY";
+    const thekaSuffix = chatThekaRef.thekaNo ? ` [${chatThekaRef.thekaNo}]` : "";
+    const typeLabel = chatThekaRef.thekaNo
+      ? `THEKA PAY${thekaSuffix}`
+      : paymentType === "kharch"
+        ? "KHARCH / ADVANCE"
+        : paymentType === "overtime"
+          ? "OVERTIME"
+          : "SALARY PAY";
     const hinglish = wantsHinglishReply(rawInput);
     return {
       entityType: "staff_payment",
@@ -820,12 +881,13 @@ function mockFallbackParser<T>(prompt: string): T {
         totalAmount: amt,
         paymentMode,
         paymentDate,
+        ...(chatThekaRef.thekaNo ? { thekaNo: chatThekaRef.thekaNo, thekaNum: chatThekaRef.thekaNum } : {}),
         note: rawInput,
       },
-      confidence: 0.95,
+      confidence: 0.96,
       responseToUser: hinglish
-        ? `${dateLbl}: ${staffName} ke liye ₹${amt.toLocaleString("en-IN")} (${paymentType === "kharch" ? "Kharch/Advance" : paymentType === "overtime" ? "Overtime" : "Salary"}, ${paymentMode}) Owner approval ke liye bhej diya gaya hai.`
-        : `${dateLbl}: Parsed ₹${amt.toLocaleString("en-IN")} ${paymentType} payment (${paymentMode}) for ${staffName}.`,
+        ? `${dateLbl}: ${staffName} ke liye ₹${amt.toLocaleString("en-IN")}${chatThekaRef.thekaNo ? ` (${chatThekaRef.thekaNo})` : ""} (${paymentType === "kharch" ? "Kharch/Advance" : paymentType === "overtime" ? "Overtime" : "Salary"}, ${paymentMode}) Owner approval ke liye bhej diya gaya hai.`
+        : `${dateLbl}: Parsed ₹${amt.toLocaleString("en-IN")}${thekaSuffix} ${paymentType} payment (${paymentMode}) for ${staffName}.`,
     } as unknown as T;
   }
 
@@ -917,7 +979,7 @@ function mockFallbackParser<T>(prompt: string): T {
   const matchedInv = matchBestFromList(rawInput, knownInventory);
   if (
     matchedInv ||
-    /\b(stock|maal|inward|outward|out|used|use|issued|issue|deduct|remove|minus|add|receive|received|delivered|delivery|cement|steel|sariya|bricks?|sand|ret|paint|wire|cable|pipe|tiles?|plywood|bulb|switch|bags?|pcs?|pieces?|boxes?|cartons?|tons?|tonnes?|kg|kgs|liters?|ltrs?|mtrs?|meters?|sqft|brass|packets?|bottles?|rolls?)\b/i.test(
+    /\b(stock|maal|inward|outward|out|used|use|issued|issue|deduct|remove|minus|add|receive|received|delivered|delivery|aaya|aaye|mila|mili|gaya|gaye|nikala|nikaala|bika|biki|cement|steel|sariya|bricks?|sand|ret|paint|wire|cable|pipe|tiles?|plywood|bulb|switch|bags?|bori|pcs?|pieces?|nag|boxes?|peti|cartons?|tons?|tonnes?|kg|kgs|kilo|grams?|liters?|ltrs?|ml|mtrs?|meters?|sqft|feet|ft|brass|packets?|bottles?|rolls?|sheets?|bundles?|dozen|pairs?|sets?|drums?|cans?|tray)\b/i.test(
       rawLower
     )
   ) {

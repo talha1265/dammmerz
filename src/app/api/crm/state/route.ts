@@ -3,6 +3,7 @@ import { loadWorkspaceState, saveWorkspaceState } from "@/lib/db/workspace-store
 import { getSessionFromRequest, hashPassword } from "@/lib/auth";
 import { sql } from "@/lib/db";
 import type { MockState } from "@/lib/data/mock-db";
+import { isValidWorkspaceId } from "@/lib/security/validation";
 
 export const dynamic = "force-dynamic";
 
@@ -21,6 +22,12 @@ function redactUsersForClient(state: MockState): MockState {
 export async function GET(req: NextRequest) {
   try {
     const workspaceId = req.nextUrl.searchParams.get("workspace") || "default";
+    if (!isValidWorkspaceId(workspaceId)) {
+      return NextResponse.json(
+        { success: false, error: "Invalid workspace identifier" },
+        { status: 400, headers: NO_STORE_HEADERS }
+      );
+    }
     const session = getSessionFromRequest(req);
 
     // Protect all registered workspaces behind authenticated session matching workspaceId
@@ -67,8 +74,11 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
     const workspaceId = (body.workspaceId as string) || "default";
     const incomingState = (body.state || body.data) as MockState;
-    if (!incomingState) {
-      return NextResponse.json({ success: false, error: "Missing state payload" }, { status: 400 });
+    if (!isValidWorkspaceId(workspaceId)) {
+      return NextResponse.json({ success: false, error: "Invalid workspace identifier" }, { status: 400 });
+    }
+    if (!incomingState || typeof incomingState !== "object" || Array.isArray(incomingState)) {
+      return NextResponse.json({ success: false, error: "Missing or invalid state payload" }, { status: 400 });
     }
 
     const session = getSessionFromRequest(req);

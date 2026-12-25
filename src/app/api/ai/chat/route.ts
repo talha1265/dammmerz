@@ -29,7 +29,7 @@ interface ChatRequestBody {
 }
 
 interface ParsedAction {
-  entityType?: "inventory_log" | "attendance" | "daily_progress" | "purchase_order" | "sales" | "site_expense" | "staff_payment" | "summary";
+  entityType?: "inventory_log" | "attendance" | "daily_progress" | "purchase_order" | "sales" | "site_expense" | "staff_payment" | "staff_theka" | "summary";
   summary?: string;
   extractedDetails?: Record<string, unknown>;
   confidence?: number;
@@ -43,6 +43,9 @@ export async function POST(req: NextRequest) {
 
     if (!message || !message.trim()) {
       return NextResponse.json({ success: false, error: "Message is required." }, { status: 400 });
+    }
+    if (message.length > 1500) {
+      return NextResponse.json({ success: false, error: "Message is too long (max 1500 characters)." }, { status: 400 });
     }
 
     const session = getSessionFromRequest(req);
@@ -139,12 +142,24 @@ export async function POST(req: NextRequest) {
         .join(" | ") ||
       "None";
 
+    const staffThekaContext = (dbState?.staff || [])
+      .filter((s) => (s.thekaEntries || []).length > 0)
+      .slice(0, 20)
+      .map(
+        (s) =>
+          `${s.name}: ${(s.thekaEntries || [])
+            .map((t) => `${t.thekaNo || "THK"} (${t.description}, ₹${t.amount})`)
+            .join(", ")}`
+      )
+      .join(" | ");
+
     const prompt = `You are an AI Site & Shop Operations Assistant for an Indian Business Management Application.
 Submitter: "${submitterName}" (${submitterRole})
 Location: "${siteName}" (ID: ${siteId})
 Input: "${message}"
 CatalogItems: "${mergedInventory}"
 StaffList: "${mergedStaff}"
+StaffThekas: "${staffThekaContext || "None"}"
 Live Business Context:
 - Total Billed Sales: ₹${totalSalesInr.toLocaleString("en-IN")}
 - Total Purchases: ₹${totalPurchasesInr.toLocaleString("en-IN")}
@@ -158,12 +173,13 @@ Live Business Context:
 
 Important extraction rules:
 - Use entityType: "summary" if the user asks for a summary, status, report, counts, remaining stock, or asks a question in English or Hinglish ('hinglish', 'batao', 'kitna', 'kitne', etc.) without giving an update command. Put the accurate Hinglish/English business summary (using ONLY numbers from Live Business Context above) in responseToUser and leave extractedDetails as {}.
-- Use entityType: "staff_payment" whenever paying salary, wages, bonus/overtime, advance, or employee kharch/kharchi/peshgi to a staff member or worker (e.g. "Pay Rahul 5000 salary", "Rahul ko 15 Dec 2000 kharch diya", "Give Suresh 1500 advance via UPI", "Add 500 overtime to Ravi"). Set extractedDetails: { staffName: exact match from StaffList or employee name, paymentType: "salary" | "kharch" | "overtime", amount: number, totalAmount: number, paymentMode: "CASH" | "UPI" | "BANK", paymentDate: "YYYY-MM-DD" (today is ${todayIso} if unspecified), note?: string }.
-- Use entityType: "attendance" (extractedDetails: { staffName: exact match from StaffList or "ALL", attendanceStatus: "present"|"half_day"|"absent", dayOfMonth?: number, presentCount?: number }), "inventory_log" (extractedDetails: { item: exact match from CatalogItems or item name, quantity: number, unit: string, type: "inward"|"outward", unitCost?: number }), "sales" (extractedDetails: { clientName, totalAmount, quantity, unit, item }), "purchase_order" (extractedDetails: { vendorName, totalAmount, quantity, unit }), "site_expense" (ONLY for non-employee general expenses like tea, fuel, electricity, rent, freight; extractedDetails: { category, amount, totalAmount, item }), or "daily_progress" (extractedDetails: { laborCount, remarks }).
-- Keep stock item quantity separate from rupee amount. Reply in clear natural Hinglish if the user asks in Hinglish or mentions 'hinglish'.
+- Use entityType: "staff_theka" when assigning a NEW Theka/contract to a worker (e.g. "Shivam ko 15000 ka naya theka sofa polish ka"). Set extractedDetails: { staffName, amount, totalAmount, description, thekaDate: "YYYY-MM-DD", thekaNo?: "THK-004" }.
+- Use entityType: "staff_payment" whenever paying salary, wages, bonus/overtime, advance, employee kharch/kharchi/peshgi, OR paying against a Theka number (e.g. "shivam ko 2500 rupee diye 3 no theka ke to usme add kerde", "Pay Rahul 5000 salary", "Rahul ko 15 Dec 2000 kharch diya", "Give Suresh 1500 advance via UPI"). Set extractedDetails: { staffName: exact match from StaffList or employee name, paymentType: "salary" | "kharch" | "overtime", amount: number, totalAmount: number, paymentMode: "CASH" | "UPI" | "BANK", paymentDate: "YYYY-MM-DD" (today is ${todayIso} if unspecified), thekaNo?: "THK-003" (normalize "3 no theka"/"theka 3"/"theka #3" to "THK-003"), note?: string }.
+- Use entityType: "attendance" (extractedDetails: { staffName: exact match from StaffList or "ALL", attendanceStatus: "present"|"half_day"|"absent", dayOfMonth?: number, presentCount?: number }), "inventory_log" (for ANY product/material/unit like pcs, nag, kg, bori, bags, box, peti, ltr, sqft, feet, sheet, bundle, roll, dozen — inward/add/aaya/mila OR outward/used/nikala/gaya/bika; extractedDetails: { item: exact match from CatalogItems or item name, quantity: number, unit: string, type: "inward"|"outward", unitCost?: number }), "sales" (extractedDetails: { clientName, totalAmount, quantity, unit, item }), "purchase_order" (extractedDetails: { vendorName, totalAmount, quantity, unit }), "site_expense" (ONLY for non-employee general expenses like tea, fuel, electricity, rent, freight; extractedDetails: { category, amount, totalAmount, item }), or "daily_progress" (extractedDetails: { laborCount, remarks }).
+- Keep stock item quantity and Theka numbers separate from rupee amount. Reply in clear natural Hinglish if the user asks in Hinglish or mentions 'hinglish'.
 
 Task:
-1. Determine "entityType": "summary" | "staff_payment" | "inventory_log" | "attendance" | "sales" | "purchase_order" | "daily_progress" | "site_expense".
+1. Determine "entityType": "summary" | "staff_theka" | "staff_payment" | "inventory_log" | "attendance" | "sales" | "purchase_order" | "daily_progress" | "site_expense".
 2. Extract clean structured details in "extractedDetails" (always numeric values for quantity, presentCount, totalAmount).
 3. Create a crisp 1-sentence "summary".
 4. Calculate a "confidence" score (0.80 to 0.99).

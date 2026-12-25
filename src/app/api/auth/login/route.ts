@@ -1,11 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
-import { loadWorkspaceState, findWorkspaceByEmail } from "@/lib/db/workspace-store";
+import { loadWorkspaceState, saveWorkspaceState, findWorkspaceByEmail } from "@/lib/db/workspace-store";
 import { sql } from "@/lib/db";
 import { defaultOwnerAccount, sampleTemplateState, productTemplateState, UserAccount } from "@/lib/data/mock-db";
-import { SESSION_COOKIE_NAME, signSessionToken, verifyPassword } from "@/lib/auth";
+import { SESSION_COOKIE_NAME, hashPassword, signSessionToken, verifyPassword } from "@/lib/auth";
+import { checkRateLimit, getClientIp, isSafeSameOrigin, resetRateLimit } from "@/lib/security/validation";
 
 export async function POST(req: NextRequest) {
   try {
+    if (!isSafeSameOrigin(req)) {
+      return NextResponse.json({ success: false, error: "Forbidden cross-origin request." }, { status: 403 });
+    }
+
     const body = await req.json();
     const { username, password, workspaceId = "default", fallbackUsers } = body as {
       username: string;
@@ -14,11 +19,23 @@ export async function POST(req: NextRequest) {
       fallbackUsers?: UserAccount[];
     };
 
-    if (!username || !password) {
+    if (!username || !password || typeof username !== "string" || typeof password !== "string") {
       return NextResponse.json({ success: false, error: "Username and password are required." }, { status: 400 });
     }
 
     const cleanUsername = username.trim().toLowerCase();
+    const ip = getClientIp(req);
+    const rateKey = `login:${ip}:${cleanUsername}`;
+    const limit = checkRateLimit(rateKey, 10, 15 * 60 * 1000);
+    if (!limit.allowed) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: `Too many login attempts. Please wait ${limit.retryAfterSec} seconds and try again.`,
+        },
+        { status: 429, headers: { "Retry-After": String(limit.retryAfterSec) } }
+      );
+    }
     let resolvedWorkspaceId = workspaceId;
     let dbState = await loadWorkspaceState(workspaceId);
     const hasMatchInTarget = Boolean(
@@ -64,6 +81,16 @@ export async function POST(req: NextRequest) {
         { success: false, error: "This login has been disabled by the Owner. Contact your administrator." },
         { status: 403 }
       );
+    }
+
+    resetRateLimit(rateKey);
+
+    // Transparently upgrade legacy plaintext passwords in DB to scrypt hashes on login
+    if (sql && dbState && matched.password && !matched.password.startsWith("scrypt$")) {
+      const upgradedUsers = (dbState.users || []).map((u) =>
+        u.username.trim().toLowerCase() === cleanUsername ? { ...u, password: hashPassword(password) } : u
+      );
+      await saveWorkspaceState(resolvedWorkspaceId, { ...dbState, users: upgradedUsers }).catch(() => false);
     }
 
     const token = signSessionToken({

@@ -17,6 +17,7 @@ export interface AgentMutation {
   paymentType?: "salary" | "kharch" | "overtime";
   paymentMode?: "CASH" | "UPI" | "BANK";
   paymentDate?: string;
+  thekaNo?: string;
   attendanceStatus?: "present" | "half_day" | "absent";
 }
 
@@ -83,12 +84,12 @@ If the Owner asks to perform a Business Management Application operation, classi
 - "add_inventory" (fill itemName, quantity [positive for inward, negative for outward/used/deduct], unit, unitCost)
 - "add_sale" (fill partyName, amount, itemsSummary)
 - "add_purchase" (fill partyName, amount, itemsSummary)
-- "add_staff_payment" (when paying employee salary, advance, kharch/kharchi, or overtime; fill staffName, paymentType: "salary"|"kharch"|"overtime", amount, paymentMode: "CASH"|"UPI"|"BANK", paymentDate: "YYYY-MM-DD" if mentioned)
+- "add_staff_payment" (when paying employee salary, advance, kharch/kharchi, overtime, or a Theka payment; fill staffName, paymentType: "salary"|"kharch"|"overtime", amount, paymentMode: "CASH"|"UPI"|"BANK", paymentDate: "YYYY-MM-DD" if mentioned, thekaNo: "THK-003" if a Theka number like "3 no theka" is mentioned)
 - "add_expense" (ONLY for non-employee shop/site expenses; fill category, amount, description)
 - "mark_attendance" (fill staffName [or "ALL" for all staff], attendanceStatus: "present"|"half_day"|"absent")
 - "none" (for questions, business summaries, attendance/stock reports, or greetings; if the Owner writes in Hinglish or asks for Hinglish, reply clearly in natural Hinglish with live figures)
 
-Return JSON: { "action": "...", "itemName": "...", "quantity": 0, "unit": "...", "unitCost": 0, "partyName": "...", "amount": 0, "itemsSummary": "...", "staffName": "...", "paymentType": "salary", "paymentMode": "CASH", "paymentDate": "YYYY-MM-DD", "attendanceStatus": "present", "replyMessage": "..." }`;
+Return JSON: { "action": "...", "itemName": "...", "quantity": 0, "unit": "...", "unitCost": 0, "partyName": "...", "amount": 0, "itemsSummary": "...", "staffName": "...", "paymentType": "salary", "paymentMode": "CASH", "paymentDate": "YYYY-MM-DD", "thekaNo": "THK-003", "attendanceStatus": "present", "replyMessage": "..." }`;
 
     const ai = await generateGeminiJson<AgentResponseShape>(prompt);
     const reply = ai.replyMessage || ai.replyText || "Message processed by Dammerz WhatsApp AI Agent.";
@@ -106,6 +107,7 @@ Return JSON: { "action": "...", "itemName": "...", "quantity": 0, "unit": "...",
       paymentType: ai.paymentType,
       paymentMode: ai.paymentMode,
       paymentDate: ai.paymentDate,
+      thekaNo: ai.thekaNo,
       attendanceStatus: ai.attendanceStatus,
     };
 

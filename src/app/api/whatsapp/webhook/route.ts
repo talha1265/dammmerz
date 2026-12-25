@@ -33,6 +33,7 @@ interface OwnerWhatsAppIntent {
   paymentType?: "salary" | "kharch" | "overtime";
   paymentMode?: "CASH" | "UPI" | "BANK";
   paymentDate?: string;
+  thekaNo?: string;
   attendanceStatus?: "present" | "half_day" | "absent";
   replyText?: string;
   replyMessage?: string;
@@ -139,7 +140,7 @@ Classify "action" as ONE of:
 - "add_inventory": owner wants to add/receive stock OR deduct/issue used stock (positive quantity for inward, negative quantity for outward/used/deduct; set itemName, quantity, unit, unitCost)
 - "add_sale": owner wants to log/add a sale/bill (set partyName, amount, itemsSummary)
 - "add_purchase": owner wants to log/add a purchase (set partyName, amount, itemsSummary)
-- "add_staff_payment": owner wants to pay salary, advance, kharch/kharchi, or overtime to an employee (set staffName, paymentType: "salary"|"kharch"|"overtime", amount, paymentMode: "CASH"|"UPI"|"BANK", paymentDate: "YYYY-MM-DD" if mentioned)
+- "add_staff_payment": owner wants to pay salary, advance, kharch/kharchi, overtime, or a Theka payment to an employee (set staffName, paymentType: "salary"|"kharch"|"overtime", amount, paymentMode: "CASH"|"UPI"|"BANK", paymentDate: "YYYY-MM-DD" if mentioned, thekaNo: "THK-003" if a Theka number like "3 no theka" is mentioned)
 - "add_expense": owner wants to log a non-employee expense (set category, amount, description)
 - "mark_attendance": owner wants to mark staff present/half_day/absent (set staffName or "ALL", attendanceStatus)
 - "query_summary" or "general_command": owner is asking a question, Hinglish/English business summary, attendance summary, stock check, or greeting
@@ -293,6 +294,7 @@ Provide a crisp, friendly WhatsApp "replyText" using real numbers from Live Busi
               totalAmount: amt,
               paymentMode: pMode,
               paymentDate: pDate,
+              ...(ownerIntent.thekaNo ? { thekaNo: ownerIntent.thekaNo } : {}),
               note: text,
             },
             aiConfidence: 0.96,
@@ -393,7 +395,7 @@ Provide a crisp, friendly WhatsApp "replyText" using real numbers from Live Busi
         `Analyze this WhatsApp update from an Employee/Site Staff (${contactName}). Input: "${text}".
 CatalogItems: "${state.inventory.map((i) => i.name).filter(Boolean).slice(0, 35).join(" | ")}"
 StaffList: "${state.staff.map((s) => s.name).filter(Boolean).slice(0, 35).join(" | ")}"
-Classify entityType as "inventory_log", "attendance", "staff_payment", "daily_progress", "purchase_order", "sales", or "site_expense", extract structured details (item, quantity, unit, type, totalAmount, amount, paymentType, paymentMode, staffName, dayOfMonth, attendanceStatus), and write a 1-line summary for Owner approval.`
+Classify entityType as "inventory_log", "attendance", "staff_payment", "staff_theka", "daily_progress", "purchase_order", "sales", or "site_expense", extract structured details (item, quantity, unit, type, totalAmount, amount, paymentType, paymentMode, staffName, thekaNo, dayOfMonth, attendanceStatus), and write a 1-line summary for Owner approval.`
       );
 
       const queuedId = Math.floor(1000 + Math.random() * 9000);
