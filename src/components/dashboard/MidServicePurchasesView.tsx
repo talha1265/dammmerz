@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { memo, useDeferredValue, useEffect, useMemo, useState } from "react";
 import {
   Building2,
   ChevronDown,
@@ -20,7 +20,7 @@ import {
   Wallet,
   X,
 } from "lucide-react";
-import { MockState, UserRole } from "@/lib/data/mock-db";
+import { formatLedgerDate, MockState, UserRole } from "@/lib/data/mock-db";
 import { DashboardModalKey } from "@/components/dashboard/DashboardModals";
 import { ModernSelect } from "@/components/ui/select";
 
@@ -53,7 +53,7 @@ function formatCompact(amount: number): string {
   return `${sign}₹${Math.round(abs).toLocaleString("en-IN")}`;
 }
 
-export const MidServicePurchasesView: React.FC<MidServicePurchasesViewProps> = ({
+export const MidServicePurchasesView: React.FC<MidServicePurchasesViewProps> = memo(({
   data,
   scopedPurchases,
   userRole,
@@ -74,6 +74,7 @@ export const MidServicePurchasesView: React.FC<MidServicePurchasesViewProps> = (
 }) => {
   const [subTab, setSubTab] = useState<"orders" | "vendors" | "returns">("orders");
   const [searchQuery, setSearchQuery] = useState("");
+  const deferredSearchQuery = useDeferredValue(searchQuery);
   const [statusFilter, setStatusFilter] = useState<
     "all" | "unpaid" | "pending_delivery" | "awaiting_grn" | "settled"
   >("all");
@@ -104,7 +105,7 @@ export const MidServicePurchasesView: React.FC<MidServicePurchasesViewProps> = (
   }, [scopedPurchases, grns, totalPurchasesInr, totalCreditorsPayablesInr]);
 
   const filteredPos = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const q = deferredSearchQuery.trim().toLowerCase();
     const list = scopedPurchases.filter((po) => {
       const hasGrn = grns.some((g) => g.poNumber.toLowerCase() === po.poNumber.toLowerCase());
       if (statusFilter === "unpaid" && po.paymentStatus === "paid") return false;
@@ -137,9 +138,9 @@ export const MidServicePurchasesView: React.FC<MidServicePurchasesViewProps> = (
         return b.id - a.id;
       }
       if (sortBy === "highest") return b.totalAmount - a.totalAmount;
-      return b.id - a.id;
+      return (b.purchaseDate || "").localeCompare(a.purchaseDate || "") || b.id - a.id;
     });
-  }, [scopedPurchases, grns, statusFilter, searchQuery, sortBy]);
+  }, [scopedPurchases, grns, statusFilter, deferredSearchQuery, sortBy]);
 
   // Vendor Payables Summary grouped across POs + Master Vendor Directory
   const vendorSummaryList = useMemo(() => {
@@ -567,6 +568,11 @@ export const MidServicePurchasesView: React.FC<MidServicePurchasesViewProps> = (
                           >
                             {po.poNumber}
                           </button>
+                          {po.purchaseDate && (
+                            <span className="ml-1.5 text-[10px] font-semibold text-slate-500">
+                              • {formatLedgerDate(po.purchaseDate)}
+                            </span>
+                          )}
                           <h3 className="font-bold text-slate-950 text-sm mt-0.5">{po.vendorName}</h3>
                           <p className="text-[11px] text-slate-500">{po.siteName}</p>
                         </div>
@@ -661,6 +667,11 @@ export const MidServicePurchasesView: React.FC<MidServicePurchasesViewProps> = (
                             >
                               {po.poNumber}
                             </button>
+                            {po.purchaseDate && (
+                              <div className="text-[10px] font-semibold text-slate-500 mt-0.5">
+                                {formatLedgerDate(po.purchaseDate)}
+                              </div>
+                            )}
                             <div className="text-[11px] text-slate-500 mt-0.5">{po.siteName}</div>
                           </td>
 
@@ -1123,4 +1134,4 @@ export const MidServicePurchasesView: React.FC<MidServicePurchasesViewProps> = (
       })()}
     </div>
   );
-};
+});

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { memo, useDeferredValue, useMemo, useState } from "react";
 import {
   AlertTriangle,
   Download,
@@ -14,11 +14,21 @@ import {
   Receipt,
   RotateCcw,
   Search,
+  ShoppingCart,
   Smartphone,
   Trash2,
+  Volume2,
   Warehouse,
 } from "lucide-react";
-import { MockState, STOCK_CATEGORIES, UserRole, getBranchMeta } from "@/lib/data/mock-db";
+import { formatLedgerDate, MockState, STOCK_CATEGORIES, UserRole, getBranchMeta } from "@/lib/data/mock-db";
+import {
+  computeItemStockWorth,
+  getActiveRateBatches,
+  getIncomingStockByCategory,
+  getIncomingStockByItem,
+  getSuggestedRestockQty,
+  speakSimpleSummary,
+} from "@/lib/dashboard/purchase-stock-helpers";
 import { DashboardModalKey, DashboardViewKey } from "@/components/dashboard/DashboardModals";
 import { ModernSelect } from "@/components/ui/select";
 import { exportStockRegisterCsv } from "@/lib/csv/export";
@@ -31,6 +41,7 @@ export interface EasyStockMovementLog {
   delta: number;
   prevQty: number;
   nextQty: number;
+  date?: string;
   time: string;
 }
 
@@ -85,10 +96,12 @@ export interface EasyStockViewProps {
     minThreshold?: number;
   }) => void;
   onQuickBillProduct?: (item: MockState["inventory"][number]) => void;
+  onQuickPurchaseProduct?: (item: MockState["inventory"][number]) => void;
+  onPurchaseAllLowStock?: (items: MockState["inventory"]) => void;
   showToast: (msg: string) => void;
 }
 
-export const EasyStockView: React.FC<EasyStockViewProps> = ({
+export const EasyStockView: React.FC<EasyStockViewProps> = memo(({
   data,
   isMfgFocused,
   userRole,
@@ -110,9 +123,12 @@ export const EasyStockView: React.FC<EasyStockViewProps> = ({
   isSimpleMode,
   onQuickAddProduct,
   onQuickBillProduct,
+  onQuickPurchaseProduct,
+  onPurchaseAllLowStock,
   showToast,
 }) => {
   const [search, setSearch] = useState("");
+  const deferredSearch = useDeferredValue(search);
   const [lowOnly, setLowOnly] = useState(false);
   const [categoryFilter, setCategoryFilter] = useState("all");
   const [locationFilter, setLocationFilter] = useState<string>("all");
@@ -206,8 +222,23 @@ export const EasyStockView: React.FC<EasyStockViewProps> = ({
     [locScopedInventory]
   );
 
+  const lowStockItemsList = useMemo(
+    () => locScopedInventory.filter((i) => i.currentStock <= i.minThreshold || i.status !== "healthy"),
+    [locScopedInventory]
+  );
+
+  const incomingByItem = useMemo(
+    () => getIncomingStockByItem(data.purchases || [], data.inventory),
+    [data.purchases, data.inventory]
+  );
+
+  const incomingByCategory = useMemo(
+    () => getIncomingStockByCategory(data.purchases || [], data.inventory),
+    [data.purchases, data.inventory]
+  );
+
   const easyItems = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = deferredSearch.trim().toLowerCase();
     const list = locScopedInventory.filter((item) => {
       const matchesSearch =
         !q ||
@@ -225,10 +256,10 @@ export const EasyStockView: React.FC<EasyStockViewProps> = ({
         item.currentStock <= 0 ? 0 : item.currentStock <= item.minThreshold || item.status !== "healthy" ? 1 : 2;
       return rank(a) - rank(b);
     });
-  }, [locScopedInventory, search, categoryFilter, lowOnly]);
+  }, [locScopedInventory, deferredSearch, categoryFilter, lowOnly]);
 
   const totalWorthInr = useMemo(
-    () => locScopedInventory.reduce((acc, i) => acc + i.currentStock * i.unitCost, 0),
+    () => locScopedInventory.reduce((acc, i) => acc + computeItemStockWorth(i), 0),
     [locScopedInventory]
   );
 
@@ -578,6 +609,37 @@ export const EasyStockView: React.FC<EasyStockViewProps> = ({
           <button
             type="button"
             onClick={() => {
+              const ok = speakSimpleSummary(
+                `Kul ${locScopedInventory.length} item stock mein hain. ${lowCount} item kam ya khatam hain. Kul maal ki keemat ${totalWorthInr} rupaye hai.`
+              );
+              showToast(ok ? "Stock summary bol kar suna rahe hain..." : "Audio unavailable in this browser.");
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-indigo-200 bg-indigo-50 text-indigo-800 text-xs font-bold hover:bg-indigo-100 transition"
+          >
+            <Volume2 className="w-3.5 h-3.5" />
+            <span>Suno</span>
+          </button>
+          {lowStockItemsList.length > 0 && onPurchaseAllLowStock && (
+            <button
+              type="button"
+              onClick={() => onPurchaseAllLowStock(lowStockItemsList)}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-500 text-white text-xs font-bold hover:bg-amber-600 active:scale-95 transition shadow-xs"
+            >
+              <ShoppingCart className="w-3.5 h-3.5" />
+              <span>Restock Low ({lowStockItemsList.length})</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setModalOpen("purchase")}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 active:scale-95 transition shadow-xs"
+          >
+            <ShoppingCart className="w-3.5 h-3.5" />
+            <span>Buy Stock</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
               if (onQuickAddProduct) {
                 setShowQuickProductBar((v) => !v);
               } else {
@@ -845,7 +907,9 @@ export const EasyStockView: React.FC<EasyStockViewProps> = ({
               {easyStockLogs[0].delta > 0 ? "+" : ""}
               {easyStockLogs[0].delta} {easyStockLogs[0].unit} <b>{easyStockLogs[0].itemName}</b> ({easyStockLogs[0].prevQty} → {easyStockLogs[0].nextQty})
             </span>
-            <span className="text-[10px] text-slate-400 hidden sm:inline">• {easyStockLogs[0].time}</span>
+            <span className="text-[10px] text-slate-400 hidden sm:inline">
+              • {easyStockLogs[0].date ? `${formatLedgerDate(easyStockLogs[0].date)} ` : ""}{easyStockLogs[0].time}
+            </span>
           </div>
           <button
             type="button"
@@ -983,6 +1047,15 @@ export const EasyStockView: React.FC<EasyStockViewProps> = ({
           </div>
         </div>
 
+        <div className="flex flex-wrap items-center gap-3 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-[10.5px] font-bold text-slate-700">
+          <span className="text-slate-400 uppercase tracking-wider">Samjhein:</span>
+          <span>🟢 Maal Poora</span>
+          <span>🟡 Maal Kam (Mangao)</span>
+          <span>🔴 Khatam (0)</span>
+          <span>🔵 Order Diya (Aane Wala)</span>
+          <span>🟣 Alag-Alag Rate Lots</span>
+        </div>
+
         {/* Category Filter Strip */}
         {categoriesPresent.length > 0 && (
           <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar text-[11px]">
@@ -998,20 +1071,28 @@ export const EasyStockView: React.FC<EasyStockViewProps> = ({
             >
               All
             </button>
-            {categoriesPresent.map((cat) => (
-              <button
-                key={cat}
-                type="button"
-                onClick={() => setCategoryFilter(categoryFilter === cat ? "all" : cat)}
-                className={`px-2.5 py-1 rounded-full font-bold whitespace-nowrap shrink-0 border transition ${
-                  categoryFilter === cat
-                    ? "bg-emerald-700 text-white border-emerald-700"
-                    : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
-                }`}
-              >
-                {cat}
-              </button>
-            ))}
+            {categoriesPresent.map((cat) => {
+              const incQty = incomingByCategory.get(cat) || 0;
+              return (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => setCategoryFilter(categoryFilter === cat ? "all" : cat)}
+                  className={`px-2.5 py-1 rounded-full font-bold whitespace-nowrap shrink-0 border transition ${
+                    categoryFilter === cat
+                      ? "bg-emerald-700 text-white border-emerald-700"
+                      : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
+                  }`}
+                >
+                  {cat}
+                  {incQty > 0 && (
+                    <span className={`ml-1 text-[9.5px] font-extrabold ${categoryFilter === cat ? "text-amber-200" : "text-blue-600"}`}>
+                      +{incQty} PO
+                    </span>
+                  )}
+                </button>
+              );
+            })}
           </div>
         )}
 
@@ -1142,6 +1223,20 @@ export const EasyStockView: React.FC<EasyStockViewProps> = ({
                     </div>
                   </div>
                   <div className="flex items-center justify-between gap-1.5">
+                    {onQuickPurchaseProduct && (
+                      <button
+                        type="button"
+                        onClick={() => onQuickPurchaseProduct(item)}
+                        className={`inline-flex items-center gap-1 px-2.5 py-2 rounded-xl text-xs font-bold ${
+                          isOut || isLow
+                            ? "bg-amber-500 text-white"
+                            : "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                        }`}
+                      >
+                        <ShoppingCart className="w-3.5 h-3.5" />
+                        <span>Buy</span>
+                      </button>
+                    )}
                     {isProductAcc && onQuickBillProduct && (
                       <button
                         type="button"
@@ -1215,31 +1310,70 @@ export const EasyStockView: React.FC<EasyStockViewProps> = ({
                     <tr className={isOut ? "bg-red-50/30" : isLow ? "bg-amber-50/30" : "hover:bg-slate-50/70"}>
                       <td className="px-4 py-3">
                         <div className="font-bold text-slate-950">{item.name}</div>
-                        <div className="flex items-center gap-1.5 mt-0.5">
+                        <div className="flex items-center gap-1.5 flex-wrap mt-0.5">
                           <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">
                             {item.category}
                           </span>
                           {isOut ? (
-                            <span className="text-[10px] font-bold text-red-600">Out of Stock</span>
+                            <span className="text-[10px] font-bold text-red-600">🔴 Khatam</span>
                           ) : isLow ? (
-                            <span className="text-[10px] font-bold text-amber-700">Low (Min {item.minThreshold})</span>
+                            <span className="text-[10px] font-bold text-amber-700">🟡 Kam (Min {item.minThreshold})</span>
                           ) : null}
+                          {getActiveRateBatches(item).length > 1 && (
+                            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-purple-50 text-purple-800 border border-purple-200">
+                              {getActiveRateBatches(item).length} Alag Rate Lots
+                            </span>
+                          )}
                         </div>
+                        {getActiveRateBatches(item).length > 1 && (
+                          <div className="mt-1 space-y-0.5 text-[10px] text-slate-600">
+                            {getActiveRateBatches(item).map((bt) => (
+                              <div key={bt.id} className="font-semibold">
+                                • {bt.quantity} {item.unit} @ <b>₹{bt.unitCost.toLocaleString("en-IN")}</b>{" "}
+                                <span className="text-slate-400">({bt.date})</span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
                       </td>
                       <td className="px-4 py-3 text-slate-600">{item.warehouseName || item.siteName}</td>
                       <td className="px-4 py-3 font-extrabold text-slate-950 whitespace-nowrap">
                         <span className={isOut ? "text-red-600" : isLow ? "text-amber-700" : "text-slate-950"}>
                           {item.currentStock} {item.unit}
                         </span>
+                        {(incomingByItem.get(item.id) || 0) > 0 && (
+                          <div className="text-[10px] font-bold text-blue-600">
+                            +{incomingByItem.get(item.id)} on order
+                          </div>
+                        )}
                       </td>
                       <td className="px-4 py-3 whitespace-nowrap">
-                        <div className="font-semibold text-slate-800">₹{item.unitCost.toLocaleString("en-IN")}</div>
-                        <div className="text-[10px] text-slate-500">
-                          Worth ₹{(item.currentStock * item.unitCost).toLocaleString("en-IN")}
+                        <div className="font-semibold text-slate-800">
+                          {getActiveRateBatches(item).length > 1
+                            ? `${getActiveRateBatches(item).length} Rates`
+                            : `₹${item.unitCost.toLocaleString("en-IN")}`}
+                        </div>
+                        <div className="text-[10px] text-slate-500 font-bold">
+                          Kul ₹{computeItemStockWorth(item).toLocaleString("en-IN")}
                         </div>
                       </td>
                       <td className="px-4 py-3 text-right">
                         <div className="inline-flex items-center gap-1">
+                          {onQuickPurchaseProduct && (
+                            <button
+                              type="button"
+                              onClick={() => onQuickPurchaseProduct(item)}
+                              title={`Buy / Restock ${item.name} (+${getSuggestedRestockQty(item)} ${item.unit} suggested)`}
+                              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg font-bold transition ${
+                                isOut || isLow
+                                  ? "bg-amber-500 text-white hover:bg-amber-600"
+                                  : "bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100"
+                              }`}
+                            >
+                              <ShoppingCart className="w-3 h-3" />
+                              <span>Buy</span>
+                            </button>
+                          )}
                           {isProductAcc && onQuickBillProduct && (
                             <button
                               type="button"
@@ -1338,9 +1472,19 @@ export const EasyStockView: React.FC<EasyStockViewProps> = ({
                           In Stock
                         </span>
                       )}
+                      {(incomingByItem.get(item.id) || 0) > 0 && (
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200">
+                          +{incomingByItem.get(item.id)} on order
+                        </span>
+                      )}
                     </div>
                     <h3 className="font-extrabold text-slate-950 text-sm mt-1.5 truncate">{item.name}</h3>
-                    <p className="text-[11px] text-slate-500 truncate">{item.warehouseName || item.siteName}</p>
+                    <p className="text-[11px] text-slate-500 truncate">
+                      {item.warehouseName || item.siteName}
+                      {item.lastRestocked && (
+                        <span className="text-slate-400"> • Restocked {formatLedgerDate(item.lastRestocked)}</span>
+                      )}
+                    </p>
                   </div>
 
                   {userRole === "owner" && (
@@ -1370,20 +1514,44 @@ export const EasyStockView: React.FC<EasyStockViewProps> = ({
                 <div className="px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2">
                   <div className="flex items-baseline justify-between">
                     <div>
-                      <span className="text-[10px] font-bold uppercase text-slate-400 block">Available</span>
+                      <span className="text-[10px] font-bold uppercase text-slate-400 block">
+                        Kul Stock
+                      </span>
                       <span className={`text-xl font-black ${isOut ? "text-red-600" : isLow ? "text-amber-700" : "text-slate-950"}`}>
                         {item.currentStock} <span className="text-xs font-bold text-slate-600">{item.unit}</span>
                       </span>
                     </div>
                     <div className="text-right">
                       <span className="text-[10px] font-bold uppercase text-slate-400 block">
-                        ₹{item.unitCost.toLocaleString("en-IN")} / {item.unit}
+                        {getActiveRateBatches(item).length > 1
+                          ? `${getActiveRateBatches(item).length} Alag Rate`
+                          : `₹${item.unitCost.toLocaleString("en-IN")} / ${item.unit}`}
                       </span>
                       <span className="text-xs font-extrabold text-slate-800">
-                        Worth ₹{(item.currentStock * item.unitCost).toLocaleString("en-IN")}
+                        Kul ₹{computeItemStockWorth(item).toLocaleString("en-IN")}
                       </span>
                     </div>
                   </div>
+                  {getActiveRateBatches(item).length > 1 && (
+                    <div className="pt-1.5 border-t border-slate-200/80 space-y-1 text-[10.5px]">
+                      {getActiveRateBatches(item).map((bt) => (
+                        <div
+                          key={bt.id}
+                          className="flex items-center justify-between px-2 py-1 rounded-lg bg-white border border-purple-200/70"
+                        >
+                          <span className="font-bold text-slate-800">
+                            {bt.quantity} {item.unit} @ ₹{bt.unitCost.toLocaleString("en-IN")}
+                            <span className="text-slate-400 font-normal ml-1">
+                              ({bt.date === "Purana Stock" ? "Purana Stock" : formatLedgerDate(bt.date)})
+                            </span>
+                          </span>
+                          <span className="font-extrabold text-purple-800 tabular-nums">
+                            ₹{Math.round(bt.quantity * bt.unitCost).toLocaleString("en-IN")}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                   <div className="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden">
                     <div
                       style={{ width: `${barPct}%` }}
@@ -1463,6 +1631,20 @@ export const EasyStockView: React.FC<EasyStockViewProps> = ({
                     >
                       {isMfgFocused ? "- Out" : "- Sold"}
                     </button>
+                    {onQuickPurchaseProduct && (
+                      <button
+                        type="button"
+                        onClick={() => onQuickPurchaseProduct(item)}
+                        className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl font-bold active:scale-95 transition shrink-0 ${
+                          isOut || isLow
+                            ? "bg-amber-500 text-white hover:bg-amber-600"
+                            : "bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100"
+                        }`}
+                      >
+                        <ShoppingCart className="w-3 h-3" />
+                        <span>Buy</span>
+                      </button>
+                    )}
                     {isProductAcc && onQuickBillProduct && (
                       <button
                         type="button"
@@ -1482,4 +1664,4 @@ export const EasyStockView: React.FC<EasyStockViewProps> = ({
       )}
     </div>
   );
-};
+});

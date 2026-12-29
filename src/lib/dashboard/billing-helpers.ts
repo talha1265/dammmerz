@@ -5,6 +5,7 @@ import {
   getSaleCollectibleDue,
   getShopSaleCreditDue,
 } from "@/lib/data/mock-db";
+import { computeItemStockWorth } from "@/lib/dashboard/purchase-stock-helpers";
 
 export interface BillPaymentLedgerRow {
   id: number;
@@ -302,7 +303,7 @@ export function computeBranchMetrics(
   const estimatedInputTaxGstInr = Math.round(totalPurchasesInr * (18 / 118));
   const netGstPayableInr = Math.max(0, totalSalesGstInr - estimatedInputTaxGstInr);
   const grossProfitInr = totalSalesInr - totalPurchasesInr - totalExpensesInr;
-  const totalInventoryValuationInr = scoped.inventory.reduce((acc, i) => acc + i.currentStock * i.unitCost, 0);
+  const totalInventoryValuationInr = scoped.inventory.reduce((acc, i) => acc + computeItemStockWorth(i), 0);
   const totalDebtorsReceivablesInr = scoped.sales.reduce((acc, s) => acc + getSaleCollectibleDue(s), 0);
   const totalPosCreditReceivablesInr = (scoped.shopSales || []).reduce(
     (acc, b) => acc + getShopSaleCreditDue(b),

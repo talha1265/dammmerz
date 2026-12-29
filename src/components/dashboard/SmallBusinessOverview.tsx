@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { memo, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowRight,
@@ -69,7 +69,7 @@ export interface SmallBusinessOverviewProps {
   showToast: (msg: string) => void;
 }
 
-export const SmallBusinessOverview: React.FC<SmallBusinessOverviewProps> = ({
+export const SmallBusinessOverview: React.FC<SmallBusinessOverviewProps> = memo(({
   data,
   userRole,
   isMfgFocused,
@@ -1318,4 +1318,4 @@ export const SmallBusinessOverview: React.FC<SmallBusinessOverviewProps> = ({
       </div>
     </div>
   );
-};
+});

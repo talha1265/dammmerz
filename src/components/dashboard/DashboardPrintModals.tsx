@@ -2,7 +2,13 @@
 
 import React, { useState } from "react";
 import { Building2, Mic, Printer, Send, Smartphone, X } from "lucide-react";
-import { MockState, buildStaffPaymentLedger, buildStaffThekaTracker } from "@/lib/data/mock-db";
+import {
+  MockState,
+  buildStaffPaymentLedger,
+  buildStaffThekaTracker,
+  formatLedgerDate,
+} from "@/lib/data/mock-db";
+import { getEffectivePurchaseLines } from "@/lib/dashboard/purchase-stock-helpers";
 import { StaffAttendanceSummary } from "@/components/dashboard/MidAttendanceView";
 import {
   buildBillPaymentLedger,
@@ -624,7 +630,15 @@ export const DashboardPrintModals: React.FC<DashboardPrintModalsProps> = ({
                 </div>
                 <div className="text-right">
                   <p className="font-mono font-bold text-sm text-slate-900">PO: {selectedPoForBill.poNumber}</p>
-                  <p className="text-slate-500 mt-0.5">Date: {new Date().toLocaleDateString("en-IN")}</p>
+                  <p className="text-slate-600 font-semibold mt-0.5">
+                    Order Date:{" "}
+                    {selectedPoForBill.purchaseDate
+                      ? formatLedgerDate(selectedPoForBill.purchaseDate)
+                      : formatLedgerDate(new Date().toISOString().split("T")[0])}
+                  </p>
+                  {selectedPoForBill.category && (
+                    <p className="text-[11px] text-slate-500 mt-0.5">Category: {selectedPoForBill.category}</p>
+                  )}
                   <p className="text-slate-700 mt-1">
                     Delivery: <b>{selectedPoForBill.deliveryStatus.toUpperCase()}</b>
                   </p>
@@ -644,27 +658,84 @@ export const DashboardPrintModals: React.FC<DashboardPrintModalsProps> = ({
                 </div>
               </div>
 
-              <div className="py-4 border-b border-slate-200 overflow-x-auto">
-                <table className="w-full text-left min-w-[320px]">
-                  <thead className="border-b border-slate-200 text-slate-500 uppercase font-semibold">
-                    <tr>
-                      <th className="py-2">Item Description</th>
-                      <th className="py-2 text-right">Order Value (INR)</th>
-                      <th className="py-2 text-right">Payment Status</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <tr>
-                      <td className="py-3 font-semibold text-slate-900">{selectedPoForBill.itemsSummary}</td>
-                      <td className="py-3 text-right font-bold text-slate-950">
-                        ₹{selectedPoForBill.totalAmount.toLocaleString("en-IN")}
-                      </td>
-                      <td className="py-3 text-right">
-                        <span className="capitalize font-semibold text-blue-700">{selectedPoForBill.paymentStatus}</span>
-                      </td>
-                    </tr>
-                  </tbody>
-                </table>
+              <div className="py-4 border-b border-slate-200 overflow-x-auto space-y-3">
+                {(() => {
+                  const poLines = getEffectivePurchaseLines(selectedPoForBill, data.inventory);
+                  const paid =
+                    selectedPoForBill.paymentStatus === "paid"
+                      ? selectedPoForBill.totalAmount
+                      : Math.min(selectedPoForBill.totalAmount, selectedPoForBill.paidAmount || 0);
+                  const due = Math.max(0, selectedPoForBill.totalAmount - paid);
+                  return (
+                    <>
+                      <table className="w-full text-left min-w-[320px]">
+                        <thead className="border-b border-slate-200 text-slate-500 uppercase font-semibold">
+                          <tr>
+                            <th className="py-2">Item / Description</th>
+                            <th className="py-2 text-right">Qty</th>
+                            <th className="py-2 text-right">Rate (₹)</th>
+                            <th className="py-2 text-right">Amount (INR)</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {poLines.length > 0 ? (
+                            poLines.map((line, idx) => {
+                              const lineTotal =
+                                line.quantity > 0 && line.unitCost > 0
+                                  ? Math.round(line.quantity * line.unitCost)
+                                  : selectedPoForBill.totalAmount;
+                              return (
+                                <tr key={`${line.name}-${idx}`}>
+                                  <td className="py-2.5 font-semibold text-slate-900">
+                                    {line.name}
+                                    {line.category && (
+                                      <span className="ml-1.5 text-[10px] font-medium text-slate-500">
+                                        ({line.category})
+                                      </span>
+                                    )}
+                                  </td>
+                                  <td className="py-2.5 text-right text-slate-700">
+                                    {line.quantity > 0 ? `${line.quantity} ${line.unit || ""}` : "—"}
+                                  </td>
+                                  <td className="py-2.5 text-right text-slate-700">
+                                    {line.unitCost > 0 ? `₹${line.unitCost.toLocaleString("en-IN")}` : "—"}
+                                  </td>
+                                  <td className="py-2.5 text-right font-bold text-slate-950">
+                                    ₹{lineTotal.toLocaleString("en-IN")}
+                                  </td>
+                                </tr>
+                              );
+                            })
+                          ) : (
+                            <tr>
+                              <td className="py-3 font-semibold text-slate-900" colSpan={3}>
+                                {selectedPoForBill.itemsSummary}
+                              </td>
+                              <td className="py-3 text-right font-bold text-slate-950">
+                                ₹{selectedPoForBill.totalAmount.toLocaleString("en-IN")}
+                              </td>
+                            </tr>
+                          )}
+                        </tbody>
+                      </table>
+                      <div className="flex flex-wrap justify-between items-center gap-2 pt-2 border-t border-slate-200 text-xs">
+                        <div className="text-slate-600">
+                          Payment: <b className="uppercase text-blue-700">{selectedPoForBill.paymentStatus.replace("_", " ")}</b>
+                          {selectedPoForBill.lastPaymentDate && (
+                            <span className="ml-2 text-slate-500">
+                              (Last Paid: {formatLedgerDate(selectedPoForBill.lastPaymentDate)})
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-4 font-bold tabular-nums">
+                          <span>Total: ₹{selectedPoForBill.totalAmount.toLocaleString("en-IN")}</span>
+                          <span className="text-emerald-700">Paid: ₹{paid.toLocaleString("en-IN")}</span>
+                          {due > 0 && <span className="text-red-700">Balance Due: ₹{due.toLocaleString("en-IN")}</span>}
+                        </div>
+                      </div>
+                    </>
+                  );
+                })()}
               </div>
 
               <div className="pt-6 flex justify-between items-end text-slate-500">

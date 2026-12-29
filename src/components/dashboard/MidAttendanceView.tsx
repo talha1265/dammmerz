@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { memo, useEffect, useMemo, useState } from "react";
 import {
   Calendar,
   CheckCircle2,
@@ -283,7 +283,7 @@ const MonthRatioBar: React.FC<MonthRatioBarProps> = ({ present, half, absent, da
   );
 };
 
-export const MidAttendanceView: React.FC<MidAttendanceViewProps> = ({
+export const MidAttendanceView: React.FC<MidAttendanceViewProps> = memo(({
   staffList,
   isProductAcc,
   userRole,
@@ -2150,4 +2150,4 @@ export const MidAttendanceView: React.FC<MidAttendanceViewProps> = ({
       })()}
     </div>
   );
-};
+});

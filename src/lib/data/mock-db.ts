@@ -190,6 +190,25 @@ export interface BillPaymentEntry {
   note?: string;
 }
 
+export interface StockRateBatch {
+  id: number;
+  date: string;
+  quantity: number;
+  unitCost: number;
+  poNumber?: string;
+  vendorName?: string;
+}
+
+export interface PurchaseLineItem {
+  inventoryItemId: number;
+  name: string;
+  category: string;
+  quantity: number;
+  unit: string;
+  unitCost: number;
+  rateAction?: "separate_batch" | "update_rate" | "new_product";
+}
+
 export interface SaleCollectibleFields {
   totalAmount: number;
   paidAmount?: number;
@@ -248,6 +267,8 @@ export interface MockState {
     currentStock: number;
     minThreshold: number;
     unitCost: number;
+    rateBatches?: StockRateBatch[];
+    lastRestocked?: string;
     status: "healthy" | "low_stock" | "critical";
   }>;
   staff: Array<{
@@ -347,11 +368,23 @@ export interface MockState {
     siteId: number;
     siteName: string;
     poNumber: string;
+    purchaseDate?: string;
+    category?: string;
     vendorName: string;
     vendorGstin: string;
     itemsSummary: string;
+    lineItems?: PurchaseLineItem[];
     totalAmount: number;
     paidAmount?: number;
+    lastPaymentDate?: string;
+    paymentHistory?: Array<{
+      id: string;
+      date: string;
+      amount: number;
+      mode: "UPI" | "CASH" | "BANK";
+      note?: string;
+    }>;
+    updateUnitCost?: boolean;
     restockItemId?: number;
     restockQuantity?: number;
     restocked?: boolean;

@@ -573,10 +573,13 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
   const [retQty, setRetQty] = React.useState("");
   const [retRefund, setRetRefund] = React.useState("");
   const [retReason, setRetReason] = React.useState("Damaged / Excess Return");
+  const [retDate, setRetDate] = React.useState(() => new Date().toISOString().split("T")[0]);
 
   // Partial Supplier Payment local modal state
   const [supPoId, setSupPoId] = React.useState("");
   const [supPayAmt, setSupPayAmt] = React.useState("");
+  const [supPayDate, setSupPayDate] = React.useState(() => new Date().toISOString().split("T")[0]);
+  const [supPayMode, setSupPayMode] = React.useState<"UPI" | "CASH" | "BANK">("UPI");
 
   // Multi-item POS, Sale & Order Cart + Purchase Restock + Customer Udhar Collection
   type ModalCartLine = BillCartLine;
@@ -687,6 +690,11 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
         const rem = Math.max(0, target.totalAmount - (target.paidAmount || 0));
         setSupPayAmt(String(rem));
       }
+      setSupPayDate(new Date().toISOString().split("T")[0]);
+      setSupPayMode("UPI");
+    }
+    if (modalOpen === "stock_return") {
+      setRetDate(new Date().toISOString().split("T")[0]);
     }
     if (modalOpen === "pos_bill") {
       setPosCart([]);
@@ -848,7 +856,7 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
       unit: targetItem.unit,
       refundAmount: refund,
       reason: retReason.trim() || "Material Return",
-      date: new Date().toISOString().split("T")[0],
+      date: retDate || new Date().toISOString().split("T")[0],
     };
     updateStateAndPersist((prev) => ({
       ...prev,
@@ -894,6 +902,14 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
     const prevPaid = targetPo.paidAmount || 0;
     const nextPaid = Math.min(targetPo.totalAmount, prevPaid + payAmt);
     const fullyPaid = nextPaid >= targetPo.totalAmount;
+    const payDate = supPayDate || new Date().toISOString().split("T")[0];
+    const payEntry = {
+      id: `po-pay-${Date.now()}`,
+      date: payDate,
+      amount: payAmt,
+      mode: supPayMode,
+      note: fullyPaid ? "Final supplier settlement" : "Partial supplier payment",
+    };
     updateStateAndPersist((prev) => ({
       ...prev,
       purchases: prev.purchases.map((po) =>
@@ -901,6 +917,8 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
           ? {
             ...po,
             paidAmount: nextPaid,
+            lastPaymentDate: payDate,
+            paymentHistory: [...(po.paymentHistory || []), payEntry],
             paymentStatus: (fullyPaid ? "paid" : "advance_paid") as "paid" | "pending" | "advance_paid",
           }
           : po
@@ -1788,12 +1806,12 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                     type="button"
                     onClick={() => setSaleForm({ ...saleForm, paymentStatus: opt.key })}
                     className={`py-2 px-2 rounded-lg text-[11px] font-bold transition ${saleForm.paymentStatus === opt.key
-                        ? opt.key === "paid"
-                          ? "bg-emerald-600 text-white shadow-sm"
-                          : opt.key === "partial"
-                            ? "bg-amber-500 text-white shadow-sm"
-                            : "bg-slate-900 text-white shadow-sm"
-                        : "text-slate-600 hover:bg-white/70"
+                      ? opt.key === "paid"
+                        ? "bg-emerald-600 text-white shadow-sm"
+                        : opt.key === "partial"
+                          ? "bg-amber-500 text-white shadow-sm"
+                          : "bg-slate-900 text-white shadow-sm"
+                      : "text-slate-600 hover:bg-white/70"
                       }`}
                   >
                     {opt.label}
@@ -2039,8 +2057,8 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
         </div>
       )}
 
-      {/* Add Purchase Order Modal */}
-      {modalOpen === "purchase" && (() => {
+      {/* Add Purchase Order Modal moved to dedicated PurchaseStockModal component */}
+      {false && (() => {
         const isProductAcc = data.businessProfile?.accountType === "product_based";
         return (
           <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-sm crm-modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4">
@@ -2366,10 +2384,10 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                     type="button"
                     onClick={() => setStaffStep(stepNum)}
                     className={`py-1.5 px-2 rounded-xl border transition text-center cursor-pointer ${staffStep === stepNum
-                        ? "bg-slate-900 text-white border-slate-900"
-                        : staffStep > stepNum
-                          ? "bg-emerald-50 text-emerald-800 border-emerald-200"
-                          : "bg-slate-50 text-slate-500 border-slate-200"
+                      ? "bg-slate-900 text-white border-slate-900"
+                      : staffStep > stepNum
+                        ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+                        : "bg-slate-50 text-slate-500 border-slate-200"
                       }`}
                   >
                     {stepLbl}
@@ -2519,8 +2537,8 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                                 })
                               }
                               className={`py-1.5 px-2 rounded-lg transition cursor-pointer ${staffForm.salaryType === "daily_wage"
-                                  ? "bg-slate-900 text-white shadow-2xs"
-                                  : "text-slate-600 hover:bg-slate-50"
+                                ? "bg-slate-900 text-white shadow-2xs"
+                                : "text-slate-600 hover:bg-slate-50"
                                 }`}
                             >
                               Daily (Dihadi)
@@ -2536,8 +2554,8 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                                 })
                               }
                               className={`py-1.5 px-2 rounded-lg transition cursor-pointer ${staffForm.salaryType === "monthly"
-                                  ? "bg-slate-900 text-white shadow-2xs"
-                                  : "text-slate-600 hover:bg-slate-50"
+                                ? "bg-slate-900 text-white shadow-2xs"
+                                : "text-slate-600 hover:bg-slate-50"
                                 }`}
                             >
                               Monthly (Mahina)
@@ -2554,8 +2572,8 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                                 })
                               }
                               className={`py-1.5 px-2 rounded-lg transition cursor-pointer ${staffForm.salaryType === "theka"
-                                  ? "bg-indigo-600 text-white shadow-2xs"
-                                  : "text-indigo-700 hover:bg-indigo-50"
+                                ? "bg-indigo-600 text-white shadow-2xs"
+                                : "text-indigo-700 hover:bg-indigo-50"
                                 }`}
                             >
                               Theka (Custom ₹)
@@ -3369,10 +3387,10 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                           type="button"
                           onClick={() => setShopForm({ ...shopForm, branchType: opt.value })}
                           className={`p-2.5 rounded-xl border text-left transition ${active
-                              ? opt.isManufacturing
-                                ? "border-indigo-600 bg-indigo-600 text-white shadow-xs"
-                                : "border-emerald-700 bg-emerald-700 text-white shadow-xs"
-                              : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                            ? opt.isManufacturing
+                              ? "border-indigo-600 bg-indigo-600 text-white shadow-xs"
+                              : "border-emerald-700 bg-emerald-700 text-white shadow-xs"
+                            : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
                             }`}
                         >
                           <div className="font-bold text-[11px] leading-tight">{opt.shortLabel}</div>
@@ -3482,8 +3500,8 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                   <button
                     type="submit"
                     className={`px-4 py-2 rounded-xl text-white font-semibold shadow-sm ${selectedBranchMeta.isManufacturing
-                        ? "bg-indigo-600 hover:bg-indigo-700"
-                        : "bg-slate-900 hover:bg-slate-800"
+                      ? "bg-indigo-600 hover:bg-indigo-700"
+                      : "bg-slate-900 hover:bg-slate-800"
                       }`}
                   >
                     {shopForm.editingId ? "Update" : "Save"} {selectedBranchMeta.shortLabel}
@@ -3952,8 +3970,8 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                     })
                   }
                   className={`py-2 px-2 rounded-lg text-[11px] font-bold transition ${posForm.paymentMode !== "CREDIT" && posForm.paymentMode !== "PARTIAL"
-                      ? "bg-emerald-600 text-white shadow-sm"
-                      : "text-slate-600 hover:bg-white/70"
+                    ? "bg-emerald-600 text-white shadow-sm"
+                    : "text-slate-600 hover:bg-white/70"
                     }`}
                 >
                   Full Paid
@@ -3962,8 +3980,8 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                   type="button"
                   onClick={() => setPosForm({ ...posForm, paymentMode: "PARTIAL" })}
                   className={`py-2 px-2 rounded-lg text-[11px] font-bold transition ${posForm.paymentMode === "PARTIAL"
-                      ? "bg-amber-500 text-white shadow-sm"
-                      : "text-slate-600 hover:bg-white/70"
+                    ? "bg-amber-500 text-white shadow-sm"
+                    : "text-slate-600 hover:bg-white/70"
                     }`}
                 >
                   {isSimpleMode ? "Partial (Jama+Udhar)" : "Partial Paid"}
@@ -3972,8 +3990,8 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                   type="button"
                   onClick={() => setPosForm({ ...posForm, paymentMode: "CREDIT" })}
                   className={`py-2 px-2 rounded-lg text-[11px] font-bold transition ${posForm.paymentMode === "CREDIT"
-                      ? "bg-slate-900 text-white shadow-sm"
-                      : "text-slate-600 hover:bg-white/70"
+                    ? "bg-slate-900 text-white shadow-sm"
+                    : "text-slate-600 hover:bg-white/70"
                     }`}
                 >
                   {isSimpleMode ? "Full Udhar" : "Full Credit"}
@@ -5067,8 +5085,8 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                       type="button"
                       onClick={() => setProfileDraft({ ...profileDraft, businessSubType: "retail_wholesale" })}
                       className={`p-3 rounded-xl border text-left transition ${profileDraft.businessSubType !== "manufacturing"
-                          ? "border-emerald-700 bg-emerald-700 text-white"
-                          : "border-slate-200 text-slate-700 hover:bg-slate-50"
+                        ? "border-emerald-700 bg-emerald-700 text-white"
+                        : "border-slate-200 text-slate-700 hover:bg-slate-50"
                         }`}
                     >
                       <div className="font-bold">Retail / Wholesale Shop</div>
@@ -5078,8 +5096,8 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                       type="button"
                       onClick={() => setProfileDraft({ ...profileDraft, businessSubType: "manufacturing" })}
                       className={`p-3 rounded-xl border text-left transition ${profileDraft.businessSubType === "manufacturing"
-                          ? "border-indigo-700 bg-indigo-700 text-white"
-                          : "border-slate-200 text-slate-700 hover:bg-slate-50"
+                        ? "border-indigo-700 bg-indigo-700 text-white"
+                        : "border-slate-200 text-slate-700 hover:bg-slate-50"
                         }`}
                     >
                       <div className="font-bold">Manufacturing / Factory</div>
@@ -5618,8 +5636,8 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                       type="button"
                       onClick={() => setExpCategory(cat)}
                       className={`px-2.5 py-1.5 rounded-lg border font-semibold transition ${expCategory === cat
-                          ? "bg-rose-600 text-white border-rose-600"
-                          : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
+                        ? "bg-rose-600 text-white border-rose-600"
+                        : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
                         }`}
                     >
                       {cat}
@@ -5904,8 +5922,8 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                   type="button"
                   onClick={() => setRetType("sales_return")}
                   className={`p-2.5 rounded-xl border text-left font-bold transition ${retType === "sales_return"
-                      ? "bg-emerald-600 text-white border-emerald-600"
-                      : "bg-slate-50 text-slate-700 border-slate-200"
+                    ? "bg-emerald-600 text-white border-emerald-600"
+                    : "bg-slate-50 text-slate-700 border-slate-200"
                     }`}
                 >
                   <div>Customer Return</div>
@@ -5915,8 +5933,8 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                   type="button"
                   onClick={() => setRetType("purchase_return")}
                   className={`p-2.5 rounded-xl border text-left font-bold transition ${retType === "purchase_return"
-                      ? "bg-amber-600 text-white border-amber-600"
-                      : "bg-slate-50 text-slate-700 border-slate-200"
+                    ? "bg-amber-600 text-white border-amber-600"
+                    : "bg-slate-50 text-slate-700 border-slate-200"
                     }`}
                 >
                   <div>Return to Supplier</div>
@@ -5982,7 +6000,17 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                   />
                 </div>
               </div>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Return Date *</label>
+                  <input
+                    type="date"
+                    required
+                    value={retDate}
+                    onChange={(e) => setRetDate(e.target.value)}
+                    className="w-full px-3 py-2.5 rounded-xl border border-slate-200 font-semibold"
+                  />
+                </div>
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">Refund / Adjustment (₹)</label>
                   <input
@@ -6123,6 +6151,31 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                   onChange={(e) => setSupPayAmt(e.target.value)}
                   className="w-full px-3 py-2.5 rounded-xl border border-slate-200 font-bold text-slate-950"
                 />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Payment Date *</label>
+                  <input
+                    type="date"
+                    required
+                    value={supPayDate}
+                    onChange={(e) => setSupPayDate(e.target.value)}
+                    className="w-full px-3 py-2.5 rounded-xl border border-slate-200 font-semibold"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Payment Mode *</label>
+                  <ModernSelect
+                    value={supPayMode}
+                    onChange={(e) => setSupPayMode(e.target.value as "UPI" | "CASH" | "BANK")}
+                    className="w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-white font-semibold"
+                  >
+                    <option value="UPI">UPI / GPay / PhonePe</option>
+                    <option value="CASH">Cash (Nagad)</option>
+                    <option value="BANK">Bank Transfer / NEFT</option>
+                  </ModernSelect>
+                </div>
               </div>
 
               <div className="pt-2 flex justify-end gap-2">
@@ -6569,8 +6622,8 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
             >
               <span
                 className={`relative flex flex-col items-center justify-center gap-1 w-full max-w-[58px] h-[54px] rounded-[24px] text-[10px] leading-none transition-all active:scale-95 ${isActive
-                    ? "bg-[#0B1220] text-white font-bold shadow-[0_6px_16px_rgba(11,18,32,0.28)]"
-                    : "text-slate-500 font-semibold hover:text-slate-900"
+                  ? "bg-[#0B1220] text-white font-bold shadow-[0_6px_16px_rgba(11,18,32,0.28)]"
+                  : "text-slate-500 font-semibold hover:text-slate-900"
                   }`}
               >
                 {tab.icon}

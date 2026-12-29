@@ -49,6 +49,7 @@ textarea {
 .no-scrollbar::-webkit-scrollbar {
   display: none;
 }
+
 .no-scrollbar {
   -ms-overflow-style: none;
   scrollbar-width: none;
@@ -59,6 +60,7 @@ textarea {
     opacity: 0;
     transform: translateY(18px);
   }
+
   to {
     opacity: 1;
     transform: translateY(0);
@@ -94,6 +96,7 @@ textarea {
     opacity: 0;
     transform: translateY(8px);
   }
+
   to {
     opacity: 1;
     transform: translateY(0);
@@ -105,10 +108,12 @@ textarea {
     opacity: 0;
     transform: scale(0.86) translateY(8px);
   }
+
   70% {
     opacity: 1;
     transform: scale(1.03) translateY(0);
   }
+
   100% {
     opacity: 1;
     transform: scale(1) translateY(0);
@@ -119,6 +124,7 @@ textarea {
   0% {
     stroke-dashoffset: 48;
   }
+
   100% {
     stroke-dashoffset: 0;
   }
@@ -129,6 +135,7 @@ textarea {
     transform: scale(0.85);
     opacity: 0.75;
   }
+
   100% {
     transform: scale(1.75);
     opacity: 0;
@@ -194,7 +201,7 @@ select optgroup {
     -webkit-backdrop-filter: blur(4px);
   }
 
-  .crm-modal-backdrop > div {
+  .crm-modal-backdrop>div {
     position: relative;
     border-radius: 1.75rem 1.75rem 0 0 !important;
     max-height: 92dvh !important;
@@ -207,7 +214,7 @@ select optgroup {
     animation: crmSheetUp 0.26s cubic-bezier(0.16, 1, 0.3, 1) both;
   }
 
-  .crm-modal-backdrop > div::before {
+  .crm-modal-backdrop>div::before {
     content: "";
     display: block;
     width: 38px;
@@ -236,7 +243,7 @@ select optgroup {
     margin: 10mm;
   }
 
-  body.crm-printing-dpr > :not(#crm-dpr-print-portal) {
+  body.crm-printing-dpr> :not(#crm-dpr-print-portal) {
     display: none !important;
   }
 

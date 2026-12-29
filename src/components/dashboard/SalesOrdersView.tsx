@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { memo, useDeferredValue, useMemo, useState } from "react";
 import {
   CheckCircle2,
   ClipboardList,
@@ -69,7 +69,7 @@ const formatWaDigits = (raw?: string) => {
   return digits.length === 10 ? `91${digits}` : digits;
 };
 
-export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
+export const SalesOrdersView: React.FC<SalesOrdersViewProps> = memo(({
   data,
   isSimpleMode,
   isProductBased,
@@ -104,6 +104,7 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
   const [posSearch, setPosSearch] = useState("");
   const [customerSearch, setCustomerSearch] = useState("");
   const [allBillsSearch, setAllBillsSearch] = useState("");
+  const deferredBillsSearch = useDeferredValue(allBillsSearch);
   const [allBillsStatusFilter, setAllBillsStatusFilter] = useState<"all" | "paid" | "partial" | "udhar" | "pending">("all");
   const [allBillsTypeFilter, setAllBillsTypeFilter] = useState<"all" | "pos" | "invoice">("all");
   const [allBillsFromDate, setAllBillsFromDate] = useState("");
@@ -120,7 +121,7 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
   );
 
   const filteredUnifiedBills = useMemo(() => {
-    const q = allBillsSearch.trim().toLowerCase();
+    const q = deferredBillsSearch.trim().toLowerCase();
     return unifiedBills.filter((b) => {
       if (allBillsTypeFilter !== "all" && b.kind !== allBillsTypeFilter) return false;
       if (allBillsStatusFilter === "pending" && b.due <= 0) return false;
@@ -142,7 +143,7 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
         b.branch.toLowerCase().includes(q)
       );
     });
-  }, [unifiedBills, allBillsSearch, allBillsTypeFilter, allBillsStatusFilter, allBillsFromDate, allBillsToDate]);
+  }, [unifiedBills, deferredBillsSearch, allBillsTypeFilter, allBillsStatusFilter, allBillsFromDate, allBillsToDate]);
 
   const customerKhataList = useMemo(() => {
     const map = new Map<
@@ -2125,4 +2126,4 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = ({
       )}
     </div>
   );
-};
+});

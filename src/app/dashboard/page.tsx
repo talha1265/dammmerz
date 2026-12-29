@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useState, useEffect, useRef, Suspense } from "react";
+import React, { useState, useEffect, useRef, useMemo, useCallback, Suspense } from "react";
+import dynamic from "next/dynamic";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import {
@@ -61,7 +62,9 @@ import { MetaAdGenerationResult } from "@/lib/agents/meta-ads";
 import type { AgenticCopilotPlan, AgenticActionItem } from "@/app/api/ai/agentic-copilot/route";
 import { ModernSelect } from "@/components/ui/select";
 import { SUBSCRIPTION_PLANS } from "@/lib/payu/plans";
-import { PayuBillingModal } from "@/components/dashboard/PayuBillingModal";
+const PayuBillingModal = dynamic(() =>
+  import("@/components/dashboard/PayuBillingModal").then((m) => m.PayuBillingModal)
+, { ssr: false });
 import { applyApprovalToState, computeStockStatus } from "@/lib/crm/approvals";
 import {
   exportDayBookCsv,
@@ -73,14 +76,35 @@ import {
   exportStaffPayrollCsv,
   exportStockRegisterCsv,
 } from "@/lib/csv/export";
-import {
-  DashboardModals,
+import type {
   DashboardModalKey,
   DashboardViewKey,
   StaffOnboardingSubmitOpts,
 } from "@/components/dashboard/DashboardModals";
-import { SalesOrdersView } from "@/components/dashboard/SalesOrdersView";
-import { BillEditModal, SelectedBillForEdit } from "@/components/dashboard/BillEditModal";
+import type { SelectedBillForEdit } from "@/components/dashboard/BillEditModal";
+import type { PurchaseCreatePayload, PurchasePrefillData } from "@/components/dashboard/PurchaseStockModal";
+
+const DashboardModals = dynamic(() =>
+  import("@/components/dashboard/DashboardModals").then((m) => m.DashboardModals)
+, { ssr: false });
+const SalesOrdersView = dynamic(() =>
+  import("@/components/dashboard/SalesOrdersView").then((m) => m.SalesOrdersView)
+, { ssr: false });
+const BillEditModal = dynamic(() =>
+  import("@/components/dashboard/BillEditModal").then((m) => m.BillEditModal)
+, { ssr: false });
+const PurchaseStockModal = dynamic(() =>
+  import("@/components/dashboard/PurchaseStockModal").then((m) => m.PurchaseStockModal)
+, { ssr: false });
+const SmallBusinessPurchasesView = dynamic(() =>
+  import("@/components/dashboard/SmallBusinessPurchasesView").then((m) => m.SmallBusinessPurchasesView)
+, { ssr: false });
+import {
+  applyPurchaseRestock,
+  deductStockWithBatches,
+  getSuggestedRestockQty,
+  reversePurchaseRestock,
+} from "@/lib/dashboard/purchase-stock-helpers";
 import {
   appendBillPaymentToSale,
   appendBillPaymentToShopSale,
@@ -88,29 +112,73 @@ import {
   filterBranchScopedState,
   restoreInventoryStock,
 } from "@/lib/dashboard/billing-helpers";
-import { EasyStockView, EasyStockMovementLog, EasyStockEditPayload } from "@/components/dashboard/EasyStockView";
-import { SmallBusinessOverview } from "@/components/dashboard/SmallBusinessOverview";
-import { ServiceMidOverview } from "@/components/dashboard/ServiceMidOverview";
-import { MidAttendanceView } from "@/components/dashboard/MidAttendanceView";
-import { MidServiceProjectsView, SiteEditPatch } from "@/components/dashboard/MidServiceProjectsView";
-import { MidServiceDprView, DprEditPatch } from "@/components/dashboard/MidServiceDprView";
-import { MidServiceInventoryView } from "@/components/dashboard/MidServiceInventoryView";
-import { MidServiceSalesView } from "@/components/dashboard/MidServiceSalesView";
-import { MidServicePurchasesView } from "@/components/dashboard/MidServicePurchasesView";
-import { MidServiceTendersView, TenderUpdatePatch } from "@/components/dashboard/MidServiceTendersView";
-import { MidServiceSuppliersView, VendorUpdatePatch } from "@/components/dashboard/MidServiceSuppliersView";
-import { MidServiceReportsView } from "@/components/dashboard/MidServiceReportsView";
-import { SimpleAndProductReportsView } from "@/components/dashboard/SimpleAndProductReportsView";
-import { DashboardAnalyticsCharts } from "@/components/dashboard/DashboardAnalyticsCharts";
-import { WhatsAppAgentView } from "@/components/dashboard/WhatsAppAgentView";
-import { AiGrowthAgentsView } from "@/components/dashboard/AiGrowthAgentsView";
-import { DashboardPrintModals } from "@/components/dashboard/DashboardPrintModals";
-import {
-  TeamLoginsView,
-  SiteAiChatView,
+import type { EasyStockMovementLog, EasyStockEditPayload } from "@/components/dashboard/EasyStockView";
+import type { SiteEditPatch } from "@/components/dashboard/MidServiceProjectsView";
+import type { DprEditPatch } from "@/components/dashboard/MidServiceDprView";
+import type { TenderUpdatePatch } from "@/components/dashboard/MidServiceTendersView";
+import type { VendorUpdatePatch } from "@/components/dashboard/MidServiceSuppliersView";
+import type {
   StaffOnboardingUpdatePatch,
   UserAccountUpdatePatch,
 } from "@/components/dashboard/TeamLoginsAndChatView";
+
+const EasyStockView = dynamic(() =>
+  import("@/components/dashboard/EasyStockView").then((m) => m.EasyStockView)
+, { ssr: false });
+const SmallBusinessOverview = dynamic(() =>
+  import("@/components/dashboard/SmallBusinessOverview").then((m) => m.SmallBusinessOverview)
+, { ssr: false });
+const ServiceMidOverview = dynamic(() =>
+  import("@/components/dashboard/ServiceMidOverview").then((m) => m.ServiceMidOverview)
+, { ssr: false });
+const MidAttendanceView = dynamic(() =>
+  import("@/components/dashboard/MidAttendanceView").then((m) => m.MidAttendanceView)
+, { ssr: false });
+const MidServiceProjectsView = dynamic(() =>
+  import("@/components/dashboard/MidServiceProjectsView").then((m) => m.MidServiceProjectsView)
+, { ssr: false });
+const MidServiceDprView = dynamic(() =>
+  import("@/components/dashboard/MidServiceDprView").then((m) => m.MidServiceDprView)
+, { ssr: false });
+const MidServiceInventoryView = dynamic(() =>
+  import("@/components/dashboard/MidServiceInventoryView").then((m) => m.MidServiceInventoryView)
+, { ssr: false });
+const MidServiceSalesView = dynamic(() =>
+  import("@/components/dashboard/MidServiceSalesView").then((m) => m.MidServiceSalesView)
+, { ssr: false });
+const MidServicePurchasesView = dynamic(() =>
+  import("@/components/dashboard/MidServicePurchasesView").then((m) => m.MidServicePurchasesView)
+, { ssr: false });
+const MidServiceTendersView = dynamic(() =>
+  import("@/components/dashboard/MidServiceTendersView").then((m) => m.MidServiceTendersView)
+, { ssr: false });
+const MidServiceSuppliersView = dynamic(() =>
+  import("@/components/dashboard/MidServiceSuppliersView").then((m) => m.MidServiceSuppliersView)
+, { ssr: false });
+const MidServiceReportsView = dynamic(() =>
+  import("@/components/dashboard/MidServiceReportsView").then((m) => m.MidServiceReportsView)
+, { ssr: false });
+const SimpleAndProductReportsView = dynamic(() =>
+  import("@/components/dashboard/SimpleAndProductReportsView").then((m) => m.SimpleAndProductReportsView)
+, { ssr: false });
+const DashboardAnalyticsCharts = dynamic(() =>
+  import("@/components/dashboard/DashboardAnalyticsCharts").then((m) => m.DashboardAnalyticsCharts)
+, { ssr: false });
+const WhatsAppAgentView = dynamic(() =>
+  import("@/components/dashboard/WhatsAppAgentView").then((m) => m.WhatsAppAgentView)
+, { ssr: false });
+const AiGrowthAgentsView = dynamic(() =>
+  import("@/components/dashboard/AiGrowthAgentsView").then((m) => m.AiGrowthAgentsView)
+, { ssr: false });
+const DashboardPrintModals = dynamic(() =>
+  import("@/components/dashboard/DashboardPrintModals").then((m) => m.DashboardPrintModals)
+, { ssr: false });
+const TeamLoginsView = dynamic(() =>
+  import("@/components/dashboard/TeamLoginsAndChatView").then((m) => m.TeamLoginsView)
+, { ssr: false });
+const SiteAiChatView = dynamic(() =>
+  import("@/components/dashboard/TeamLoginsAndChatView").then((m) => m.SiteAiChatView)
+, { ssr: false });
 
 function DashboardContent() {
   const searchParams = useSearchParams();
@@ -295,27 +363,64 @@ function DashboardContent() {
     };
   }, []);
 
-  const updateStateAndPersist = (updater: (prev: MockState) => MockState, overrideWorkspaceId?: string) => {
-    const activeWs = overrideWorkspaceId || workspaceId || "default";
-    const next = updater(dataRef.current);
-    dataRef.current = next;
-    setData(next);
-    try {
-      localStorage.setItem("dammerz_crm_state", JSON.stringify(next));
-      if (next.businessProfile) {
-        localStorage.setItem("dammerz_business_profile", JSON.stringify(next.businessProfile));
-      }
-    } catch (e) {
-      console.error("Failed to persist state", e);
+  const dbSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingDbSyncRef = useRef<{ workspaceId: string; stateJson: string } | null>(null);
+
+  const flushPendingDbSync = useCallback((useKeepalive = false) => {
+    if (dbSyncTimerRef.current) {
+      clearTimeout(dbSyncTimerRef.current);
+      dbSyncTimerRef.current = null;
     }
-    // Multi-device PostgreSQL sync outside React state updater (StrictMode safe)
+    const pending = pendingDbSyncRef.current;
+    if (!pending) return;
+    pendingDbSyncRef.current = null;
     fetch("/api/crm/state", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       credentials: "include",
-      body: JSON.stringify({ workspaceId: activeWs, state: next }),
+      ...(useKeepalive ? { keepalive: true } : {}),
+      body: `{"workspaceId":${JSON.stringify(pending.workspaceId)},"state":${pending.stateJson}}`,
     }).catch((err) => console.warn("Background DB sync skipped:", err));
-  };
+  }, []);
+
+  useEffect(() => {
+    const handleFlush = () => flushPendingDbSync(true);
+    window.addEventListener("pagehide", handleFlush);
+    window.addEventListener("beforeunload", handleFlush);
+    return () => {
+      window.removeEventListener("pagehide", handleFlush);
+      window.removeEventListener("beforeunload", handleFlush);
+      flushPendingDbSync(true);
+    };
+  }, [flushPendingDbSync]);
+
+  const updateStateAndPersist = useCallback(
+    (updater: (prev: MockState) => MockState, overrideWorkspaceId?: string) => {
+      const activeWs = overrideWorkspaceId || workspaceId || "default";
+      if (pendingDbSyncRef.current && pendingDbSyncRef.current.workspaceId !== activeWs) {
+        flushPendingDbSync(false);
+      }
+      const next = updater(dataRef.current);
+      dataRef.current = next;
+      setData(next);
+      const serialized = JSON.stringify(next);
+      try {
+        localStorage.setItem("dammerz_crm_state", serialized);
+        if (next.businessProfile) {
+          localStorage.setItem("dammerz_business_profile", JSON.stringify(next.businessProfile));
+        }
+      } catch (e) {
+        console.error("Failed to persist state", e);
+      }
+      // Debounced multi-device PostgreSQL sync: coalesces rapid edits (+1/+1/typing) into one network write
+      pendingDbSyncRef.current = { workspaceId: activeWs, stateJson: serialized };
+      if (dbSyncTimerRef.current) clearTimeout(dbSyncTimerRef.current);
+      dbSyncTimerRef.current = setTimeout(() => {
+        flushPendingDbSync(false);
+      }, 450);
+    },
+    [workspaceId, flushPendingDbSync]
+  );
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -669,6 +774,7 @@ function DashboardContent() {
   // Invoice Bill & PO Bill Viewer State
   const [selectedInvoiceForBill, setSelectedInvoiceForBill] = useState<MockState["sales"][0] | null>(null);
   const [selectedBillForEdit, setSelectedBillForEdit] = useState<SelectedBillForEdit>(null);
+  const [purchasePrefill, setPurchasePrefill] = useState<PurchasePrefillData | null>(null);
   const [selectedPoForBill, setSelectedPoForBill] = useState<MockState["purchases"][0] | null>(null);
   const [selectedStaffForPayslip, setSelectedStaffForPayslip] = useState<MockState["staff"][0] | null>(null);
   const [staffAdvOpenId, setStaffAdvOpenId] = useState<number | null>(null);
@@ -2500,11 +2606,14 @@ function DashboardContent() {
     const actualDelta = nextQty - prevQty;
     const nextStatus: "healthy" | "low_stock" | "critical" =
       nextQty === 0 ? "critical" : nextQty <= targetItem.minThreshold ? "low_stock" : "healthy";
+    const todayIso = new Date().toISOString().split("T")[0];
     updateStateAndPersist((prev) => ({
       ...prev,
-      inventory: prev.inventory.map((item) =>
-        item.id === itemId ? { ...item, currentStock: nextQty, status: nextStatus } : item
-      ),
+      inventory: prev.inventory.map((item) => {
+        if (item.id !== itemId) return item;
+        if (delta < 0) return deductStockWithBatches(item, Math.abs(delta));
+        return { ...item, currentStock: nextQty, lastRestocked: todayIso, status: nextStatus };
+      }),
     }));
     if (actualDelta !== 0) {
       setEasyStockLogs((prevLogs) => [
@@ -2516,6 +2625,7 @@ function DashboardContent() {
           delta: actualDelta,
           prevQty,
           nextQty,
+          date: todayIso,
           time: new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" }),
         },
         ...prevLogs.slice(0, 7),
@@ -2821,12 +2931,21 @@ function DashboardContent() {
       showToast("Only the Owner can delete purchase orders.");
       return;
     }
-    if (!confirm(`Delete purchase order "${poNumber}"?`)) return;
+    const targetPo = dataRef.current.purchases.find((p) => p.id === poId);
+    const willReverse = Boolean(targetPo?.restocked);
+    if (
+      !confirm(
+        `Delete purchase order "${poNumber}"?${willReverse ? " Added stock quantities will be reversed from Stock Management." : ""}`
+      )
+    ) {
+      return;
+    }
     updateStateAndPersist((prev) => ({
       ...prev,
       purchases: prev.purchases.filter((p) => p.id !== poId),
+      inventory: targetPo && willReverse ? reversePurchaseRestock(prev.inventory, targetPo) : prev.inventory,
     }));
-    showToast(`Deleted ${poNumber}.`);
+    showToast(`Deleted ${poNumber}${willReverse ? " & reversed stock" : ""}.`);
   };
 
   const handleDeleteExpense = (expId: number) => {
@@ -3091,12 +3210,7 @@ function DashboardContent() {
           ? prev.inventory.map((item) => {
             const qtyOut = deductMap.get(item.id);
             if (!qtyOut) return item;
-            const nextQty = Math.max(0, item.currentStock - qtyOut);
-            return {
-              ...item,
-              currentStock: nextQty,
-              status: computeStockStatus(nextQty, item.minThreshold),
-            };
+            return deductStockWithBatches(item, qtyOut);
           })
           : prev.inventory,
     }));
@@ -3127,6 +3241,82 @@ function DashboardContent() {
         ? `${invNo}: Paid ₹${(newSale.paidAmount || 0).toLocaleString("en-IN")} · Credit ₹${creditLeft.toLocaleString("en-IN")}`
         : `${invNo} (₹${newSale.totalAmount.toLocaleString("en-IN")}) created`
     );
+  };
+
+  const handleSubmitPurchaseCart = (payload: PurchaseCreatePayload) => {
+    const isProduct = data.businessProfile?.accountType === "product_based";
+    const rawSiteStr = String(payload.siteId || "");
+    const isWhPo = rawSiteStr.startsWith("wh:");
+    const sId = isWhPo
+      ? Number(rawSiteStr.slice(3)) || data.warehouses?.[0]?.id || 1
+      : Number(rawSiteStr) ||
+        (isProduct ? data.shops?.[0]?.id || data.warehouses?.[0]?.id : data.sites[0]?.id) ||
+        1;
+    const targetLoc = isWhPo
+      ? (data.warehouses || []).find((w) => w.id === sId)
+      : isProduct
+        ? (data.shops || []).find((s) => s.id === sId) || (data.warehouses || []).find((w) => w.id === sId)
+        : data.sites.find((s) => s.id === sId);
+
+    const restockNow = payload.deliveryStatus === "delivered" && payload.lineItems.length > 0;
+    const firstLine = payload.lineItems[0];
+    const newPurchase = {
+      id: Date.now(),
+      siteId: sId,
+      siteName: targetLoc?.name || (isProduct ? "Main Shop / Godown" : "Main Site"),
+      poNumber: payload.poNumber,
+      purchaseDate: payload.purchaseDate,
+      category: payload.category,
+      vendorName: payload.vendorName,
+      vendorGstin: payload.vendorGstin,
+      itemsSummary: payload.itemsSummary,
+      lineItems: payload.lineItems.length > 0 ? payload.lineItems : undefined,
+      totalAmount: payload.totalAmount,
+      paidAmount: payload.paidAmount,
+      updateUnitCost: payload.updateUnitCost,
+      paymentStatus: payload.paymentStatus,
+      deliveryStatus: payload.deliveryStatus,
+      restockItemId: firstLine?.inventoryItemId,
+      restockQuantity: firstLine?.quantity,
+      restocked: restockNow,
+    };
+
+    let createdLogs: EasyStockMovementLog[] = [];
+    let addedUnits = 0;
+    updateStateAndPersist((prev) => {
+      if (restockNow) {
+        const res = applyPurchaseRestock(prev.inventory, payload.lineItems, {
+          updateUnitCost: payload.updateUnitCost,
+          purchaseDate: payload.purchaseDate,
+          poNumber: payload.poNumber,
+          vendorName: payload.vendorName,
+        });
+        createdLogs = res.movementLogs;
+        addedUnits = res.totalUnitsAdded;
+        return {
+          ...prev,
+          purchases: [newPurchase, ...prev.purchases],
+          inventory: res.nextInventory,
+        };
+      }
+      return {
+        ...prev,
+        purchases: [newPurchase, ...prev.purchases],
+      };
+    });
+
+    if (createdLogs.length > 0) {
+      setEasyStockLogs((prevLogs) => [...createdLogs, ...prevLogs].slice(0, 12));
+    }
+    setPurchasePrefill(null);
+    setModalOpen("none");
+    if (restockNow && addedUnits > 0) {
+      showToast(`${newPurchase.poNumber} saved & +${addedUnits} units added to Stock Management!`);
+      triggerMotionConfirm("saved", "PURCHASE & STOCK UPDATED", `${newPurchase.poNumber} • +${addedUnits} units added`);
+    } else {
+      showToast(`${newPurchase.poNumber} saved (pending delivery — stock will add when received).`);
+      triggerMotionConfirm("saved", "PURCHASE ORDER SAVED", `${newPurchase.poNumber} • ₹${payload.totalAmount.toLocaleString("en-IN")}`);
+    }
   };
 
   const handleCreatePurchase = (
@@ -4559,12 +4749,7 @@ function DashboardContent() {
           ? prev.inventory.map((item) => {
             const qtyOut = deductMap.get(item.id);
             if (!qtyOut) return item;
-            const nextQty = Math.max(0, item.currentStock - qtyOut);
-            return {
-              ...item,
-              currentStock: nextQty,
-              status: computeStockStatus(nextQty, item.minThreshold),
-            };
+            return deductStockWithBatches(item, qtyOut);
           })
           : prev.inventory;
 
@@ -4692,12 +4877,7 @@ function DashboardContent() {
           ? prev.inventory.map((item) => {
             const qtyOut = deductMap.get(item.id);
             if (!qtyOut) return item;
-            const nextQty = Math.max(0, item.currentStock - qtyOut);
-            return {
-              ...item,
-              currentStock: nextQty,
-              status: computeStockStatus(nextQty, item.minThreshold),
-            };
+            return deductStockWithBatches(item, qtyOut);
           })
           : prev.inventory;
 
@@ -4806,38 +4986,59 @@ function DashboardContent() {
     nextDeliveryStatus: "ordered" | "in_transit" | "delivered"
   ) => {
     const targetPo = dataRef.current.purchases.find((p) => p.id === poId);
+    const hasMulti = Boolean(targetPo?.lineItems && targetPo.lineItems.length > 0);
+    const hasLegacy = Boolean(targetPo?.restockItemId && (targetPo?.restockQuantity || 0) > 0);
     const shouldRestock = Boolean(
-      nextDeliveryStatus === "delivered" &&
-      targetPo?.restockItemId &&
-      (targetPo?.restockQuantity || 0) > 0 &&
-      !targetPo?.restocked
+      nextDeliveryStatus === "delivered" && !targetPo?.restocked && (hasMulti || hasLegacy)
     );
-    updateStateAndPersist((prev) => ({
-      ...prev,
-      purchases: prev.purchases.map((p) =>
-        p.id === poId
-          ? {
-            ...p,
-            deliveryStatus: nextDeliveryStatus,
-            restocked: shouldRestock ? true : p.restocked,
-          }
-          : p
-      ),
-      inventory:
-        shouldRestock && targetPo?.restockItemId && targetPo?.restockQuantity
-          ? prev.inventory.map((item) => {
-            if (item.id !== targetPo.restockItemId) return item;
-            const nextQty = item.currentStock + (targetPo.restockQuantity || 0);
-            return {
-              ...item,
-              currentStock: nextQty,
-              status: computeStockStatus(nextQty, item.minThreshold),
-            };
-          })
-          : prev.inventory,
-    }));
-    if (shouldRestock && targetPo?.restockQuantity) {
-      showToast(`PO ${targetPo.poNumber} delivered & +${targetPo.restockQuantity} added to stock!`);
+    let createdLogs: EasyStockMovementLog[] = [];
+    let addedUnits = 0;
+
+    updateStateAndPersist((prev) => {
+      let nextInv = prev.inventory;
+      if (shouldRestock && targetPo) {
+        const lines = hasMulti
+          ? targetPo.lineItems!
+          : [
+              {
+                inventoryItemId: targetPo.restockItemId!,
+                name: targetPo.itemsSummary,
+                category: targetPo.category || "General Store",
+                quantity: targetPo.restockQuantity!,
+                unit: prev.inventory.find((i) => i.id === targetPo.restockItemId)?.unit || "Units",
+                unitCost: prev.inventory.find((i) => i.id === targetPo.restockItemId)?.unitCost || 0,
+              },
+            ];
+        const res = applyPurchaseRestock(prev.inventory, lines, {
+          updateUnitCost: targetPo.updateUnitCost,
+          purchaseDate: targetPo.purchaseDate,
+          poNumber: targetPo.poNumber,
+          vendorName: targetPo.vendorName,
+        });
+        nextInv = res.nextInventory;
+        createdLogs = res.movementLogs;
+        addedUnits = res.totalUnitsAdded;
+      }
+      return {
+        ...prev,
+        purchases: prev.purchases.map((p) =>
+          p.id === poId
+            ? {
+                ...p,
+                deliveryStatus: nextDeliveryStatus,
+                restocked: shouldRestock ? true : p.restocked,
+              }
+            : p
+        ),
+        inventory: nextInv,
+      };
+    });
+
+    if (createdLogs.length > 0) {
+      setEasyStockLogs((prevLogs) => [...createdLogs, ...prevLogs].slice(0, 12));
+    }
+    if (shouldRestock && addedUnits > 0 && targetPo) {
+      showToast(`PO ${targetPo.poNumber} received & +${addedUnits} units added to Stock Management!`);
     } else {
       showToast(`Purchase Order marked ${nextDeliveryStatus.replace("_", " ")}.`);
     }
@@ -4926,44 +5127,60 @@ function DashboardContent() {
     );
   };
 
-  // Filtered Inventory (by Site, Shop/Branch & Warehouse/Godown)
-  const filteredInventory = data.inventory.filter((i) => {
-    if (data.businessProfile?.accountType === "product_based") {
-      if (selectedShopFilter !== "all") {
-        const targetShop =
-          (data.shops || []).find((s) => s.id === selectedShopFilter) ||
-          (data.warehouses || []).find((w) => w.id === selectedShopFilter);
-        const matchesShop =
-          i.siteId === selectedShopFilter ||
-          (targetShop ? i.siteName === targetShop.name || i.warehouseName === targetShop.name : false);
-        if (!matchesShop) return false;
+  // Filtered Inventory (by Site, Shop/Branch & Warehouse/Godown) — memoized to avoid full re-filter on unrelated state changes
+  const filteredInventory = useMemo(() => {
+    return data.inventory.filter((i) => {
+      if (data.businessProfile?.accountType === "product_based") {
+        if (selectedShopFilter !== "all") {
+          const targetShop =
+            (data.shops || []).find((s) => s.id === selectedShopFilter) ||
+            (data.warehouses || []).find((w) => w.id === selectedShopFilter);
+          const matchesShop =
+            i.siteId === selectedShopFilter ||
+            (targetShop ? i.siteName === targetShop.name || i.warehouseName === targetShop.name : false);
+          if (!matchesShop) return false;
+        }
+      } else if (selectedSiteFilter !== "all" && i.siteId !== selectedSiteFilter) {
+        return false;
       }
-    } else if (selectedSiteFilter !== "all" && i.siteId !== selectedSiteFilter) {
-      return false;
-    }
-    if (selectedWarehouseFilter !== "all") {
-      const targetWh = (data.warehouses || []).find((w) => w.id === selectedWarehouseFilter);
-      const matchesWhId = i.warehouseId === selectedWarehouseFilter;
-      const matchesWhName = targetWh
-        ? i.warehouseName === targetWh.name || i.siteName === targetWh.name
-        : false;
-      if (!matchesWhId && !matchesWhName) return false;
-    }
-    return true;
-  });
+      if (selectedWarehouseFilter !== "all") {
+        const targetWh = (data.warehouses || []).find((w) => w.id === selectedWarehouseFilter);
+        const matchesWhId = i.warehouseId === selectedWarehouseFilter;
+        const matchesWhName = targetWh
+          ? i.warehouseName === targetWh.name || i.siteName === targetWh.name
+          : false;
+        if (!matchesWhId && !matchesWhName) return false;
+      }
+      return true;
+    });
+  }, [
+    data.inventory,
+    data.businessProfile?.accountType,
+    data.shops,
+    data.warehouses,
+    selectedShopFilter,
+    selectedSiteFilter,
+    selectedWarehouseFilter,
+  ]);
 
   // Location Scoping for BOTH Product Branches & Service Sites when Header Filter is picked
-  const activeProductBranch =
-    data.businessProfile?.accountType === "product_based" && selectedShopFilter !== "all"
-      ? (data.shops || []).find((s) => s.id === selectedShopFilter) ||
-      (data.warehouses || []).find((w) => w.id === selectedShopFilter) ||
-      null
-      : null;
+  const activeProductBranch = useMemo(
+    () =>
+      data.businessProfile?.accountType === "product_based" && selectedShopFilter !== "all"
+        ? (data.shops || []).find((s) => s.id === selectedShopFilter) ||
+          (data.warehouses || []).find((w) => w.id === selectedShopFilter) ||
+          null
+        : null,
+    [data.businessProfile?.accountType, data.shops, data.warehouses, selectedShopFilter]
+  );
 
-  const activeServiceSite =
-    data.businessProfile?.accountType !== "product_based" && selectedSiteFilter !== "all"
-      ? data.sites.find((s) => s.id === selectedSiteFilter) || null
-      : null;
+  const activeServiceSite = useMemo(
+    () =>
+      data.businessProfile?.accountType !== "product_based" && selectedSiteFilter !== "all"
+        ? data.sites.find((s) => s.id === selectedSiteFilter) || null
+        : null,
+    [data.businessProfile?.accountType, data.sites, selectedSiteFilter]
+  );
 
   const activeLocationLabel = activeProductBranch?.name || activeServiceSite?.name || null;
   const clearActiveLocationFilter = () => {
@@ -4971,14 +5188,18 @@ function DashboardContent() {
     else setSelectedSiteFilter("all");
   };
 
-  const branchScopedData = filterBranchScopedState(
-    data,
-    filteredInventory,
-    activeProductBranch,
-    activeServiceSite
+  const branchScopedData = useMemo(
+    () =>
+      filterBranchScopedState(
+        data,
+        filteredInventory,
+        activeProductBranch,
+        activeServiceSite
+      ),
+    [data, filteredInventory, activeProductBranch, activeServiceSite]
   );
 
-  // Metrics
+  // Metrics (memoized so typing/chatting never recomputes ledger sums unnecessarily)
   const {
     pendingApprovalsCount,
     totalSalesInr,
@@ -4993,7 +5214,7 @@ function DashboardContent() {
     totalDebtorsReceivablesInr,
     totalCreditorsPayablesInr,
     totalTdsDeductedInr,
-  } = computeBranchMetrics(branchScopedData, data);
+  } = useMemo(() => computeBranchMetrics(branchScopedData, data), [branchScopedData, data]);
 
   if (!isLoaded) {
     return (
@@ -8074,6 +8295,35 @@ function DashboardContent() {
                   }));
                   setModalOpen("pos_bill");
                 }}
+                onQuickPurchaseProduct={(item) => {
+                  setPurchasePrefill({
+                    category: item.category,
+                    items: [
+                      {
+                        inventoryItemId: item.id,
+                        name: item.name,
+                        category: item.category || "General Store",
+                        quantity: getSuggestedRestockQty(item),
+                        unit: item.unit,
+                        unitCost: item.unitCost,
+                      },
+                    ],
+                  });
+                  setModalOpen("purchase");
+                }}
+                onPurchaseAllLowStock={(items) => {
+                  setPurchasePrefill({
+                    items: items.map((i) => ({
+                      inventoryItemId: i.id,
+                      name: i.name,
+                      category: i.category || "General Store",
+                      quantity: getSuggestedRestockQty(i),
+                      unit: i.unit,
+                      unitCost: i.unitCost,
+                    })),
+                  });
+                  setModalOpen("purchase");
+                }}
                 showToast={showToast}
               />
             )}
@@ -10652,392 +10902,28 @@ function DashboardContent() {
             )}
 
             {activeView === "purchases" && (isSimpleMode || data.businessProfile?.accountType === "product_based") && (
-              <div className="space-y-6 max-w-7xl mx-auto">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div>
-                    <h1 className="text-xl sm:text-2xl font-extrabold text-slate-950">
-                      {isSimpleMode ? "Purchases & Supplier Payables (Maal Kharid / Dena Hai)" : "Purchases & Vendor Purchase Orders"}
-                    </h1>
-                    <p className="text-xs text-slate-500 mt-1">
-                      {isSimpleMode
-                        ? "Track supplier purchases, inward delivery status, and pending supplier payments (Dena Hai)."
-                        : data.businessProfile?.accountType === "product_based"
-                          ? "Create supplier purchase orders to restock your shops, godowns, and wholesale inventory."
-                          : "Manage material procurement, vendor GSTIN, and on-site delivery tracking."}
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      onClick={exportPurchasesCSV}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-slate-200 text-slate-800 text-xs font-semibold shadow-xs hover:bg-slate-50 transition"
-                    >
-                      <Download className="w-3.5 h-3.5 text-blue-600" />
-                      <span>Export CSV</span>
-                    </button>
-                    {totalCreditorsPayablesInr > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSelectedPoForPayId(null);
-                          setModalOpen("supplier_payment");
-                        }}
-                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold hover:bg-emerald-100 transition"
-                      >
-                        <Wallet className="w-3.5 h-3.5 text-emerald-600" />
-                        <span>{isSimpleMode ? "Pay Supplier (Jama)" : "Record Part Payment"}</span>
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => setModalOpen("stock_return")}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-slate-200 text-slate-800 text-xs font-semibold shadow-xs hover:bg-slate-50 transition"
-                    >
-                      <RotateCcw className="w-3.5 h-3.5 text-rose-600" />
-                      <span>{isSimpleMode ? "Return (Wapsi)" : "Supplier Return"}</span>
-                    </button>
-                    <button
-                      onClick={() => setModalOpen("purchase")}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold shadow-sm hover:bg-slate-800 transition"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      <span>{isSimpleMode ? "+ Add Purchase" : "Create Purchase Order"}</span>
-                    </button>
-                  </div>
-                </div>
-
-                {/* Supplier Payables Strip */}
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
-                  <div className="bg-white p-3.5 sm:p-4 rounded-2xl border border-slate-200 shadow-xs">
-                    <span className="text-[11px] font-semibold text-slate-500">Total Purchases</span>
-                    <p className="text-base sm:text-xl font-extrabold text-slate-950 mt-0.5 truncate">
-                      ₹{totalPurchasesInr.toLocaleString("en-IN")}
-                    </p>
-                  </div>
-                  <div className="bg-emerald-50/70 p-3.5 sm:p-4 rounded-2xl border border-emerald-200 shadow-xs">
-                    <span className="text-[11px] font-semibold text-emerald-800">Paid to Suppliers</span>
-                    <p className="text-base sm:text-xl font-extrabold text-emerald-700 mt-0.5 truncate">
-                      ₹{Math.max(0, totalPurchasesInr - totalCreditorsPayablesInr).toLocaleString("en-IN")}
-                    </p>
-                  </div>
-                  <div className="bg-red-50/70 p-3.5 sm:p-4 rounded-2xl border border-red-200 shadow-xs">
-                    <span className="text-[11px] font-semibold text-red-900">
-                      {isSimpleMode ? "Pending Payable (Dena Hai)" : "Pending Payable"}
-                    </span>
-                    <p className="text-base sm:text-xl font-extrabold text-red-700 mt-0.5 truncate">
-                      ₹{totalCreditorsPayablesInr.toLocaleString("en-IN")}
-                    </p>
-                  </div>
-                </div>
-
-                {branchScopedData.purchases.length === 0 ? (
-                  <div className="bg-white rounded-2xl border border-dashed border-slate-200 p-12 text-center">
-                    <ShoppingCart className="w-10 h-10 text-slate-400 mx-auto mb-3" />
-                    <h3 className="font-bold text-slate-900 text-base">No Purchase Orders Created</h3>
-                    <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
-                      {data.businessProfile?.accountType === "product_based"
-                        ? "Create supplier purchase orders to restock your shops, godowns, and wholesale inventory."
-                        : "Create purchase orders for steel rebars, cement, concrete, and construction equipment."}
-                    </p>
-                    <button
-                      onClick={() => setModalOpen("purchase")}
-                      className="mt-4 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
-                    >
-                      + Create New PO
-                    </button>
-                  </div>
-                ) : (
-                  <>
-                    {/* Mobile Purchase Order Cards */}
-                    <div className="md:hidden space-y-3">
-                      {branchScopedData.purchases.map((po) => {
-                        const matchedGrn = (data.goodsReceiptNotes || []).find(
-                          (g) => g.poNumber.toLowerCase() === po.poNumber.toLowerCase()
-                        );
-                        return (
-                          <div key={po.id} className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs space-y-3">
-                            <div className="flex items-start justify-between gap-2">
-                              <div className="min-w-0">
-                                <div className="flex items-center gap-1.5 flex-wrap">
-                                  <span className="font-mono font-bold text-slate-900 text-xs">{po.poNumber}</span>
-                                  <span
-                                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold capitalize ${po.deliveryStatus === "delivered"
-                                      ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                                      : po.deliveryStatus === "in_transit"
-                                        ? "bg-amber-50 text-amber-800 border border-amber-200"
-                                        : "bg-blue-50 text-blue-700 border border-blue-200"
-                                      }`}
-                                  >
-                                    {po.deliveryStatus.replace("_", " ")}
-                                  </span>
-                                </div>
-                                <h4 className="font-extrabold text-slate-950 text-sm mt-1 truncate">{po.vendorName}</h4>
-                                <p className="text-[11px] text-slate-500">{po.siteName}</p>
-                              </div>
-                              <div className="text-right shrink-0">
-                                <p className="text-base font-extrabold text-slate-950 tabular-nums">
-                                  ₹{po.totalAmount.toLocaleString("en-IN")}
-                                </p>
-                                {po.paymentStatus === "paid" ? (
-                                  <span className="text-[10px] font-bold text-emerald-700">Paid ✓</span>
-                                ) : (
-                                  <span className="text-[10px] font-bold text-amber-700">
-                                    Due ₹{Math.max(0, po.totalAmount - (po.paidAmount || 0)).toLocaleString("en-IN")}
-                                  </span>
-                                )}
-                              </div>
-                            </div>
-                            <p className="text-[11px] text-slate-700 bg-slate-50 px-3 py-2 rounded-xl border border-slate-100">
-                              {po.itemsSummary}
-                            </p>
-                            <div className="flex flex-wrap gap-1.5 text-[11px] font-bold">
-                              {po.deliveryStatus === "ordered" && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleUpdatePurchaseDelivery(po.id, "in_transit")}
-                                  className="px-2.5 py-2 rounded-xl bg-amber-50 text-amber-800 border border-amber-200"
-                                >
-                                  In Transit
-                                </button>
-                              )}
-                              {po.deliveryStatus !== "delivered" && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleUpdatePurchaseDelivery(po.id, "delivered")}
-                                  className="px-2.5 py-2 rounded-xl bg-blue-600 text-white"
-                                >
-                                  Mark Delivered
-                                </button>
-                              )}
-                              {!isSimpleMode && !matchedGrn && (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setGrnForm((prev) => ({
-                                      ...prev,
-                                      poNumber: po.poNumber,
-                                      vendorName: po.vendorName,
-                                      destination: po.siteName,
-                                      itemName: po.itemsSummary,
-                                      qcStatus: "passed",
-                                    }));
-                                    setModalOpen("grn");
-                                  }}
-                                  className="px-2.5 py-2 rounded-xl bg-indigo-50 text-indigo-800 border border-indigo-200"
-                                >
-                                  + Log GRN
-                                </button>
-                              )}
-                              {po.paymentStatus !== "paid" && (
-                                <>
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setSelectedPoForPayId(po.id);
-                                      setModalOpen("supplier_payment");
-                                    }}
-                                    className="px-2.5 py-2 rounded-xl bg-amber-50 text-amber-800 border border-amber-200"
-                                  >
-                                    {isSimpleMode ? "Part Pay" : "Pay Installment"}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleMarkPurchasePaid(po.id)}
-                                    className="px-2.5 py-2 rounded-xl bg-emerald-600 text-white"
-                                  >
-                                    Mark Paid
-                                  </button>
-                                </>
-                              )}
-                              <button
-                                type="button"
-                                onClick={() => setSelectedPoForBill(po)}
-                                className="px-2.5 py-2 rounded-xl bg-slate-100 text-slate-800 border border-slate-200 inline-flex items-center gap-1 ml-auto"
-                              >
-                                <FileText className="w-3.5 h-3.5" />
-                                <span>Slip</span>
-                              </button>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                    {/* Desktop Purchases Table */}
-                    <div className="hidden md:block bg-white rounded-2xl border border-slate-200 overflow-x-auto shadow-sm">
-                      <table className="w-full text-left text-xs">
-                        <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase tracking-wider font-semibold">
-                          <tr>
-                            <th className="px-5 py-3.5">PO Number</th>
-                            <th className="px-5 py-3.5">Vendor Name</th>
-                            <th className="px-5 py-3.5">Items Summary</th>
-                            <th className="px-5 py-3.5">
-                              {data.businessProfile?.accountType === "product_based" ? "Shop / Godown" : "Site"}
-                            </th>
-                            <th className="px-5 py-3.5">Total Amount</th>
-                            <th className="px-5 py-3.5">Delivery Status</th>
-                            <th className="px-5 py-3.5 text-right">Actions</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-100 text-slate-700">
-                          {branchScopedData.purchases.map((po) => {
-                            const matchedGrn = (data.goodsReceiptNotes || []).find(
-                              (g) => g.poNumber.toLowerCase() === po.poNumber.toLowerCase()
-                            );
-                            return (
-                              <tr key={po.id} className="hover:bg-slate-50/70 transition">
-                                <td className="px-5 py-4 font-mono font-bold text-slate-900">{po.poNumber}</td>
-                                <td className="px-5 py-4 font-bold text-slate-950">{po.vendorName}</td>
-                                <td className="px-5 py-4 text-slate-600">{po.itemsSummary}</td>
-                                <td className="px-5 py-4">{po.siteName}</td>
-                                <td className="px-5 py-4">
-                                  <div className="font-extrabold text-slate-950">
-                                    ₹{po.totalAmount.toLocaleString("en-IN")}
-                                  </div>
-                                  {po.paymentStatus !== "paid" && (po.paidAmount || 0) > 0 && (
-                                    <div className="text-[10px] font-semibold text-amber-700 mt-0.5">
-                                      Paid ₹{(po.paidAmount || 0).toLocaleString("en-IN")} • Due ₹
-                                      {Math.max(0, po.totalAmount - (po.paidAmount || 0)).toLocaleString("en-IN")}
-                                    </div>
-                                  )}
-                                </td>
-                                <td className="px-5 py-4">
-                                  <span
-                                    className={`px-2 py-0.5 rounded-full font-semibold capitalize ${po.deliveryStatus === "delivered"
-                                      ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                                      : po.deliveryStatus === "in_transit"
-                                        ? "bg-amber-50 text-amber-800 border border-amber-200"
-                                        : "bg-blue-50 text-blue-700 border border-blue-200"
-                                      }`}
-                                  >
-                                    {po.deliveryStatus.replace("_", " ")}
-                                  </span>
-                                  {!isSimpleMode && (
-                                    <div className="mt-1">
-                                      {matchedGrn ? (
-                                        <span
-                                          className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${matchedGrn.qcStatus === "passed"
-                                            ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                                            : "bg-red-50 text-red-700 border-red-200"
-                                            }`}
-                                        >
-                                          3-Way QC {matchedGrn.qcStatus} ({matchedGrn.grnNo})
-                                        </span>
-                                      ) : (
-                                        <span className="text-[10px] font-semibold text-slate-400">
-                                          Awaiting GRN QC
-                                        </span>
-                                      )}
-                                    </div>
-                                  )}
-                                </td>
-                                <td className="px-5 py-4 text-right">
-                                  <div className="inline-flex items-center justify-end gap-1.5 flex-wrap">
-                                    {po.deliveryStatus === "ordered" && (
-                                      <button
-                                        type="button"
-                                        onClick={() => handleUpdatePurchaseDelivery(po.id, "in_transit")}
-                                        className="px-2.5 py-1.5 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 font-semibold hover:bg-amber-100 transition"
-                                      >
-                                        In Transit
-                                      </button>
-                                    )}
-                                    {po.deliveryStatus !== "delivered" && (
-                                      <button
-                                        type="button"
-                                        onClick={() => handleUpdatePurchaseDelivery(po.id, "delivered")}
-                                        className="px-2.5 py-1.5 rounded-lg bg-blue-600 text-white font-semibold hover:bg-blue-700 transition"
-                                      >
-                                        Delivered
-                                      </button>
-                                    )}
-                                    {!isSimpleMode && !matchedGrn && (
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          setGrnForm((prev) => ({
-                                            ...prev,
-                                            poNumber: po.poNumber,
-                                            vendorName: po.vendorName,
-                                            destination: po.siteName,
-                                            itemName: po.itemsSummary,
-                                            qcStatus: "passed",
-                                          }));
-                                          setModalOpen("grn");
-                                        }}
-                                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-indigo-50 text-indigo-800 border border-indigo-200 font-semibold hover:bg-indigo-100 transition shadow-2xs"
-                                      >
-                                        <ClipboardCheck className="w-3 h-3" />
-                                        <span>Log GRN</span>
-                                      </button>
-                                    )}
-                                    {po.paymentStatus !== "paid" && (
-                                      <>
-                                        <button
-                                          type="button"
-                                          onClick={() => {
-                                            setSelectedPoForPayId(po.id);
-                                            setModalOpen("supplier_payment");
-                                          }}
-                                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 font-semibold hover:bg-amber-100 transition shadow-2xs"
-                                        >
-                                          <span>{isSimpleMode ? "Part Pay" : "Pay Installment"}</span>
-                                        </button>
-                                        <button
-                                          type="button"
-                                          onClick={() => handleMarkPurchasePaid(po.id)}
-                                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white font-semibold hover:bg-emerald-700 transition shadow-2xs"
-                                        >
-                                          <CheckCircle2 className="w-3 h-3" />
-                                          <span>Mark Paid</span>
-                                        </button>
-                                      </>
-                                    )}
-                                    <button
-                                      onClick={() => setSelectedPoForBill(po)}
-                                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-100 text-slate-800 font-semibold border border-slate-200 hover:bg-slate-200 transition shadow-2xs"
-                                    >
-                                      <FileText className="w-3 h-3" />
-                                      <span>View PO Slip</span>
-                                    </button>
-                                  </div>
-                                </td>
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
-                    </div>
-                  </>
-                )}
-
-                {(data.stockReturns || []).filter((r) => r.returnType === "purchase_return").length > 0 && (
-                  <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-3">
-                    <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                      <RotateCcw className="w-4 h-4 text-amber-600" />
-                      <span>
-                        {isSimpleMode ? "Returned to Suppliers (Maal Wapsi)" : "Supplier Purchase Returns Log"}
-                      </span>
-                    </h3>
-                    <div className="divide-y divide-slate-100 text-xs">
-                      {(data.stockReturns || [])
-                        .filter((r) => r.returnType === "purchase_return")
-                        .map((ret) => (
-                          <div key={ret.id} className="py-2.5 flex flex-wrap items-center justify-between gap-2">
-                            <div>
-                              <span className="font-mono font-bold text-slate-700 mr-2">{ret.returnNumber}</span>
-                              <span className="font-bold text-slate-900">{ret.partyName}</span>
-                              <span className="text-slate-500 ml-2">
-                                • -{ret.quantity} {ret.unit} {ret.itemName} ({ret.reason})
-                              </span>
-                            </div>
-                            <span className="font-bold text-amber-700">
-                              Adjustment ₹{ret.refundAmount.toLocaleString("en-IN")} • {ret.date}
-                            </span>
-                          </div>
-                        ))}
-                    </div>
-                  </div>
-                )}
-              </div>
+              <SmallBusinessPurchasesView
+                data={data}
+                branchScopedPurchases={branchScopedData.purchases}
+                isSimpleMode={isSimpleMode}
+                isProductBased={data.businessProfile?.accountType === "product_based"}
+                userRole={userRole}
+                totalPurchasesInr={totalPurchasesInr}
+                totalCreditorsPayablesInr={totalCreditorsPayablesInr}
+                exportPurchasesCSV={exportPurchasesCSV}
+                setModalOpen={setModalOpen}
+                setActiveView={setActiveView}
+                setSelectedPoForPayId={setSelectedPoForPayId}
+                setSelectedPoForBill={setSelectedPoForBill}
+                setGrnForm={setGrnForm}
+                handleUpdatePurchaseDelivery={handleUpdatePurchaseDelivery}
+                handleMarkPurchasePaid={handleMarkPurchasePaid}
+                handleDeletePurchase={handleDeletePurchase}
+                onOpenNewPurchase={() => {
+                  setPurchasePrefill(null);
+                  setModalOpen("purchase");
+                }}
+              />
             )}
 
             {/* 7. REPORTS & P&L FINANCIAL STATEMENT / SIMPLE HISAB */}
@@ -11836,7 +11722,8 @@ function DashboardContent() {
         </main>
       </div>
 
-      <DashboardPrintModals
+      {(selectedInvoiceForBill || selectedPoForBill || selectedStaffForPayslip || isVoiceModalOpen) && (
+        <DashboardPrintModals
         selectedInvoiceForBill={selectedInvoiceForBill}
         setSelectedInvoiceForBill={setSelectedInvoiceForBill}
         selectedPoForBill={selectedPoForBill}
@@ -11852,8 +11739,10 @@ function DashboardContent() {
         getStaffAttendanceSummary={getStaffAttendanceSummary}
         setChatInput={setChatInput}
       />
+      )}
 
-      <DashboardModals
+      {(modalOpen !== "none" || Boolean(selectedShopBillForPrint)) && (
+        <DashboardModals
         modalOpen={modalOpen}
         setModalOpen={setModalOpen}
         data={data}
@@ -11935,8 +11824,26 @@ function DashboardContent() {
         handleQuickAddProduct={handleQuickAddProduct}
         onOpenMobileMenu={() => setMobileMenuOpen(true)}
       />
+      )}
 
-      <BillEditModal
+      {modalOpen === "purchase" && (
+        <PurchaseStockModal
+        open={modalOpen === "purchase"}
+        onClose={() => {
+          setPurchasePrefill(null);
+          setModalOpen("none");
+        }}
+        data={data}
+        isSimpleMode={isSimpleMode}
+        prefill={purchasePrefill}
+        onSubmitPurchase={handleSubmitPurchaseCart}
+        onQuickAddProduct={handleQuickAddProduct}
+        showToast={showToast}
+      />
+      )}
+
+      {Boolean(selectedBillForEdit) && (
+        <BillEditModal
         selectedBill={selectedBillForEdit}
         onClose={() => setSelectedBillForEdit(null)}
         data={data}
@@ -11949,8 +11856,10 @@ function DashboardContent() {
           else handleDeleteSale(id, billNo);
         }}
       />
+      )}
 
-      <PayuBillingModal
+      {payuBillingOpen && (
+        <PayuBillingModal
         open={payuBillingOpen}
         onClose={() => setPayuBillingOpen(false)}
         workspaceId={workspaceId}
@@ -11976,6 +11885,7 @@ function DashboardContent() {
             .catch(() => { });
         }}
       />
+      )}
     </div>
   );
 }

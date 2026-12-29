@@ -1,4 +1,5 @@
-import { getShopSaleCreditDue, type MockState } from "@/lib/data/mock-db";
+import { formatLedgerDate, getShopSaleCreditDue, type MockState } from "@/lib/data/mock-db";
+import { computeItemStockWorth, getActiveRateBatches } from "@/lib/dashboard/purchase-stock-helpers";
 
 export type CsvCellValue = string | number | boolean | null | undefined;
 
@@ -92,7 +93,8 @@ export function exportSalesLedgerCsv(
   const headers = [
     "Record Type",
     "Invoice / Bill Number",
-    "Date / Due Date",
+    "Bill Date",
+    "Due Date",
     "Customer / Client",
     "Phone",
     "Branch / Site",
@@ -136,6 +138,7 @@ export function exportSalesLedgerCsv(
     rows.push([
       "Invoice / Credit Bill",
       s.invoiceNumber,
+      s.billDate || s.dueDate,
       s.dueDate,
       s.clientName,
       matchedOrder?.customerPhone || "",
@@ -172,6 +175,7 @@ export function exportSalesLedgerCsv(
       "POS Counter Bill",
       b.billNumber,
       b.date,
+      b.date,
       b.customerName,
       b.customerPhone || "",
       b.shopName,
@@ -189,6 +193,7 @@ export function exportSalesLedgerCsv(
   rows.push([
     "TOTAL",
     `${rows.length} Records`,
+    "",
     "",
     "",
     "",
@@ -423,6 +428,8 @@ export function exportPurchasesLedgerCsv(data: MockState): { exportedCount: numb
 
   const headers = [
     "PO Number",
+    "Purchase Date",
+    "Category",
     "Supplier / Vendor Name",
     "Vendor GSTIN",
     "Location / Site",
@@ -431,6 +438,7 @@ export function exportPurchasesLedgerCsv(data: MockState): { exportedCount: numb
     "Paid Amount (INR)",
     "Balance Payable (INR)",
     "Payment Status",
+    "Last Payment Date",
     "Delivery Status",
   ];
 
@@ -438,7 +446,11 @@ export function exportPurchasesLedgerCsv(data: MockState): { exportedCount: numb
   let sumPaid = 0;
   let sumBalance = 0;
 
-  const rows: CsvCellValue[][] = data.purchases.map((p) => {
+  const sortedPurchases = [...data.purchases].sort(
+    (a, b) => (b.purchaseDate || "").localeCompare(a.purchaseDate || "") || b.id - a.id
+  );
+
+  const rows: CsvCellValue[][] = sortedPurchases.map((p) => {
     const paid = p.paymentStatus === "paid" ? p.totalAmount : Math.min(p.totalAmount, p.paidAmount || 0);
     const balance = Math.max(0, p.totalAmount - paid);
     sumTotal += p.totalAmount;
@@ -447,6 +459,8 @@ export function exportPurchasesLedgerCsv(data: MockState): { exportedCount: numb
 
     return [
       p.poNumber,
+      p.purchaseDate || "",
+      p.category || "",
       p.vendorName,
       p.vendorGstin || "",
       p.siteName,
@@ -455,11 +469,12 @@ export function exportPurchasesLedgerCsv(data: MockState): { exportedCount: numb
       paid,
       balance,
       p.paymentStatus.replace("_", " ").toUpperCase(),
+      p.lastPaymentDate || "",
       p.deliveryStatus.replace("_", " ").toUpperCase(),
     ];
   });
 
-  rows.push(["TOTAL", `${data.purchases.length} POs`, "", "", "", sumTotal, sumPaid, sumBalance, "", ""]);
+  rows.push(["TOTAL", `${sortedPurchases.length} POs`, "", "", "", "", "", sumTotal, sumPaid, sumBalance, "", "", ""]);
 
   const prefix = getCompanyFilePrefix(data.businessProfile?.companyName);
   const filename = `${prefix}_Purchases_Ledger_${getTodayIsoDate()}.csv`;
@@ -601,8 +616,10 @@ export function exportStockRegisterCsv(
     "Available Stock",
     "Unit",
     "Min Alert Level",
-    "Rate per Unit (INR)",
+    "Latest Rate per Unit (INR)",
+    "Rate Batches (FIFO)",
     "Stock Valuation (INR)",
+    "Last Restocked Date",
     "Stock Status",
   ];
 
@@ -610,7 +627,12 @@ export function exportStockRegisterCsv(
   let sumWorth = 0;
 
   const rows: CsvCellValue[][] = items.map((i) => {
-    const worth = i.currentStock * i.unitCost;
+    const worth = computeItemStockWorth(i);
+    const batches = getActiveRateBatches(i);
+    const batchText =
+      batches.length > 1
+        ? batches.map((b) => `${b.quantity} ${i.unit} @ ₹${b.unitCost} (${formatLedgerDate(b.date)})`).join(" | ")
+        : `${i.currentStock} ${i.unit} @ ₹${i.unitCost}`;
     sumQty += i.currentStock;
     sumWorth += worth;
     const statusLabel =
@@ -630,12 +652,14 @@ export function exportStockRegisterCsv(
       i.unit,
       i.minThreshold,
       i.unitCost,
+      batchText,
       worth,
+      i.lastRestocked || "",
       statusLabel,
     ];
   });
 
-  rows.push(["TOTAL", `${items.length} Items`, "", "", "", sumQty, "", "", "", sumWorth, ""]);
+  rows.push(["TOTAL", `${items.length} Items`, "", "", "", sumQty, "", "", "", "", sumWorth, "", ""]);
 
   const prefix = getCompanyFilePrefix(companyName);
   const filename = `${prefix}_Stock_Register_${getTodayIsoDate()}.csv`;
