@@ -84,6 +84,8 @@ import type {
 import type { SelectedBillForEdit } from "@/components/dashboard/BillEditModal";
 import type { PurchaseCreatePayload, PurchasePrefillData } from "@/components/dashboard/PurchaseStockModal";
 
+import { MobileBottomNav } from "@/components/dashboard/MobileBottomNav";
+
 const DashboardModals = dynamic(() =>
   import("@/components/dashboard/DashboardModals").then((m) => m.DashboardModals)
 , { ssr: false });
@@ -3043,6 +3045,7 @@ function DashboardContent() {
       taxGst: gstAmt,
       totalAmount: q.totalAmount,
       paymentStatus: "unpaid" as const,
+      billDate: todayStr,
       dueDate: todayStr,
     };
     updateStateAndPersist((prev) => ({
@@ -4611,7 +4614,19 @@ function DashboardContent() {
         taxGst: 0,
         totalAmount: amount,
         paidAmount: amount,
+        partialMode: entryType.toUpperCase() as "CASH" | "UPI",
+        partialPaidDate: todayStr,
+        paymentHistory: [
+          {
+            id: Date.now() + 1,
+            date: todayStr,
+            amount,
+            mode: entryType.toUpperCase() as "CASH" | "UPI",
+            note: "Quick entry received",
+          },
+        ],
         paymentStatus: "paid" as const,
+        billDate: todayStr,
         dueDate: todayStr,
       };
       updateStateAndPersist((prev) => ({
@@ -11740,6 +11755,15 @@ function DashboardContent() {
         setChatInput={setChatInput}
       />
       )}
+
+      <MobileBottomNav
+        activeView={activeView}
+        setActiveView={setActiveView}
+        setModalOpen={setModalOpen}
+        accountType={data.businessProfile?.accountType}
+        isSimpleMode={isSimpleMode}
+        pendingApprovalsCount={pendingApprovalsCount}
+      />
 
       {(modalOpen !== "none" || Boolean(selectedShopBillForPrint)) && (
         <DashboardModals
