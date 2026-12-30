@@ -2940,7 +2940,10 @@ export const DashboardModals: React.FC<DashboardModalsProps> = ({
                       <button
                         type="button"
                         onClick={() => {
-                          if (!staffForm.name.trim()) return;
+                          if (!staffForm.name.trim()) {
+                            showToast("Please enter Employee Name first.");
+                            return;
+                          }
                           setStaffStep((s) => (s === 1 ? 2 : 3));
                         }}
                         className="px-3.5 py-2 rounded-xl border border-slate-900 text-slate-900 hover:bg-slate-50 font-bold cursor-pointer"

@@ -2044,7 +2044,7 @@ export const MidAttendanceView: React.FC<MidAttendanceViewProps> = memo(({
                                     ? `Adv ₹${Math.abs(entry.runningLeftAfter).toLocaleString("en-IN")}`
                                     : `Left ₹${entry.runningLeftAfter.toLocaleString("en-IN")}`}
                                 </span>
-                                {handleDeleteStaffPayment && (
+                                {userRole === "owner" && handleDeleteStaffPayment && (
                                   <button
                                     type="button"
                                     onClick={() => handleDeleteStaffPayment(drawerStaff.id, entry.id)}

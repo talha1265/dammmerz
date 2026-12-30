@@ -307,10 +307,10 @@ export const DashboardAnalyticsCharts: React.FC<DashboardAnalyticsChartsProps> =
 
   if (isSimpleMode) {
     return (
-      <div className="grid lg:grid-cols-12 gap-4 sm:gap-5">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5 min-w-0">
         {/* 1. CLEAN ROUNDED BAR CHART — ANYONE CAN READ AT A GLANCE */}
         {showMoneySection && (
-          <div className="lg:col-span-7 bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-xs flex flex-col justify-between gap-5">
+          <div className="min-w-0 w-full overflow-hidden lg:col-span-7 bg-white rounded-2xl border border-slate-200 p-4 sm:p-6 shadow-xs flex flex-col justify-between gap-5">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
                 <h3 className="text-base font-bold text-slate-900">
@@ -408,7 +408,7 @@ export const DashboardAnalyticsCharts: React.FC<DashboardAnalyticsChartsProps> =
 
         {/* 2. CLEAN PAYMENT SPLIT & COLLECTION RING (5 cols) */}
         {showMoneySection && (
-          <div className="lg:col-span-5 bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-xs flex flex-col justify-between gap-4">
+          <div className="min-w-0 w-full overflow-hidden lg:col-span-5 bg-white rounded-2xl border border-slate-200 p-4 sm:p-6 shadow-xs flex flex-col justify-between gap-4">
             <div className="flex items-center justify-between gap-2">
               <div>
                 <h3 className="text-base font-bold text-slate-900">
@@ -506,7 +506,7 @@ export const DashboardAnalyticsCharts: React.FC<DashboardAnalyticsChartsProps> =
 
         {/* 3. WHO OWES YOU MONEY ("KINSE PAISA LENA HAI") — 6 COLS */}
         {showMoneySection && (
-          <div className="lg:col-span-6 bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-xs space-y-4">
+          <div className="min-w-0 w-full overflow-hidden lg:col-span-6 bg-white rounded-2xl border border-slate-200 p-4 sm:p-6 shadow-xs space-y-4">
             <div className="flex items-center justify-between gap-2">
               <div>
                 <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
@@ -584,7 +584,7 @@ export const DashboardAnalyticsCharts: React.FC<DashboardAnalyticsChartsProps> =
 
         {/* 4. STOCK HEALTH & VALUE BY CATEGORY — 6 COLS */}
         {showStockSection && (
-          <div className="lg:col-span-6 bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-xs space-y-4">
+          <div className="min-w-0 w-full overflow-hidden lg:col-span-6 bg-white rounded-2xl border border-slate-200 p-4 sm:p-6 shadow-xs space-y-4">
             <div className="flex items-center justify-between gap-2">
               <div>
                 <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
@@ -663,7 +663,7 @@ export const DashboardAnalyticsCharts: React.FC<DashboardAnalyticsChartsProps> =
 
         {/* 5. WHEN STOCK LENS IS SELECTED ONLY, ALSO SHOW SIMPLE ORDER STAGES + BRANCH SALES */}
         {focusLens === "stock" && (
-          <div className="lg:col-span-6 bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-xs space-y-4">
+          <div className="min-w-0 w-full overflow-hidden lg:col-span-6 bg-white rounded-2xl border border-slate-200 p-4 sm:p-6 shadow-xs space-y-4">
             <div className="flex items-center justify-between">
               <div>
                 <h3 className="text-base font-bold text-slate-900">
@@ -743,9 +743,9 @@ export const DashboardAnalyticsCharts: React.FC<DashboardAnalyticsChartsProps> =
 
   // MID-SIZE / ENTERPRISE VIEW (Pure English, Clean Executive Layout)
   return (
-    <div className="grid lg:grid-cols-12 gap-4 sm:gap-5">
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5 min-w-0">
       {/* 1. CASH INFLOW vs OUTFLOW + COLLECTION GAUGE (7 cols) */}
-      <div className="lg:col-span-7 bg-white rounded-2xl border border-slate-200 p-5 shadow-xs flex flex-col justify-between gap-4">
+      <div className="min-w-0 w-full overflow-hidden lg:col-span-7 bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-xs flex flex-col justify-between gap-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 className="text-sm font-extrabold text-slate-950 flex items-center gap-2">
@@ -869,7 +869,7 @@ export const DashboardAnalyticsCharts: React.FC<DashboardAnalyticsChartsProps> =
       </div>
 
       {/* 2. PAYMENT MODE & CREDIT DONUT CHART (5 cols) */}
-      <div className="lg:col-span-5 bg-white rounded-2xl border border-slate-200 p-5 shadow-xs flex flex-col justify-between gap-4">
+      <div className="min-w-0 w-full overflow-hidden lg:col-span-5 bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-xs flex flex-col justify-between gap-4">
         <div className="flex items-center justify-between">
           <div>
             <h3 className="text-sm font-extrabold text-slate-950 flex items-center gap-2">
@@ -948,7 +948,7 @@ export const DashboardAnalyticsCharts: React.FC<DashboardAnalyticsChartsProps> =
       </div>
 
       {/* 3. CATEGORY STOCK HEALTH & VALUATION BAR CHART (6 cols) */}
-      <div className="lg:col-span-6 bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4">
+      <div className="min-w-0 w-full overflow-hidden lg:col-span-6 bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-xs space-y-4">
         <div className="flex items-center justify-between">
           <div>
             <h3 className="text-sm font-extrabold text-slate-950 flex items-center gap-2">
@@ -1012,7 +1012,7 @@ export const DashboardAnalyticsCharts: React.FC<DashboardAnalyticsChartsProps> =
       </div>
 
       {/* 4. BRANCH / UNIT OUTPUT & ORDER PIPELINE FUNNEL (6 cols) */}
-      <div className="lg:col-span-6 bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4">
+      <div className="min-w-0 w-full overflow-hidden lg:col-span-6 bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-xs space-y-4">
         <div className="flex items-center justify-between">
           <div>
             <h3 className="text-sm font-extrabold text-slate-950 flex items-center gap-2">

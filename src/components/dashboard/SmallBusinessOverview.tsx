@@ -324,7 +324,7 @@ export const SmallBusinessOverview: React.FC<SmallBusinessOverviewProps> = memo(
   const hasAlerts = lowItems.length > 0 || pendingQueue.length > 0 || totalReceivableInr > 0;
 
   return (
-    <div className="space-y-6 max-w-6xl mx-auto">
+    <div className="space-y-5 sm:space-y-6 w-full max-w-6xl mx-auto min-w-0">
       {/* Empty Workspace Helper */}
       {userRole === "owner" &&
         data.inventory.length === 0 &&
@@ -497,13 +497,13 @@ export const SmallBusinessOverview: React.FC<SmallBusinessOverviewProps> = memo(
       )}
 
       {/* 3. FOUR BIG CLEAR NUMBER CARDS */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4 min-w-0">
         <div
           onClick={() => {
             setSalesTab("all");
             setActiveView("sales");
           }}
-          className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 border-t-4 border-t-emerald-500 hover:border-emerald-300 hover:-translate-y-0.5 hover:shadow-md active:scale-[0.98] shadow-xs cursor-pointer transition-all space-y-1.5 sm:space-y-2"
+          className="min-w-0 bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 border-t-4 border-t-emerald-500 hover:border-emerald-300 hover:-translate-y-0.5 hover:shadow-md active:scale-[0.98] shadow-xs cursor-pointer transition-all space-y-1.5 sm:space-y-2"
         >
           <p className="text-[11px] sm:text-xs font-semibold text-slate-500 truncate">Total Sales (Bikri)</p>
           <p className="text-lg sm:text-3xl font-extrabold text-slate-950 tracking-tight tabular-nums truncate">
@@ -520,7 +520,7 @@ export const SmallBusinessOverview: React.FC<SmallBusinessOverviewProps> = memo(
             setSalesTab("customers");
             setActiveView("sales");
           }}
-          className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 border-t-4 border-t-amber-500 hover:border-amber-300 hover:-translate-y-0.5 hover:shadow-md active:scale-[0.98] shadow-xs cursor-pointer transition-all space-y-1.5 sm:space-y-2"
+          className="min-w-0 bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 border-t-4 border-t-amber-500 hover:border-amber-300 hover:-translate-y-0.5 hover:shadow-md active:scale-[0.98] shadow-xs cursor-pointer transition-all space-y-1.5 sm:space-y-2"
         >
           <p className="text-[11px] sm:text-xs font-semibold text-slate-500 truncate">To Collect (Udhar)</p>
           <p className="text-lg sm:text-3xl font-extrabold text-amber-700 tracking-tight tabular-nums truncate">
@@ -547,7 +547,7 @@ export const SmallBusinessOverview: React.FC<SmallBusinessOverviewProps> = memo(
 
         <div
           onClick={() => setActiveView("inventory")}
-          className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 border-t-4 border-t-blue-500 hover:border-blue-300 hover:-translate-y-0.5 hover:shadow-md active:scale-[0.98] shadow-xs cursor-pointer transition-all space-y-1.5 sm:space-y-2"
+          className="min-w-0 bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 border-t-4 border-t-blue-500 hover:border-blue-300 hover:-translate-y-0.5 hover:shadow-md active:scale-[0.98] shadow-xs cursor-pointer transition-all space-y-1.5 sm:space-y-2"
         >
           <p className="text-[11px] sm:text-xs font-semibold text-slate-500 truncate">
             {isProductAccount ? "Stock Value (Maal)" : "Site Stock Value"}
@@ -562,7 +562,7 @@ export const SmallBusinessOverview: React.FC<SmallBusinessOverviewProps> = memo(
 
         <div
           onClick={() => setActiveView(pendingApprovalsCount > 0 ? "approvals" : "reports")}
-          className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 border-t-4 border-t-slate-800 hover:border-slate-300 hover:-translate-y-0.5 hover:shadow-md active:scale-[0.98] shadow-xs cursor-pointer transition-all space-y-1.5 sm:space-y-2"
+          className="min-w-0 bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 border-t-4 border-t-slate-800 hover:border-slate-300 hover:-translate-y-0.5 hover:shadow-md active:scale-[0.98] shadow-xs cursor-pointer transition-all space-y-1.5 sm:space-y-2"
         >
           <p className="text-[11px] sm:text-xs font-semibold text-slate-500 truncate">Net Profit (Bachat)</p>
           <p
@@ -583,11 +583,11 @@ export const SmallBusinessOverview: React.FC<SmallBusinessOverviewProps> = memo(
       </div>
 
       {/* 4. FIVE CLEAN ACTION BUTTONS (SOFT ICONS, PLAIN LABELS) */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5 sm:gap-3">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5 sm:gap-3 min-w-0">
         <button
           type="button"
           onClick={() => setModalOpen(isProductAccount ? "pos_bill" : "sale")}
-          className="p-3 sm:p-4 rounded-2xl bg-white border border-slate-200 hover:border-emerald-300 hover:bg-emerald-50/30 active:scale-95 transition text-left flex items-center gap-2.5 sm:gap-3.5 shadow-xs"
+          className="min-w-0 p-3 sm:p-4 rounded-2xl bg-white border border-slate-200 hover:border-emerald-300 hover:bg-emerald-50/30 active:scale-95 transition text-left flex items-center gap-2.5 sm:gap-3.5 shadow-xs"
         >
           <div className="w-9 h-9 sm:w-11 sm:h-11 rounded-xl sm:rounded-2xl bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
             <Receipt className="w-4 h-4 sm:w-5 sm:h-5" />
@@ -601,7 +601,7 @@ export const SmallBusinessOverview: React.FC<SmallBusinessOverviewProps> = memo(
         <button
           type="button"
           onClick={() => setModalOpen("sale")}
-          className="p-3 sm:p-4 rounded-2xl bg-white border border-slate-200 hover:border-amber-300 hover:bg-amber-50/30 active:scale-95 transition text-left flex items-center gap-2.5 sm:gap-3.5 shadow-xs"
+          className="min-w-0 p-3 sm:p-4 rounded-2xl bg-white border border-slate-200 hover:border-amber-300 hover:bg-amber-50/30 active:scale-95 transition text-left flex items-center gap-2.5 sm:gap-3.5 shadow-xs"
         >
           <div className="w-9 h-9 sm:w-11 sm:h-11 rounded-xl sm:rounded-2xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
             <Users className="w-4 h-4 sm:w-5 sm:h-5" />
@@ -615,16 +615,16 @@ export const SmallBusinessOverview: React.FC<SmallBusinessOverviewProps> = memo(
         <button
           type="button"
           onClick={() => setActiveView("inventory")}
-          className="p-4 rounded-2xl bg-white border border-slate-200 hover:border-blue-300 hover:bg-blue-50/30 transition text-left flex items-center gap-3.5 shadow-xs"
+          className="min-w-0 p-3 sm:p-4 rounded-2xl bg-white border border-slate-200 hover:border-blue-300 hover:bg-blue-50/30 transition text-left flex items-center gap-2.5 sm:gap-3.5 shadow-xs"
         >
-          <div className="w-11 h-11 rounded-2xl bg-blue-100 text-blue-700 flex items-center justify-center shrink-0">
-            <Package className="w-5 h-5" />
+          <div className="w-9 h-9 sm:w-11 sm:h-11 rounded-xl sm:rounded-2xl bg-blue-100 text-blue-700 flex items-center justify-center shrink-0">
+            <Package className="w-4 h-4 sm:w-5 sm:h-5" />
           </div>
           <div className="min-w-0">
-            <p className="font-bold text-slate-900 text-sm truncate">
+            <p className="font-bold text-slate-900 text-xs sm:text-sm truncate">
               {isProductAccount ? "Products & Stock" : "Check Stock"}
             </p>
-            <p className="text-xs text-slate-500 truncate">
+            <p className="text-[10.5px] sm:text-xs text-slate-500 truncate">
               {isProductAccount ? "Catalog (+ / -)" : "Maal (+ / -)"}
             </p>
           </div>
@@ -1128,13 +1128,13 @@ export const SmallBusinessOverview: React.FC<SmallBusinessOverviewProps> = memo(
       </div>
 
       {/* 7. CLEAN BOTTOM ACTION CARDS: LOW STOCK + STAFF & UNITS */}
-      <div className="grid md:grid-cols-2 gap-4 sm:gap-5">
-        <div className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-xs space-y-4">
-          <div className="flex items-center justify-between gap-2">
-            <h3 className="text-base font-bold text-slate-900">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-5 min-w-0">
+        <div className="min-w-0 w-full overflow-hidden bg-white rounded-2xl border border-slate-200 p-4 sm:p-6 shadow-xs space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+            <h3 className="text-sm sm:text-base font-bold text-slate-900">
               Low Stock to Order ({lowItems.length})
             </h3>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
               {lowItems.length > 0 && (
                 <a
                   href={`https://wa.me/?text=${encodeURIComponent(
@@ -1143,7 +1143,7 @@ export const SmallBusinessOverview: React.FC<SmallBusinessOverviewProps> = memo(
                   )}`}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="text-xs font-bold px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100"
+                  className="text-[11px] sm:text-xs font-bold px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 whitespace-nowrap"
                 >
                   WhatsApp List
                 </a>
@@ -1151,7 +1151,7 @@ export const SmallBusinessOverview: React.FC<SmallBusinessOverviewProps> = memo(
               <button
                 type="button"
                 onClick={() => setActiveView("inventory")}
-                className="text-xs font-semibold text-blue-600 hover:underline"
+                className="text-[11px] sm:text-xs font-semibold text-blue-600 hover:underline whitespace-nowrap"
               >
                 Open Stock →
               </button>
@@ -1164,19 +1164,19 @@ export const SmallBusinessOverview: React.FC<SmallBusinessOverviewProps> = memo(
               All stock is sufficient (sab maal thik hai).
             </div>
           ) : (
-            <div className="space-y-2.5">
+            <div className="space-y-2.5 min-w-0">
               {lowItems.slice(0, 4).map((item) => (
                 <div
                   key={item.id}
                   onClick={() => setActiveView("inventory")}
-                  className="p-3 rounded-xl border border-slate-200 bg-slate-50/50 flex items-center justify-between gap-2 cursor-pointer hover:bg-amber-50/40"
+                  className="p-3 rounded-xl border border-slate-200 bg-slate-50/50 flex items-center justify-between gap-2.5 cursor-pointer hover:bg-amber-50/40 min-w-0"
                 >
-                  <div className="min-w-0">
+                  <div className="min-w-0 flex-1">
                     <p className="text-xs font-bold text-slate-900 truncate">{item.name}</p>
                     <p className="text-[11px] text-slate-500 truncate">{item.warehouseName || item.siteName}</p>
                   </div>
                   <span
-                    className={`text-xs font-bold px-2.5 py-1 rounded-lg shrink-0 tabular-nums ${
+                    className={`text-xs font-bold px-2.5 py-1 rounded-lg shrink-0 tabular-nums whitespace-nowrap ${
                       item.currentStock <= 0 ? "bg-red-100 text-red-700" : "bg-amber-100 text-amber-800"
                     }`}
                   >
@@ -1188,25 +1188,25 @@ export const SmallBusinessOverview: React.FC<SmallBusinessOverviewProps> = memo(
           )}
         </div>
 
-        <div className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-xs space-y-4">
-          <div className="flex items-center justify-between gap-2">
-            <h3 className="text-base font-bold text-slate-900">
+        <div className="min-w-0 w-full overflow-hidden bg-white rounded-2xl border border-slate-200 p-4 sm:p-6 shadow-xs space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+            <h3 className="text-sm sm:text-base font-bold text-slate-900">
               {pendingQueue.length > 0
                 ? `Staff Entries to Approve (${pendingQueue.length})`
                 : isProductAccount
                   ? `Branches & Godowns (${branches.length + warehouses.length})`
                   : `Your Sites (${data.sites.length})`}
             </h3>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
               {warehouses.length > 0 && (
-                <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
+                <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 whitespace-nowrap">
                   {warehouses.length} Godown
                 </span>
               )}
               <button
                 type="button"
                 onClick={() => (isProductAccount ? onOpenCreateShop() : setModalOpen("site"))}
-                className="text-xs font-semibold text-blue-600 hover:underline inline-flex items-center gap-1"
+                className="text-[11px] sm:text-xs font-semibold text-blue-600 hover:underline inline-flex items-center gap-1 whitespace-nowrap"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>{isProductAccount ? "Add Branch" : "Add Site"}</span>
@@ -1215,29 +1215,29 @@ export const SmallBusinessOverview: React.FC<SmallBusinessOverviewProps> = memo(
           </div>
 
           {pendingQueue.length > 0 ? (
-            <div className="space-y-2.5">
+            <div className="space-y-2.5 min-w-0">
               {pendingQueue.slice(0, 3).map((q) => (
                 <div
                   key={q.id}
-                  className="p-3 rounded-xl border border-slate-200 bg-slate-50/70 flex items-center justify-between gap-2"
+                  className="p-3 rounded-xl border border-slate-200 bg-slate-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 min-w-0"
                 >
-                  <div className="min-w-0">
-                    <p className="text-xs font-bold text-slate-900 truncate">{q.summary}</p>
-                    <p className="text-[11px] text-slate-500 truncate">{q.submitterName}</p>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-bold text-slate-900 break-words sm:truncate">{q.summary}</p>
+                    <p className="text-[11px] text-slate-500 truncate mt-0.5">{q.submitterName}</p>
                   </div>
                   {userRole === "owner" && (
-                    <div className="flex items-center gap-1.5 shrink-0">
+                    <div className="flex items-center justify-end gap-1.5 shrink-0">
                       <button
                         type="button"
                         onClick={() => handleApprovalAction(q.id, "approve")}
-                        className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700"
+                        className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 active:scale-95 transition"
                       >
                         ✓ Ok
                       </button>
                       <button
                         type="button"
                         onClick={() => handleApprovalAction(q.id, "reject")}
-                        className="px-2.5 py-1.5 rounded-lg bg-white border border-red-200 text-red-600 text-xs font-bold hover:bg-red-50"
+                        className="px-2.5 py-1.5 rounded-lg bg-white border border-red-200 text-red-600 text-xs font-bold hover:bg-red-50 active:scale-95 transition"
                       >
                         ✕
                       </button>

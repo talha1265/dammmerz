@@ -7,6 +7,7 @@ import Link from "next/link";
 import {
   Building2,
   LayoutDashboard,
+  Search,
   HardHat,
   Package,
   Users,
@@ -847,6 +848,9 @@ function DashboardContent() {
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [selectedCalendarStaffId, setSelectedCalendarStaffId] = useState<number | null>(null);
+  const [staffSearch, setStaffSearch] = useState("");
+  const [staffStatusFilter, setStaffStatusFilter] = useState<"all" | "unmarked" | "present" | "theka">("all");
+  const [staffCalendarMonth, setStaffCalendarMonth] = useState(() => new Date().toISOString().slice(0, 7));
   const [inventoryMode, setInventoryMode] = useState<"auto" | "easy" | "warehouse">("auto");
   const [easyStockLogs, setEasyStockLogs] = useState<EasyStockMovementLog[]>([]);
 
@@ -2258,9 +2262,11 @@ function DashboardContent() {
         halfDays: cal.half,
         absentDays: cal.absent,
         effectiveDays: cal.effectiveDays,
-        baseRateLabel: st.dailyWage
-          ? `Rs ${st.dailyWage}/day`
-          : `Rs ${(st.monthlySalary || 0).toLocaleString("en-IN")}/mo`,
+        baseRateLabel: st.salaryType === "theka"
+          ? `Theka Rs ${cal.baseEarned.toLocaleString("en-IN")}`
+          : st.dailyWage
+            ? `Rs ${st.dailyWage}/day`
+            : `Rs ${(st.monthlySalary || 0).toLocaleString("en-IN")}/mo`,
         earnedSalary: cal.earnedSalary,
         overtimePay: cal.overtimePay,
         pfDeduction: cal.pfDeduction,
@@ -3654,6 +3660,10 @@ function DashboardContent() {
   };
 
   const handleAddStaffAdvance = (staffId: number, delta: number, reset = false) => {
+    if (reset && userRole !== "owner") {
+      showToast("Restricted: Only the Owner can clear staff advance history.");
+      return;
+    }
     updateStateAndPersist((prev) => ({
       ...prev,
       staff: prev.staff.map((st) => {
@@ -3687,6 +3697,10 @@ function DashboardContent() {
   };
 
   const handleAddStaffOvertime = (staffId: number, delta: number, reset = false) => {
+    if (reset && userRole !== "owner") {
+      showToast("Restricted: Only the Owner can clear overtime history.");
+      return;
+    }
     updateStateAndPersist((prev) => ({
       ...prev,
       staff: prev.staff.map((st) => {
@@ -3778,6 +3792,10 @@ function DashboardContent() {
   };
 
   const handleDeleteStaffPayment = (staffId: number, paymentId: number) => {
+    if (userRole !== "owner") {
+      showToast("Restricted: Only the Owner can delete payment or kharch entries.");
+      return;
+    }
     updateStateAndPersist((prev) => ({
       ...prev,
       staff: prev.staff.map((st) => {
@@ -3874,6 +3892,10 @@ function DashboardContent() {
   };
 
   const handleDeleteStaffTheka = (staffId: number, thekaId: number) => {
+    if (userRole !== "owner") {
+      showToast("Restricted: Only the Owner can delete a Theka job.");
+      return;
+    }
     if (!confirm("Delete this Theka entry? Any linked payment/kharch records will be kept as general account entries.")) return;
     updateStateAndPersist((prev) => ({
       ...prev,
@@ -3894,10 +3916,19 @@ function DashboardContent() {
   const handleMarkAllPresentToday = (scopedStaffIds: number[], dateKey = todayIsoDate) => {
     if (scopedStaffIds.length === 0) return;
     const idSet = new Set(scopedStaffIds);
+    const unmarkedIds = new Set(
+      dataRef.current.staff
+        .filter((st) => idSet.has(st.id) && !(st.attendanceLog && st.attendanceLog[dateKey]))
+        .map((st) => st.id)
+    );
+    if (unmarkedIds.size === 0) {
+      showToast(`All ${scopedStaffIds.length} staff are already marked for ${dateKey === todayIsoDate ? "today" : dateKey}.`);
+      return;
+    }
     updateStateAndPersist((prev) => ({
       ...prev,
       staff: prev.staff.map((st) =>
-        idSet.has(st.id)
+        unmarkedIds.has(st.id)
           ? {
             ...st,
             attendanceToday: dateKey === todayIsoDate ? ("present" as const) : st.attendanceToday,
@@ -3907,7 +3938,7 @@ function DashboardContent() {
       ),
     }));
     showToast(
-      `Marked ${scopedStaffIds.length} staff Present for ${dateKey === todayIsoDate ? "today" : dateKey}!`
+      `Marked ${unmarkedIds.size} unmarked staff Present for ${dateKey === todayIsoDate ? "today" : dateKey}!`
     );
   };
 
@@ -3939,6 +3970,10 @@ function DashboardContent() {
   };
 
   const handleDeleteStaff = (staffId: number, staffName: string) => {
+    if (userRole !== "owner") {
+      showToast("Restricted: Only the Owner can remove staff records.");
+      return;
+    }
     if (!confirm(`Remove "${staffName}" from Staff & Attendance?`)) return;
     updateStateAndPersist((prev) => ({
       ...prev,
@@ -5595,7 +5630,7 @@ function DashboardContent() {
   }
 
   return (
-    <div className="min-h-screen md:h-screen md:overflow-hidden bg-[#FBFBFC] text-slate-900 flex flex-col antialiased">
+    <div className="min-h-screen md:h-screen md:overflow-hidden w-full max-w-full overflow-x-clip bg-[#FBFBFC] text-slate-900 flex flex-col antialiased">
       {/* Payment Success Banner if routed from PayU */}
       {paymentSuccess && !bannerDismissed && (
         <div className="shrink-0 bg-emerald-600 text-white px-4 py-2.5 text-xs font-semibold flex items-center justify-between shadow-sm">
@@ -6154,7 +6189,7 @@ function DashboardContent() {
       )}
 
       {/* Main Layout Body */}
-      <div className="flex-1 min-h-0 flex md:overflow-hidden">
+      <div className="flex-1 min-h-0 min-w-0 w-full flex md:overflow-hidden">
         {/* Navigation Sidebar */}
         <aside className="w-60 bg-white border-r border-slate-200 shrink-0 hidden md:flex flex-col justify-between py-4 md:h-full md:overflow-y-auto overscroll-contain">
           <div className="space-y-6 px-3">
@@ -6536,9 +6571,9 @@ function DashboardContent() {
         {/* Dynamic Content Panel */}
         <main
           ref={mainScrollRef}
-          className={`flex-1 min-w-0 md:h-full md:overflow-y-auto overscroll-contain px-3.5 py-4 sm:p-6 lg:p-8 pb-[calc(5.75rem+env(safe-area-inset-bottom))] md:pb-8 ${isSimpleMode ? "bg-slate-50/70" : ""}`}
+          className={`flex-1 min-w-0 w-full max-w-full overflow-x-clip md:h-full md:overflow-y-auto overscroll-contain px-3 py-4 sm:p-6 lg:p-8 pb-[calc(5.75rem+env(safe-area-inset-bottom))] md:pb-8 ${isSimpleMode ? "bg-slate-50/70" : ""}`}
         >
-          <div key={activeView} className="animate-crm-fade-up">
+          <div key={activeView} className="animate-crm-fade-up min-w-0 w-full max-w-full">
             {/* 1. OVERVIEW DASHBOARD */}
             {activeView === "overview" &&
               (isSimpleMode ? (
@@ -9222,8 +9257,34 @@ function DashboardContent() {
                   />
                 );
               }
+              const qStaff = staffSearch.trim().toLowerCase();
+              const visibleStaffList = staffList.filter((st) => {
+                if (staffStatusFilter === "unmarked" && getStaffDayStatus(st, currentDayOfMonth) !== "unmarked") {
+                  return false;
+                }
+                if (staffStatusFilter === "present" && getStaffDayStatus(st, currentDayOfMonth) !== "present") {
+                  return false;
+                }
+                if (staffStatusFilter === "theka" && st.salaryType !== "theka") {
+                  return false;
+                }
+                if (!qStaff) return true;
+                return (
+                  st.name.toLowerCase().includes(qStaff) ||
+                  st.trade.toLowerCase().includes(qStaff) ||
+                  st.siteName.toLowerCase().includes(qStaff) ||
+                  (st.phone || "").toLowerCase().includes(qStaff)
+                );
+              });
+              const activeCalMonth =
+                /^\d{4}-\d{2}$/.test(staffCalendarMonth) && staffCalendarMonth <= currentYearMonth
+                  ? staffCalendarMonth
+                  : currentYearMonth;
+              const [calYrStr, calMoStr] = activeCalMonth.split("-");
+              const daysInCalMonth = new Date(Number(calYrStr) || 2026, Number(calMoStr) || 12, 0).getDate();
+
               return (
-                <div className="space-y-6 max-w-7xl mx-auto">
+                <div className="space-y-5 sm:space-y-6 w-full max-w-7xl mx-auto min-w-0">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div>
                       <h1 className="text-2xl font-extrabold text-slate-950">
@@ -9331,7 +9392,7 @@ function DashboardContent() {
                     const pickedStaff = staffList.find((x) => String(x.id) === quickPayStaffId) || staffList[0];
                     const pickedSummary = pickedStaff ? getStaffAttendanceSummary(pickedStaff) : null;
                     return (
-                      <div className="bg-white rounded-2xl border border-amber-200 p-4 shadow-sm space-y-3 text-xs">
+                      <div className="min-w-0 w-full overflow-hidden bg-white rounded-2xl border border-amber-200 p-4 shadow-sm space-y-3 text-xs">
                         <div className="flex items-center justify-between">
                           <div>
                             <h3 className="font-extrabold text-slate-950 text-sm">Quick Employee Payment, Salary &amp; Kharch</h3>
@@ -9598,14 +9659,16 @@ function DashboardContent() {
                                           ? `Adv ₹${Math.abs(entry.runningLeftAfter).toLocaleString("en-IN")}`
                                           : `Left ₹${entry.runningLeftAfter.toLocaleString("en-IN")}`}
                                       </span>
-                                      <button
-                                        type="button"
-                                        onClick={() => handleDeleteStaffPayment(pickedStaff.id, entry.id)}
-                                        className="p-1 text-slate-400 hover:text-red-600 shrink-0"
-                                        title="Delete entry"
-                                      >
-                                        <Trash2 className="w-3.5 h-3.5" />
-                                      </button>
+                                      {userRole === "owner" && (
+                                        <button
+                                          type="button"
+                                          onClick={() => handleDeleteStaffPayment(pickedStaff.id, entry.id)}
+                                          className="p-1 text-slate-400 hover:text-red-600 shrink-0"
+                                          title="Delete entry"
+                                        >
+                                          <Trash2 className="w-3.5 h-3.5" />
+                                        </button>
+                                      )}
                                     </div>
                                   </div>
                                 ))}
@@ -9677,13 +9740,52 @@ function DashboardContent() {
                     </div>
                   ) : (
                     <>
+                      {/* Search & Status Filter Strip for Small Business Staff */}
+                      <div className="bg-white rounded-2xl border border-slate-200 p-3 shadow-xs flex flex-col sm:flex-row sm:items-center gap-2.5 min-w-0">
+                        <div className="relative flex-1 min-w-0">
+                          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                          <input
+                            type="text"
+                            value={staffSearch}
+                            onChange={(e) => setStaffSearch(e.target.value)}
+                            placeholder="Search staff by name, trade, or phone..."
+                            className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-slate-900"
+                          />
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold">
+                          {(
+                            [
+                              { key: "all", label: `All (${staffList.length})` },
+                              { key: "unmarked", label: "Unmarked" },
+                              { key: "present", label: "Present" },
+                              ...(isSimpleMode ? [{ key: "theka", label: "Theka" }] : []),
+                            ] as Array<{ key: "all" | "unmarked" | "present" | "theka"; label: string }>
+                          ).map((f) => (
+                            <button
+                              key={f.key}
+                              type="button"
+                              onClick={() => setStaffStatusFilter(f.key)}
+                              className={`px-2.5 py-1.5 rounded-lg border transition ${staffStatusFilter === f.key ? "bg-slate-900 text-white border-slate-900" : "bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100"}`}
+                            >
+                              {f.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      {visibleStaffList.length === 0 ? (
+                        <div className="bg-white rounded-2xl border border-dashed border-slate-200 p-8 text-center text-xs text-slate-500">
+                          No staff members match your search or filter.
+                        </div>
+                      ) : (
+                        <>
                       {/* Mobile App Attendance & Salary Cards */}
-                      <div className="md:hidden space-y-3">
-                        {staffList.map((st) => {
+                      <div className="md:hidden space-y-3 min-w-0">
+                        {visibleStaffList.map((st) => {
                           const summary = getStaffAttendanceSummary(st);
                           const todayStatus = getStaffDayStatus(st, currentDayOfMonth);
                           return (
-                            <div key={st.id} className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs space-y-3">
+                            <div key={st.id} className="min-w-0 w-full overflow-hidden bg-white rounded-2xl border border-slate-200 p-4 shadow-xs space-y-3">
                               <div className="flex items-start justify-between gap-2">
                                 <div className="min-w-0">
                                   <div className="flex items-center gap-2 flex-wrap">
@@ -9964,14 +10066,16 @@ function DashboardContent() {
                                                   >
                                                     {job.status === "completed" ? "Completed ✓" : "Active · Mark Done"}
                                                   </button>
-                                                  <button
-                                                    type="button"
-                                                    onClick={() => handleDeleteStaffTheka(st.id, job.id)}
-                                                    className="p-1 text-slate-400 hover:text-red-600 ml-auto"
-                                                    title="Delete Theka"
-                                                  >
-                                                    <Trash2 className="w-3.5 h-3.5" />
-                                                  </button>
+                                                  {userRole === "owner" && (
+                                                    <button
+                                                      type="button"
+                                                      onClick={() => handleDeleteStaffTheka(st.id, job.id)}
+                                                      className="p-1 text-slate-400 hover:text-red-600 ml-auto"
+                                                      title="Delete Theka"
+                                                    >
+                                                      <Trash2 className="w-3.5 h-3.5" />
+                                                    </button>
+                                                  )}
                                                 </>
                                               )}
                                             </div>
@@ -9990,9 +10094,11 @@ function DashboardContent() {
                                                       <span className={`text-[9px] font-bold tabular-nums ${pay.runningLeftAfter < 0 ? "text-rose-700" : pay.runningLeftAfter === 0 ? "text-emerald-700" : "text-slate-500"}`}>
                                                         {pay.runningLeftAfter < 0 ? `Adv ₹${Math.abs(pay.runningLeftAfter).toLocaleString("en-IN")}` : pay.runningLeftAfter === 0 ? "Settled" : `Left ₹${pay.runningLeftAfter.toLocaleString("en-IN")}`}
                                                       </span>
-                                                      <button type="button" onClick={() => handleDeleteStaffPayment(st.id, pay.id)} className="text-slate-400 hover:text-red-600">
-                                                        <Trash2 className="w-3 h-3" />
-                                                      </button>
+                                                      {userRole === "owner" && (
+                                                        <button type="button" onClick={() => handleDeleteStaffPayment(st.id, pay.id)} className="text-slate-400 hover:text-red-600">
+                                                          <Trash2 className="w-3 h-3" />
+                                                        </button>
+                                                      )}
                                                     </div>
                                                   </div>
                                                 ))}
@@ -10247,14 +10353,16 @@ function DashboardContent() {
                                                   ? `Adv ₹${Math.abs(entry.runningLeftAfter).toLocaleString("en-IN")}`
                                                   : `Left ₹${entry.runningLeftAfter.toLocaleString("en-IN")}`}
                                               </span>
-                                              <button
-                                                type="button"
-                                                onClick={() => handleDeleteStaffPayment(st.id, entry.id)}
-                                                className="p-1 text-slate-400 hover:text-red-600"
-                                                title="Delete entry"
-                                              >
-                                                <Trash2 className="w-3 h-3" />
-                                              </button>
+                                              {userRole === "owner" && (
+                                                <button
+                                                  type="button"
+                                                  onClick={() => handleDeleteStaffPayment(st.id, entry.id)}
+                                                  className="p-1 text-slate-400 hover:text-red-600"
+                                                  title="Delete entry"
+                                                >
+                                                  <Trash2 className="w-3 h-3" />
+                                                </button>
+                                              )}
                                             </div>
                                           </div>
                                         ))}
@@ -10264,14 +10372,26 @@ function DashboardContent() {
                                 </div>
                               )}
 
-                              <button
-                                type="button"
-                                onClick={() => setSelectedStaffForPayslip(st)}
-                                className="w-full py-2 rounded-xl bg-emerald-50 text-emerald-700 font-bold text-xs border border-emerald-200 hover:bg-emerald-100 flex items-center justify-center gap-1.5"
-                              >
-                                <Printer className="w-3.5 h-3.5" />
-                                <span>Open Salary Slip</span>
-                              </button>
+                              <div className="flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => setSelectedStaffForPayslip(st)}
+                                  className="flex-1 py-2 rounded-xl bg-emerald-50 text-emerald-700 font-bold text-xs border border-emerald-200 hover:bg-emerald-100 flex items-center justify-center gap-1.5"
+                                >
+                                  <Printer className="w-3.5 h-3.5" />
+                                  <span>Open Salary Slip</span>
+                                </button>
+                                {userRole === "owner" && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteStaff(st.id, st.name)}
+                                    title="Remove Staff"
+                                    className="px-3 py-2 rounded-xl border border-red-200 bg-red-50/70 text-red-700 hover:bg-red-100 transition"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                              </div>
                             </div>
                           );
                         })}
@@ -10292,7 +10412,7 @@ function DashboardContent() {
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-slate-100 text-slate-700">
-                            {staffList.map((st) => {
+                            {visibleStaffList.map((st) => {
                               const summary = getStaffAttendanceSummary(st);
                               const todayStatus = getStaffDayStatus(st, currentDayOfMonth);
                               return (
@@ -10528,6 +10648,7 @@ function DashboardContent() {
                                         onClick={() => {
                                           setStaffAdvOpenId(staffAdvOpenId === st.id ? null : st.id);
                                           setStaffOtOpenId(null);
+                                          setStaffThekaOpenId(null);
                                           setStaffAdvInput("");
                                         }}
                                         className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-amber-50 text-amber-800 font-semibold border border-amber-200 hover:bg-amber-100 transition shadow-2xs"
@@ -10554,6 +10675,16 @@ function DashboardContent() {
                                         <Printer className="w-3 h-3" />
                                         <span>Payslip</span>
                                       </button>
+                                      {userRole === "owner" && (
+                                        <button
+                                          type="button"
+                                          onClick={() => handleDeleteStaff(st.id, st.name)}
+                                          title="Remove Staff"
+                                          className="inline-flex items-center p-1.5 rounded-lg border border-red-200 bg-red-50/70 text-red-600 hover:bg-red-100 transition"
+                                        >
+                                          <Trash2 className="w-3.5 h-3.5" />
+                                        </button>
+                                      )}
                                     </div>
                                   </td>
                                 </tr>
@@ -10659,14 +10790,16 @@ function DashboardContent() {
                                                       >
                                                         {job.status === "completed" ? "Completed ✓" : "Mark Completed"}
                                                       </button>
-                                                      <button
-                                                        type="button"
-                                                        onClick={() => handleDeleteStaffTheka(st.id, job.id)}
-                                                        className="p-1 text-slate-400 hover:text-red-600 ml-auto"
-                                                        title="Delete Theka"
-                                                      >
-                                                        <Trash2 className="w-3.5 h-3.5" />
-                                                      </button>
+                                                      {userRole === "owner" && (
+                                                        <button
+                                                          type="button"
+                                                          onClick={() => handleDeleteStaffTheka(st.id, job.id)}
+                                                          className="p-1 text-slate-400 hover:text-red-600 ml-auto"
+                                                          title="Delete Theka"
+                                                        >
+                                                          <Trash2 className="w-3.5 h-3.5" />
+                                                        </button>
+                                                      )}
                                                     </>
                                                   )}
                                                 </div>
@@ -10685,9 +10818,11 @@ function DashboardContent() {
                                                           <span className={`text-[10px] font-bold tabular-nums ${pay.runningLeftAfter < 0 ? "text-rose-700" : pay.runningLeftAfter === 0 ? "text-emerald-700" : "text-slate-500"}`}>
                                                             {pay.runningLeftAfter < 0 ? `Adv ₹${Math.abs(pay.runningLeftAfter).toLocaleString("en-IN")}` : pay.runningLeftAfter === 0 ? "Settled" : `Left ₹${pay.runningLeftAfter.toLocaleString("en-IN")}`}
                                                           </span>
-                                                          <button type="button" onClick={() => handleDeleteStaffPayment(st.id, pay.id)} className="text-slate-400 hover:text-red-600">
-                                                            <Trash2 className="w-3 h-3" />
-                                                          </button>
+                                                          {userRole === "owner" && (
+                                                            <button type="button" onClick={() => handleDeleteStaffPayment(st.id, pay.id)} className="text-slate-400 hover:text-red-600">
+                                                              <Trash2 className="w-3 h-3" />
+                                                            </button>
+                                                          )}
                                                         </div>
                                                       </div>
                                                     ))}
@@ -10707,35 +10842,55 @@ function DashboardContent() {
                           </tbody>
                         </table>
                       </div>
+                        </>
+                      )}
 
                       {/* Monthly Attendance Calendar & Present-Basis Salary Breakdown */}
                       {(() => {
                         const activeStaff =
                           staffList.find((s) => s.id === selectedCalendarStaffId) || staffList[0];
                         if (!activeStaff) return null;
-                        const calSummary = getStaffAttendanceSummary(activeStaff);
+                        const calSummary = getStaffAttendanceSummary(activeStaff, activeCalMonth);
                         return (
-                          <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-4">
+                          <div className="min-w-0 w-full overflow-hidden bg-white rounded-2xl border border-slate-200 p-4 sm:p-6 shadow-sm space-y-4">
                             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100">
                               <div>
                                 <h2 className="text-sm font-bold text-slate-950">
-                                  Monthly Attendance Calendar ({currentYearMonth}) — {activeStaff.name}
+                                  Monthly Attendance Calendar ({activeCalMonth}) — {activeStaff.name}
                                 </h2>
                                 <p className="text-xs text-slate-500 mt-0.5">
-                                  Click any date cell below to toggle Present (P) → Half Day (H) → Absent (A). Salary updates automatically on present basis.
+                                  Click any date cell below to toggle Present (P) → Half Day (H) → Absent (A) → Unmarked. Salary updates automatically on present basis.
                                 </p>
                               </div>
-                              <ModernSelect
-                                value={activeStaff.id}
-                                onChange={(e) => setSelectedCalendarStaffId(Number(e.target.value))}
-                                className="px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold text-slate-900"
-                              >
-                                {staffList.map((s) => (
-                                  <option key={s.id} value={s.id}>
-                                    {s.name} ({s.trade})
-                                  </option>
-                                ))}
-                              </ModernSelect>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <input
+                                  type="month"
+                                  value={activeCalMonth}
+                                  max={currentYearMonth}
+                                  onChange={(e) => {
+                                    if (e.target.value) setStaffCalendarMonth(e.target.value);
+                                  }}
+                                  className="px-2.5 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold text-slate-800"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => handleFillUnmarkedMonthPresent(activeStaff.id, activeCalMonth)}
+                                  className="px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold hover:bg-emerald-100 transition"
+                                >
+                                  ✓ Fill Past Days Present
+                                </button>
+                                <ModernSelect
+                                  value={activeStaff.id}
+                                  onChange={(e) => setSelectedCalendarStaffId(Number(e.target.value))}
+                                  className="px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold text-slate-900"
+                                >
+                                  {staffList.map((s) => (
+                                    <option key={s.id} value={s.id}>
+                                      {s.name} ({s.trade})
+                                    </option>
+                                  ))}
+                                </ModernSelect>
+                              </div>
                             </div>
 
                             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
@@ -10766,23 +10921,33 @@ function DashboardContent() {
 
                             <div>
                               <div className="grid grid-cols-7 gap-1 sm:gap-2 pt-2">
-                                {Array.from({ length: daysInCurrentMonth }, (_, idx) => idx + 1).map((dayNum) => {
-                                  const status = getStaffDayStatus(activeStaff, dayNum);
-                                  const dateKey = `${currentYearMonth}-${String(dayNum).padStart(2, "0")}`;
+                                {Array.from({ length: daysInCalMonth }, (_, idx) => idx + 1).map((dayNum) => {
+                                  const status = getStaffDayStatus(activeStaff, dayNum, activeCalMonth);
+                                  const dateKey = `${activeCalMonth}-${String(dayNum).padStart(2, "0")}`;
+                                  const isFuture = status === "future";
                                   const nextStatus =
-                                    status === "present" ? "half_day" : status === "half_day" ? "absent" : "present";
+                                    status === "present"
+                                      ? "half_day"
+                                      : status === "half_day"
+                                        ? "absent"
+                                        : status === "absent"
+                                          ? "unmarked"
+                                          : "present";
                                   return (
                                     <button
                                       key={dayNum}
                                       type="button"
+                                      disabled={isFuture}
                                       onClick={() => handleSetStaffAttendance(activeStaff.id, dateKey, nextStatus)}
-                                      className={`p-1.5 sm:p-2.5 rounded-lg sm:rounded-xl border text-center transition flex flex-col items-center justify-center gap-0.5 sm:gap-1 ${status === "present"
-                                        ? "bg-emerald-50 border-emerald-200 text-emerald-800 hover:bg-emerald-100"
-                                        : status === "half_day"
-                                          ? "bg-amber-50 border-amber-200 text-amber-800 hover:bg-amber-100"
-                                          : status === "absent"
-                                            ? "bg-red-50 border-red-200 text-red-700 hover:bg-red-100"
-                                            : "bg-slate-50 border-slate-200 text-slate-400 hover:bg-slate-100"
+                                      className={`p-1.5 sm:p-2.5 rounded-lg sm:rounded-xl border text-center transition flex flex-col items-center justify-center gap-0.5 sm:gap-1 ${isFuture
+                                        ? "bg-slate-50/40 border-slate-100 text-slate-300 cursor-not-allowed"
+                                        : status === "present"
+                                          ? "bg-emerald-50 border-emerald-200 text-emerald-800 hover:bg-emerald-100"
+                                          : status === "half_day"
+                                            ? "bg-amber-50 border-amber-200 text-amber-800 hover:bg-amber-100"
+                                            : status === "absent"
+                                              ? "bg-red-50 border-red-200 text-red-700 hover:bg-red-100"
+                                              : "bg-slate-50 border-slate-200 text-slate-400 hover:bg-slate-100"
                                         }`}
                                     >
                                       <span className="text-[11px] font-bold">{dayNum}</span>

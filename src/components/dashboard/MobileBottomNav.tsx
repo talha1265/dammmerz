@@ -322,7 +322,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = memo(({
       {/* Fixed Native-Style 6-Tab Mobile App Bottom Navigation */}
       <nav
         aria-label="Mobile Bottom Navigation"
-        className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200/90 px-1 pt-1.5 pb-[calc(0.45rem+env(safe-area-inset-bottom))] grid grid-cols-6 items-center shadow-[0_-6px_24px_rgba(15,23,42,0.06)] select-none"
+        className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200/90 px-2 pt-1.5 pb-[calc(0.45rem+env(safe-area-inset-bottom))] grid grid-cols-6 items-center shadow-[0_-6px_24px_rgba(15,23,42,0.06)] select-none overflow-hidden"
       >
         {tabs.map((tab) => {
           const isActive = activeView === tab.key;
