@@ -210,7 +210,7 @@ export const ServiceMidOverview: React.FC<ServiceMidOverviewProps> = ({
   }
 
   return (
-    <div className="space-y-4 sm:space-y-6 max-w-7xl mx-auto">
+    <div className="space-y-4 sm:space-y-6 w-full max-w-7xl mx-auto min-w-0">
       {/* First-Time Empty Workspace Quick Start */}
       {userRole === "owner" &&
         data.inventory.length === 0 &&
@@ -356,6 +356,12 @@ export const ServiceMidOverview: React.FC<ServiceMidOverviewProps> = ({
             <span className="sm:hidden">{formatCompact(totalSalesInr)}</span>
             <span className="hidden sm:inline">₹{totalSalesInr.toLocaleString("en-IN")}</span>
           </p>
+          <div className="w-full h-1.5 rounded-full bg-slate-100 overflow-hidden">
+            <div
+              style={{ width: `${Math.max(4, Math.min(100, collectionPct))}%` }}
+              className="h-full rounded-full bg-emerald-500 transition-all duration-500"
+            />
+          </div>
           <p className="text-[10.5px] sm:text-xs text-slate-500 truncate">
             Due: <b className="text-amber-700">{formatCompact(totalDebtorsReceivablesInr)}</b>
             {unreleasedRetentionInr > 0 ? (

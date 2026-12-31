@@ -137,19 +137,41 @@ export const SmallBusinessPurchasesView: React.FC<SmallBusinessPurchasesViewProp
   }, [branchScopedPurchases, data.inventory, deferredSearch, catFilter, statusFilter, sortBy]);
 
   return (
-    <div className="space-y-5 max-w-7xl mx-auto">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl sm:text-2xl font-extrabold text-slate-950">
-            {isSimpleMode ? "Maal Kharid (Purchases)" : "Purchases & Vendor Purchase Orders"}
-          </h1>
-          <p className="text-xs text-slate-500 mt-1">
-            {isSimpleMode
-              ? "Maal kharido, alag rate wale lot alag rakho, aur stock apne aap update karo."
-              : "Buy items by category — delivered purchases automatically update Stock Management & activity logs."}
-          </p>
+    <div className="space-y-4 sm:space-y-5 w-full max-w-7xl mx-auto min-w-0">
+      <div className="space-y-3 min-w-0">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="min-w-0">
+            <h1 className="text-xl sm:text-2xl font-extrabold text-slate-950 tracking-tight">
+              {isSimpleMode ? "Maal Kharid (Purchases)" : "Purchases & Vendor Purchase Orders"}
+            </h1>
+            <p className="text-xs text-slate-500 mt-1">
+              {isSimpleMode
+                ? "Maal kharido, alag rate wale lot alag rakho, aur stock apne aap update karo."
+                : "Buy items by category — delivered purchases automatically update Stock Management & activity logs."}
+            </p>
+          </div>
+          <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 shrink-0 w-full sm:w-auto">
+            <button
+              type="button"
+              onClick={onOpenNewPurchase}
+              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-extrabold shadow-xs hover:bg-emerald-700 active:scale-95 transition"
+            >
+              <Plus className="w-4 h-4 shrink-0" />
+              <span className="truncate">{isSimpleMode ? "Maal Kharid" : "New Purchase"}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveView("inventory")}
+              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-white border border-slate-200 text-slate-800 text-xs font-bold shadow-xs hover:bg-slate-50 active:scale-95 transition"
+            >
+              <Package className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+              <span className="truncate">{isSimpleMode ? "Stock Dekho" : "Open Stock"}</span>
+            </button>
+          </div>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+
+        {/* Scrollable Quick Utilities Strip */}
+        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5 min-w-0">
           <button
             type="button"
             onClick={() => {
@@ -158,25 +180,10 @@ export const SmallBusinessPurchasesView: React.FC<SmallBusinessPurchasesViewProp
                 `Kul maal kharid ${totalPurchasesInr} rupaye. Dena hai ${baki} rupaye. ${pendingStockPos} order abhi aane wale hain.`
               );
             }}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-800 text-xs font-bold hover:bg-indigo-100 transition"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-800 text-xs font-bold hover:bg-indigo-100 whitespace-nowrap shrink-0 transition"
           >
             <Volume2 className="w-3.5 h-3.5" />
             <span>Suno</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveView("inventory")}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-slate-200 text-slate-800 text-xs font-bold shadow-xs hover:bg-slate-50 transition"
-          >
-            <Package className="w-3.5 h-3.5 text-emerald-600" />
-            <span>{isSimpleMode ? "Stock Dekho" : "Open Stock"}</span>
-          </button>
-          <button
-            onClick={exportPurchasesCSV}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-slate-200 text-slate-800 text-xs font-semibold shadow-xs hover:bg-slate-50 transition"
-          >
-            <Download className="w-3.5 h-3.5 text-blue-600" />
-            <span>Export CSV</span>
           </button>
           {totalCreditorsPayablesInr > 0 && (
             <button
@@ -185,7 +192,7 @@ export const SmallBusinessPurchasesView: React.FC<SmallBusinessPurchasesViewProp
                 setSelectedPoForPayId(null);
                 setModalOpen("supplier_payment");
               }}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold hover:bg-emerald-100 transition"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold hover:bg-emerald-100 whitespace-nowrap shrink-0 transition"
             >
               <Wallet className="w-3.5 h-3.5 text-emerald-600" />
               <span>{isSimpleMode ? "Pay Supplier" : "Part Payment"}</span>
@@ -194,17 +201,18 @@ export const SmallBusinessPurchasesView: React.FC<SmallBusinessPurchasesViewProp
           <button
             type="button"
             onClick={() => setModalOpen("stock_return")}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-slate-200 text-slate-800 text-xs font-semibold shadow-xs hover:bg-slate-50 transition"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-slate-800 text-xs font-semibold shadow-xs hover:bg-slate-50 whitespace-nowrap shrink-0 transition"
           >
             <RotateCcw className="w-3.5 h-3.5 text-rose-600" />
             <span>{isSimpleMode ? "Return (Wapsi)" : "Supplier Return"}</span>
           </button>
           <button
-            onClick={onOpenNewPurchase}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-extrabold shadow-sm hover:bg-emerald-700 transition"
+            type="button"
+            onClick={exportPurchasesCSV}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-slate-800 text-xs font-semibold shadow-xs hover:bg-slate-50 whitespace-nowrap shrink-0 transition"
           >
-            <Plus className="w-4 h-4" />
-            <span>{isSimpleMode ? "Maal Kharid" : "Create Purchase Order"}</span>
+            <Download className="w-3.5 h-3.5 text-blue-600" />
+            <span>Export CSV</span>
           </button>
         </div>
       </div>
@@ -287,7 +295,7 @@ export const SmallBusinessPurchasesView: React.FC<SmallBusinessPurchasesViewProp
 
       {/* Category Spend Pills */}
       {categoryStats.length > 0 && (
-        <div className="bg-white rounded-2xl border border-slate-200 p-3.5 shadow-xs space-y-2.5">
+        <div className="bg-white rounded-2xl border border-slate-200 p-3.5 shadow-xs space-y-2.5 min-w-0 w-full overflow-hidden">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-[11px] font-extrabold text-slate-700 uppercase tracking-wider">
               Filter by Stock Category
@@ -336,8 +344,8 @@ export const SmallBusinessPurchasesView: React.FC<SmallBusinessPurchasesViewProp
       )}
 
       {/* Search + Status Filter */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-3 shadow-xs flex flex-col sm:flex-row sm:items-center gap-2.5">
-        <div className="relative flex-1">
+      <div className="bg-white rounded-2xl border border-slate-200 p-3 shadow-xs flex flex-col sm:flex-row sm:items-center gap-2.5 min-w-0 w-full">
+        <div className="relative flex-1 min-w-0">
           <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
           <input
             type="text"
@@ -347,7 +355,7 @@ export const SmallBusinessPurchasesView: React.FC<SmallBusinessPurchasesViewProp
             className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-slate-900"
           />
         </div>
-        <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold">
+        <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold min-w-0">
           {(
             [
               { key: "all", label: "All" },
@@ -373,7 +381,7 @@ export const SmallBusinessPurchasesView: React.FC<SmallBusinessPurchasesViewProp
             aria-label="Sort purchases"
             value={sortBy}
             onChange={(e) => setSortBy(e.target.value as "newest_date" | "unpaid_first" | "highest")}
-            className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 font-bold"
+            className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 font-bold min-w-0 max-w-full flex-1 sm:flex-initial"
           >
             <option value="newest_date">Newest Date First</option>
             <option value="unpaid_first">Unpaid First</option>
@@ -403,16 +411,16 @@ export const SmallBusinessPurchasesView: React.FC<SmallBusinessPurchasesViewProp
       ) : (
         <>
           {/* Mobile Cards */}
-          <div className="md:hidden space-y-3">
+          <div className="md:hidden space-y-3 min-w-0">
             {filteredPurchases.map((po) => {
               const lines = getEffectivePurchaseLines(po, data.inventory);
               const matchedGrn = (data.goodsReceiptNotes || []).find(
                 (g) => g.poNumber.toLowerCase() === po.poNumber.toLowerCase()
               );
               return (
-                <div key={po.id} className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs space-y-3">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
+                <div key={po.id} className="bg-white rounded-2xl border border-slate-200 p-3.5 shadow-xs space-y-3 min-w-0 w-full overflow-hidden">
+                  <div className="flex items-start justify-between gap-2 min-w-0">
+                    <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5 flex-wrap">
                         <span className="font-mono font-bold text-slate-900 text-xs">{po.poNumber}</span>
                         {po.purchaseDate && (
@@ -425,7 +433,7 @@ export const SmallBusinessPurchasesView: React.FC<SmallBusinessPurchasesViewProp
                         </span>
                       </div>
                       <h4 className="font-extrabold text-slate-950 text-sm mt-1 truncate">{po.vendorName}</h4>
-                      <p className="text-[11px] text-slate-500">{po.siteName}</p>
+                      <p className="text-[11px] text-slate-500 truncate">{po.siteName}</p>
                     </div>
                     <div className="text-right shrink-0">
                       <p className="text-base font-extrabold text-slate-950 tabular-nums">
@@ -460,7 +468,7 @@ export const SmallBusinessPurchasesView: React.FC<SmallBusinessPurchasesViewProp
                     )}
                   </div>
 
-                  <p className="text-[11px] text-slate-700 bg-slate-50 px-3 py-2 rounded-xl border border-slate-100">
+                  <p className="text-[11px] text-slate-700 bg-slate-50 px-3 py-2 rounded-xl border border-slate-100 break-words">
                     {po.itemsSummary}
                   </p>
 

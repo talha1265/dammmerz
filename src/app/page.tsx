@@ -72,10 +72,10 @@ export default function LandingPage() {
               Sign In
             </Link>
             <Link
-              href="/dashboard"
+              href="/dashboard?auth_mode=register"
               className="inline-flex items-center gap-1.5 sm:gap-2 px-3.5 sm:px-4 py-2 rounded-xl bg-slate-900 text-white text-xs sm:text-sm font-semibold hover:bg-slate-800 active:scale-95 transition shadow-sm whitespace-nowrap"
             >
-              <span>Open Application</span>
+              <span>Create Account</span>
               <ArrowRight className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
             </Link>
           </div>

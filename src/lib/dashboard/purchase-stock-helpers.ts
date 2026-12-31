@@ -108,6 +108,54 @@ export function deductStockWithBatches(
   };
 }
 
+/**
+ * Adjusts stock by a signed delta while keeping rateBatches synchronized
+ * (FIFO deduction on negative delta, latest/matching batch increment on positive delta).
+ */
+export function adjustStockWithBatches(
+  item: MockState["inventory"][number],
+  delta: number,
+  todayIso: string
+): MockState["inventory"][number] {
+  if (!delta) return item;
+  if (delta < 0) return deductStockWithBatches(item, Math.abs(delta));
+
+  const nextQty = Math.max(0, item.currentStock + delta);
+  const existingBatches = (item.rateBatches || []).filter((b) => b.quantity > 0);
+  if (existingBatches.length === 0) {
+    return {
+      ...item,
+      currentStock: nextQty,
+      lastRestocked: todayIso,
+      status: computeStockStatus(nextQty, item.minThreshold),
+    };
+  }
+
+  const nextBatches = existingBatches.map((b) => ({ ...b }));
+  const matchIdx = nextBatches.findIndex((b) => Math.abs(b.unitCost - item.unitCost) < 0.001);
+  if (matchIdx >= 0) {
+    nextBatches[matchIdx] = {
+      ...nextBatches[matchIdx],
+      quantity: nextBatches[matchIdx].quantity + delta,
+    };
+  } else {
+    nextBatches.push({
+      id: Date.now(),
+      date: todayIso,
+      quantity: delta,
+      unitCost: item.unitCost,
+    });
+  }
+
+  return {
+    ...item,
+    currentStock: nextQty,
+    lastRestocked: todayIso,
+    rateBatches: nextBatches,
+    status: computeStockStatus(nextQty, item.minThreshold),
+  };
+}
+
 /** Returns a single category name when all items share one, else "Mixed". */
 export function derivePurchaseCategory(
   lineItems: PurchaseLineItem[] = [],

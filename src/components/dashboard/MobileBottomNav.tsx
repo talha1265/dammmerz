@@ -2,6 +2,7 @@
 
 import React, { memo, useState } from "react";
 import {
+  BarChart3,
   Bot,
   ClipboardList,
   HardHat,
@@ -49,7 +50,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = memo(({
         { key: "overview", label: "Home", icon: <LayoutGrid className="w-[18px] h-[18px]" /> },
         { key: "shops", label: "Shops", icon: <Store className="w-[18px] h-[18px]" /> },
         { key: "inventory", label: "Stock", icon: <Warehouse className="w-[18px] h-[18px]" /> },
-        { key: "sales", label: isSimpleMode ? "Bikri" : "Sales", icon: <Receipt className="w-[18px] h-[18px]" /> },
+        { key: "sales", label: "Bills", icon: <Receipt className="w-[18px] h-[18px]" /> },
         { key: "ai_chat", label: "AI", icon: <Bot className="w-[18px] h-[18px]" /> },
         {
           key: "approvals",
@@ -62,7 +63,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = memo(({
         { key: "overview", label: "Home", icon: <LayoutGrid className="w-[18px] h-[18px]" /> },
         { key: "sites", label: "Sites", icon: <HardHat className="w-[18px] h-[18px]" /> },
         { key: "inventory", label: "Stock", icon: <Warehouse className="w-[18px] h-[18px]" /> },
-        { key: "sales", label: isSimpleMode ? "Bikri" : "Sales", icon: <Receipt className="w-[18px] h-[18px]" /> },
+        { key: "sales", label: "Bills", icon: <Receipt className="w-[18px] h-[18px]" /> },
         { key: "ai_chat", label: "AI", icon: <Bot className="w-[18px] h-[18px]" /> },
         {
           key: "approvals",
@@ -200,6 +201,28 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = memo(({
                       <div className="text-[10px] text-slate-600 truncate">Today&apos;s present/absent</div>
                     </div>
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuickAddSheetOpen(false);
+                      setActiveView("reports");
+                    }}
+                    className="col-span-2 p-3 rounded-2xl bg-indigo-50/80 border border-indigo-200 text-indigo-950 flex items-center justify-between gap-2.5 active:scale-95 transition"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0">
+                        <BarChart3 className="w-4 h-4" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-xs font-extrabold truncate">
+                          {isSimpleMode ? "GST Reports & Hisab / Munafa" : "Reports, P&L & GSTR-1 CSV"}
+                        </div>
+                        <div className="text-[10px] text-indigo-700 truncate">
+                          Download GSTR-1 Tax CSV, Purchases &amp; Profit Summary
+                        </div>
+                      </div>
+                    </div>
+                  </button>
                 </>
               ) : (
                 <>
@@ -299,6 +322,28 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = memo(({
                       <div className="text-[10px] text-slate-600 truncate">Stock &amp; materials</div>
                     </div>
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuickAddSheetOpen(false);
+                      setActiveView("reports");
+                    }}
+                    className="col-span-2 p-3 rounded-2xl bg-indigo-50/80 border border-indigo-200 text-indigo-950 flex items-center justify-between gap-2.5 active:scale-95 transition"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0">
+                        <BarChart3 className="w-4 h-4" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-xs font-extrabold truncate">
+                          {isSimpleMode ? "GST Reports & Hisab / Munafa" : "Reports, P&L & GSTR-1 CSV"}
+                        </div>
+                        <div className="text-[10px] text-indigo-700 truncate">
+                          Download GSTR-1 Tax CSV, Purchases &amp; Profit Summary
+                        </div>
+                      </div>
+                    </div>
+                  </button>
                 </>
               )}
             </div>
@@ -313,16 +358,16 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = memo(({
           onClick={() => setQuickAddSheetOpen(true)}
           title="Quick Add Action"
           aria-label="Quick Add Action"
-          className="md:hidden fixed bottom-[calc(5.2rem+env(safe-area-inset-bottom))] right-3.5 z-40 w-[52px] h-[52px] rounded-[18px] bg-[#0B1220] text-white shadow-[0_12px_28px_rgba(11,18,32,0.38)] flex items-center justify-center hover:bg-slate-800 active:scale-95 transition"
+          className="md:hidden fixed bottom-[calc(4.95rem+env(safe-area-inset-bottom))] right-3 z-40 w-12 h-12 rounded-2xl bg-gradient-to-br from-[#0b1220] via-slate-900 to-emerald-950 text-emerald-300 ring-1 ring-white/15 shadow-[0_14px_30px_rgba(11,18,32,0.34)] flex items-center justify-center hover:brightness-110 active:scale-95 transition"
         >
-          <Plus className="w-6 h-6 stroke-[2]" />
+          <Plus className="w-5 h-5 stroke-[2.4]" />
         </button>
       )}
 
       {/* Fixed Native-Style 6-Tab Mobile App Bottom Navigation */}
       <nav
         aria-label="Mobile Bottom Navigation"
-        className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200/90 px-2 pt-1.5 pb-[calc(0.45rem+env(safe-area-inset-bottom))] grid grid-cols-6 items-center shadow-[0_-6px_24px_rgba(15,23,42,0.06)] select-none overflow-hidden"
+        className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white/90 backdrop-blur-xl border-t border-slate-200/80 px-2 pt-1.5 pb-[calc(0.45rem+env(safe-area-inset-bottom))] grid grid-cols-6 items-center shadow-[0_-10px_30px_rgba(15,23,42,0.06)] select-none overflow-hidden"
       >
         {tabs.map((tab) => {
           const isActive = activeView === tab.key;
@@ -338,8 +383,8 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = memo(({
               <span
                 className={`relative flex flex-col items-center justify-center gap-1 w-full max-w-[60px] h-[52px] rounded-2xl text-[9.5px] sm:text-[10px] leading-none transition-all active:scale-95 ${
                   isActive
-                    ? "bg-[#0B1220] text-white font-bold shadow-[0_6px_16px_rgba(11,18,32,0.28)]"
-                    : "text-slate-500 font-semibold hover:text-slate-900"
+                    ? "bg-gradient-to-b from-[#0f172a] to-[#090d16] text-white font-bold shadow-[0_6px_16px_rgba(11,18,32,0.24)] ring-1 ring-slate-900/10"
+                    : "text-slate-400 font-semibold hover:text-slate-800"
                 }`}
               >
                 {tab.icon}

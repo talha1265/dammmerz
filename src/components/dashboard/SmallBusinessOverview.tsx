@@ -4,8 +4,11 @@ import React, { memo, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowRight,
+  ArrowUpRight,
+  BarChart3,
   CheckCircle2,
-  ClipboardList,
+  ChevronDown,
+  ChevronUp,
   Factory,
   HardHat,
   Mic,
@@ -24,6 +27,7 @@ import {
   Users,
   Volume2,
   VolumeX,
+  Wallet,
   Warehouse,
   Wifi,
   WifiOff,
@@ -46,7 +50,9 @@ export interface SmallBusinessOverviewProps {
   totalExpensesInr?: number;
   pendingApprovalsCount: number;
   setActiveView: React.Dispatch<React.SetStateAction<DashboardViewKey>>;
-  setSalesTab: React.Dispatch<React.SetStateAction<"all" | "orders" | "invoices" | "pos" | "customers" | "estimates">>;
+  setSalesTab: React.Dispatch<
+    React.SetStateAction<"all" | "orders" | "invoices" | "pos" | "customers" | "estimates">
+  >;
   setModalOpen: React.Dispatch<React.SetStateAction<DashboardModalKey>>;
   setSelectedInvoiceForBill?: React.Dispatch<React.SetStateAction<MockState["sales"][0] | null>>;
   setSelectedShopBillForPrint?: React.Dispatch<React.SetStateAction<MockState["shopSales"][0] | null>>;
@@ -72,7 +78,6 @@ export interface SmallBusinessOverviewProps {
 export const SmallBusinessOverview: React.FC<SmallBusinessOverviewProps> = memo(({
   data,
   userRole,
-  isMfgFocused,
   totalSalesInr,
   totalPurchasesInr,
   totalInventoryValuationInr,
@@ -101,12 +106,13 @@ export const SmallBusinessOverview: React.FC<SmallBusinessOverviewProps> = memo(
 }) => {
   const [isOnline, setIsOnline] = useState(true);
   const [soundboxOn, setSoundboxOn] = useState(true);
-  const [greeting, setGreeting] = useState("Namaste");
+  const [greeting, setGreeting] = useState("Welcome");
   const [quickParty, setQuickParty] = useState("");
   const [quickAmount, setQuickAmount] = useState("");
   const [quickType, setQuickType] = useState<"cash" | "upi" | "udhar" | "expense">("upi");
   const [recentBillFilter, setRecentBillFilter] = useState<"all" | "partial" | "udhar" | "paid">("all");
   const [isListeningVoice, setIsListeningVoice] = useState(false);
+  const [showCharts, setShowCharts] = useState(false);
   const [chartLens, setChartLens] = useState<"all" | "money" | "stock">("all");
   const quickAmountRef = useRef<HTMLInputElement | null>(null);
 
@@ -140,7 +146,7 @@ export const SmallBusinessOverview: React.FC<SmallBusinessOverviewProps> = memo(
       window.speechSynthesis.cancel();
       const u = new SpeechSynthesisUtterance(text);
       u.lang = "en-IN";
-      u.rate = 0.95;
+      u.rate = 0.94;
       window.speechSynthesis.speak(u);
     } catch { }
   };
@@ -152,13 +158,13 @@ export const SmallBusinessOverview: React.FC<SmallBusinessOverviewProps> = memo(
       localStorage.setItem("dammerz_soundbox", next ? "on" : "off");
     } catch { }
     if (next) {
-      speakText("Soundbox chalu hai");
-      showToast("Voice Soundbox ON ✓");
+      speakText("Voice alert is on");
+      showToast("Voice Alert ON ✓");
     } else {
       if (typeof window !== "undefined" && "speechSynthesis" in window) {
         window.speechSynthesis.cancel();
       }
-      showToast("Voice Soundbox Muted");
+      showToast("Voice Alert Muted");
     }
   };
 
@@ -167,6 +173,7 @@ export const SmallBusinessOverview: React.FC<SmallBusinessOverviewProps> = memo(
   const posTotalInr = isProductAccount ? shopSales.reduce((acc, s) => acc + s.totalAmount, 0) : 0;
   const totalKamaiInr = totalSalesInr + posTotalInr;
   const netSurplusInr = totalKamaiInr - totalPurchasesInr - totalExpensesInr;
+  const profitMarginPct = totalKamaiInr > 0 ? Math.round((netSurplusInr / totalKamaiInr) * 100) : 0;
 
   const posCreditTotal = isProductAccount
     ? shopSales.reduce((a, b) => a + getShopSaleCreditDue(b), 0)
@@ -177,6 +184,7 @@ export const SmallBusinessOverview: React.FC<SmallBusinessOverviewProps> = memo(
 
   const lowItems = data.inventory.filter((i) => i.currentStock <= i.minThreshold || i.status !== "healthy");
   const outItems = data.inventory.filter((i) => i.currentStock <= 0);
+  const healthyItemsCount = Math.max(0, data.inventory.length - lowItems.length);
   const branches = data.shops || [];
   const warehouses = data.warehouses || [];
   const activeOrders = (data.customerOrders || []).filter((o) => o.orderStatus !== "cancelled");
@@ -201,11 +209,10 @@ export const SmallBusinessOverview: React.FC<SmallBusinessOverviewProps> = memo(
     () =>
       allBillsHistory
         .filter((b) => (recentBillFilter === "all" ? true : b.status === recentBillFilter))
-        .slice(0, 6),
+        .slice(0, 5),
     [allBillsHistory, recentBillFilter]
   );
 
-  // 1-Tap Repeat Customer Chips (so user doesn't have to type common names)
   const quickPartySuggestions = useMemo(() => {
     const names = new Set<string>();
     const skip = /^(walk-?in|counter sale|trade party|cash customer)/i;
@@ -225,7 +232,7 @@ export const SmallBusinessOverview: React.FC<SmallBusinessOverviewProps> = memo(
   }, [data.sales, data.customerOrders, shopSales]);
 
   const handleListenSummary = () => {
-    const summary = `Namaste! Total sales ${totalKamaiInr} rupaye hai. Parties se lena hai ${totalReceivableInr} rupaye. Stock mein kul ${data.inventory.length} items hain aur ${lowItems.length} items kam hain.`;
+    const summary = `Namaste! Total bikri ${totalKamaiInr} rupaye hai. Customers se lena hai ${totalReceivableInr} rupaye. Shop mein ${data.inventory.length} items hain aur ${lowItems.length} items kam hain.`;
     speakText(summary);
     showToast("Reading business summary aloud...");
   };
@@ -238,7 +245,7 @@ export const SmallBusinessOverview: React.FC<SmallBusinessOverviewProps> = memo(
       (window as unknown as { webkitSpeechRecognition?: new () => unknown }).webkitSpeechRecognition;
 
     if (!SpeechRec) {
-      showToast("Voice typing is unavailable in this browser — tap a party + ₹ button below.");
+      showToast("Voice typing is not supported here — tap the buttons below.");
       return;
     }
     try {
@@ -262,12 +269,13 @@ export const SmallBusinessOverview: React.FC<SmallBusinessOverviewProps> = memo(
         }
         const cleanWords = spoken
           .replace(/\d[\d,]*/g, "")
-          .replace(/\b(rupees?|rs|ka|ko|udhar|cash|upi|mila|diya)\b/gi, "")
+          .replace(/\b(rupees?|rs|ka|ko|udhar|credit|cash|upi|expense|paid|got)\b/gi, "")
           .trim();
         if (cleanWords) setQuickParty(cleanWords);
-        if (/\b(udhar|baki|credit)\b/i.test(spoken)) setQuickType("udhar");
+        if (/\b(udhar|baki|credit|due)\b/i.test(spoken)) setQuickType("udhar");
+        else if (/\b(kharch|expense|spent)\b/i.test(spoken)) setQuickType("expense");
         else if (/\bcash\b/i.test(spoken)) setQuickType("cash");
-        showToast(`Voice captured: "${spoken}"`);
+        showToast(`Heard: "${spoken}"`);
       };
       rec.start();
     } catch { }
@@ -277,7 +285,7 @@ export const SmallBusinessOverview: React.FC<SmallBusinessOverviewProps> = memo(
     e.preventDefault();
     const amt = Number(quickAmount) || 0;
     if (amt <= 0) {
-      showToast("Tap a +₹ button or enter amount first.");
+      showToast("Enter an amount or tap a +₹ button first.");
       quickAmountRef.current?.focus();
       return;
     }
@@ -285,15 +293,11 @@ export const SmallBusinessOverview: React.FC<SmallBusinessOverviewProps> = memo(
       quickParty.trim() ||
       (quickType === "udhar"
         ? isProductAccount
-          ? "Trade Party"
-          : "Site Client"
+          ? "Customer Credit"
+          : "Party Credit"
         : quickType === "expense"
-          ? isProductAccount
-            ? "Shop Expense"
-            : "Site Expense"
-          : isProductAccount
-            ? "Counter Sale"
-            : "Client Payment");
+          ? "Shop Expense"
+          : "Cash Sale");
     handleQuickCashOrUdhar({
       partyName: party,
       amount: amt,
@@ -302,10 +306,10 @@ export const SmallBusinessOverview: React.FC<SmallBusinessOverviewProps> = memo(
     if (soundboxOn) {
       speakText(
         quickType === "udhar"
-          ? `${party} ke naam ${amt} rupaye udhar likh diya`
+          ? `Saved ${amt} rupees credit for ${party}`
           : quickType === "expense"
-            ? `${amt} rupaye ${party} kharch likh diya`
-            : `${amt} rupaye ${quickType === "upi" ? "UPI" : "cash"} jama ho gaye`
+            ? `Saved ${amt} rupees expense for ${party}`
+            : `Received ${amt} rupees via ${quickType === "upi" ? "UPI" : "Cash"}`
       );
     }
     setQuickParty("");
@@ -313,18 +317,72 @@ export const SmallBusinessOverview: React.FC<SmallBusinessOverviewProps> = memo(
   };
 
   const waDailySummaryHref = `https://wa.me/?text=${encodeURIComponent(
-    `📊 *${data.businessProfile?.companyName || "Business"} — Daily Hisab*\n` +
-      `• Total Sales (Bikri): ₹${totalKamaiInr.toLocaleString("en-IN")}\n` +
-      `• Received (Jama): ₹${collectedInr.toLocaleString("en-IN")} (${collectionPct}%)\n` +
-      `• To Collect (Udhar): ₹${totalReceivableInr.toLocaleString("en-IN")}\n` +
-      `• Low Stock: ${lowItems.length} items\n` +
-      `• Net Profit (Bachat): ₹${netSurplusInr.toLocaleString("en-IN")}`
+    `📊 *${data.businessProfile?.companyName || "My Shop"} — Today's Summary*\n` +
+      `• Total Sales: ₹${totalKamaiInr.toLocaleString("en-IN")}\n` +
+      `• Money Received: ₹${collectedInr.toLocaleString("en-IN")}\n` +
+      `• Customer Pending: ₹${totalReceivableInr.toLocaleString("en-IN")}\n` +
+      `• Low Stock Items: ${lowItems.length}\n` +
+      `• Net Profit: ₹${netSurplusInr.toLocaleString("en-IN")}`
   )}`;
 
-  const hasAlerts = lowItems.length > 0 || pendingQueue.length > 0 || totalReceivableInr > 0;
+  const actionTiles = [
+    {
+      key: "bill",
+      icon: <Receipt className="w-5 h-5" />,
+      tileBg: "bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-200/80",
+      title: "New Bill",
+      sub: "Naya Bill",
+      onClick: () => setModalOpen(isProductAccount ? "pos_bill" : "sale"),
+    },
+    {
+      key: "udhar",
+      icon: <Users className="w-5 h-5" />,
+      tileBg: "bg-amber-50 text-amber-700 ring-1 ring-inset ring-amber-200/80",
+      title: "Udhar Khata",
+      sub: "Lena / Dena",
+      onClick: () => {
+        setSalesTab("customers");
+        setActiveView("sales");
+      },
+    },
+    {
+      key: "stock",
+      icon: <Package className="w-5 h-5" />,
+      tileBg: "bg-sky-50 text-sky-700 ring-1 ring-inset ring-sky-200/80",
+      title: "Check Stock",
+      sub: "Maal (+ / -)",
+      onClick: () => setActiveView("inventory"),
+    },
+    {
+      key: "buy",
+      icon: <ShoppingCart className="w-5 h-5" />,
+      tileBg: "bg-teal-50 text-teal-700 ring-1 ring-inset ring-teal-200/80",
+      title: "Buy Stock",
+      sub: "Maal Kharid",
+      onClick: () => setActiveView("purchases"),
+    },
+    {
+      key: "staff",
+      icon: <HardHat className="w-5 h-5" />,
+      tileBg: "bg-violet-50 text-violet-700 ring-1 ring-inset ring-violet-200/80",
+      title: "Staff & Hajri",
+      sub: "Pay / Theka",
+      onClick: () => setActiveView("staff"),
+    },
+    {
+      key: "gst",
+      icon: <BarChart3 className="w-5 h-5" />,
+      tileBg: "bg-indigo-50 text-indigo-700 ring-1 ring-inset ring-indigo-200/80",
+      title: "GST & Profit",
+      sub: "Hisab / CSV",
+      onClick: () => setActiveView("reports"),
+    },
+  ];
+
+  const isMoneyIn = quickType === "upi" || quickType === "cash";
 
   return (
-    <div className="space-y-5 sm:space-y-6 w-full max-w-6xl mx-auto min-w-0">
+    <div className="space-y-4 sm:space-y-6 w-full max-w-5xl mx-auto min-w-0">
       {/* Empty Workspace Helper */}
       {userRole === "owner" &&
         data.inventory.length === 0 &&
@@ -332,204 +390,236 @@ export const SmallBusinessOverview: React.FC<SmallBusinessOverviewProps> = memo(
         activeOrders.length === 0 &&
         branches.length === 0 &&
         data.sites.length === 0 && (
-          <div className="rounded-2xl border border-blue-200 bg-blue-50/60 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="rounded-3xl border border-indigo-200/80 bg-gradient-to-r from-indigo-50/90 via-white to-emerald-50/70 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 shadow-[0_2px_12px_rgba(15,23,42,0.04)]">
             <div className="flex items-start gap-3">
-              <div className="w-10 h-10 rounded-xl bg-blue-600 text-white flex items-center justify-center shrink-0">
+              <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-indigo-600 to-blue-700 text-white flex items-center justify-center shrink-0 shadow-sm">
                 <Sparkles className="w-5 h-5" />
               </div>
               <div>
-                <h3 className="text-sm font-bold text-slate-900">See How Everything Works with Sample Data</h3>
-                <p className="text-xs text-slate-600 mt-0.5">
-                  Load sample items, bills, and customer balances in 1 click (you can clear anytime).
+                <h3 className="text-sm sm:text-base font-extrabold text-slate-950">
+                  Explore with Ready Sample Data
+                </h3>
+                <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
+                  Load sample products, bills, and customer dues in 1 click (clear anytime).
                 </p>
               </div>
             </div>
             <button
               type="button"
               onClick={handleLoadSampleTemplate}
-              className="shrink-0 px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition"
+              className="shrink-0 px-4 py-2.5 rounded-xl bg-slate-950 hover:bg-slate-800 text-white text-xs sm:text-sm font-bold transition shadow-sm active:scale-95"
             >
-              + Load Demo Data
+              + Load Sample Data
             </button>
           </div>
         )}
 
-      {/* Mobile Clear Demo Data Banner (shown after loading sample data) */}
+      {/* Mobile Clear Demo Data Banner */}
       {userRole === "owner" && hasDemoData && (
-        <div className="md:hidden rounded-2xl border border-amber-200 bg-amber-50/70 p-3.5 flex items-center justify-between gap-3 shadow-2xs">
+        <div className="md:hidden rounded-2xl border border-amber-200/90 bg-amber-50/90 p-3.5 flex items-center justify-between gap-3 shadow-2xs">
           <div className="min-w-0">
             <p className="text-xs font-extrabold text-amber-950">Sample Demo Data Active</p>
-            <p className="text-[11px] text-amber-800/90 mt-0.5">
-              Clear sample records anytime to start with a clean workspace.
+            <p className="text-[11px] text-amber-800 mt-0.5">
+              Clear sample records anytime before starting your own work.
             </p>
           </div>
           <button
             type="button"
             onClick={handleClearAllData}
-            className="shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-red-200 text-red-700 text-xs font-bold hover:bg-red-50 active:scale-95 transition shadow-2xs"
+            className="shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-rose-200 text-rose-700 text-xs font-bold hover:bg-rose-50 active:scale-95 transition shadow-2xs"
           >
             <Trash2 className="w-3.5 h-3.5" />
-            <span>Clear Demo Data</span>
+            <span>Clear Data</span>
           </button>
         </div>
       )}
 
-      {/* 1. CALM, BRIGHT WELCOME CARD */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div className="space-y-1">
-          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 font-medium">
-            <span>
-              {greeting}, <b className="text-slate-800">{data.businessProfile?.ownerName || "Owner"}</b>
-            </span>
-            <span>•</span>
-            <span className="inline-flex items-center gap-1 text-emerald-700 font-semibold">
-              {isOnline ? <Wifi className="w-3.5 h-3.5" /> : <WifiOff className="w-3.5 h-3.5 text-amber-600" />}
-              <span>{isOnline ? "Saved & Synced" : "Saved Offline"}</span>
-            </span>
-          </div>
-          <h1 className="text-xl sm:text-2xl font-extrabold text-slate-950 tracking-tight">
-            {data.businessProfile?.companyName || "My Business Dashboard"}
-          </h1>
-          <p className="text-xs text-slate-500">
-            Simple Accounts (Hisab), Stock Control (Maal), &amp; Customer Credit (Udhar)
-          </p>
-          {activeBranchLabel && (
-            <div className="pt-1">
-              <span className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-indigo-50 border border-indigo-200 text-[11px] font-bold text-indigo-800">
-                <span>Filtered to: {activeBranchLabel}</span>
-                {onClearBranchFilter && (
-                  <button
-                    type="button"
-                    onClick={onClearBranchFilter}
-                    className="text-indigo-600 hover:text-indigo-950 underline"
-                  >
-                    Show All
-                  </button>
-                )}
-              </span>
+      {/* 1. CLEAN LIGHT EXECUTIVE HERO CARD */}
+      <div className="relative min-w-0 w-full overflow-hidden bg-gradient-to-br from-white via-white to-emerald-50/40 rounded-3xl border border-slate-200/90 p-4 sm:p-6 text-slate-900 shadow-[0_6px_24px_rgba(15,23,42,0.05)] space-y-4">
+        {/* Top Row: Shop Identity + Suno Voice Pill */}
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-emerald-600 to-teal-700 text-white font-display font-extrabold text-lg flex items-center justify-center shadow-sm shrink-0">
+              {(data.businessProfile?.companyName || "M").trim().charAt(0).toUpperCase()}
             </div>
-          )}
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="text-[11px] font-semibold text-slate-500">{greeting}</span>
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200/80 text-[10px] font-bold shrink-0">
+                  {isOnline ? <Wifi className="w-2.5 h-2.5" /> : <WifiOff className="w-2.5 h-2.5 text-amber-600" />}
+                  <span>{isOnline ? "Saved" : "Offline"}</span>
+                </span>
+              </div>
+              <h1 className="text-lg sm:text-2xl font-extrabold tracking-tight text-slate-950 truncate leading-tight mt-0.5">
+                {data.businessProfile?.companyName || "My Business Home"}
+              </h1>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={handleListenSummary}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-200/80 text-xs font-bold active:scale-95 transition"
+            >
+              <Volume2 className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+              <span>Suno</span>
+            </button>
+            <button
+              type="button"
+              onClick={toggleSoundbox}
+              aria-label="Toggle Voice Alert"
+              title={soundboxOn ? "Mute voice alert" : "Turn on voice alert"}
+              className={`p-2 rounded-xl border transition active:scale-95 ${
+                soundboxOn
+                  ? "bg-emerald-50 border-emerald-200 text-emerald-700"
+                  : "bg-slate-50 border-slate-200 text-slate-400"
+              }`}
+            >
+              {soundboxOn ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
+            </button>
+          </div>
         </div>
 
-        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 shrink-0 w-full sm:w-auto">
+        {/* Active Filter Pill (if scoped) */}
+        {activeBranchLabel && (
+          <div className="flex items-center">
+            <span className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-indigo-50 text-indigo-800 border border-indigo-200 text-[11px] font-bold max-w-full">
+              <span className="truncate">Filtered: {activeBranchLabel}</span>
+              {onClearBranchFilter && (
+                <button type="button" onClick={onClearBranchFilter} className="underline text-indigo-700 shrink-0">
+                  Show All
+                </button>
+              )}
+            </span>
+          </div>
+        )}
+
+        {/* Clean Light 3-Column Vitals Strip */}
+        <div className="grid grid-cols-3 divide-x divide-slate-200/80 rounded-2xl bg-slate-50/90 border border-slate-200/80 text-center">
+          <div className="py-2.5 px-2 min-w-0">
+            <p className="font-display text-sm sm:text-base font-extrabold text-emerald-700 tabular-nums leading-none">
+              {collectionPct}%
+            </p>
+            <p className="text-[10.5px] text-slate-500 font-semibold mt-1 truncate">
+              Bills Jama
+            </p>
+          </div>
+          <div className="py-2.5 px-2 min-w-0">
+            <p className="font-display text-sm sm:text-base font-extrabold text-slate-900 tabular-nums leading-none">
+              {healthyItemsCount}/{data.inventory.length}
+            </p>
+            <p className="text-[10.5px] text-slate-500 font-semibold mt-1 truncate">
+              Stock Thik
+            </p>
+          </div>
+          <div className="py-2.5 px-2 min-w-0">
+            <p className="font-display text-sm sm:text-base font-extrabold text-indigo-700 tabular-nums leading-none">
+              {staffTotal > 0 ? `${staffPresentCount}/${staffTotal}` : totalBillsCount}
+            </p>
+            <p className="text-[10.5px] text-slate-500 font-semibold mt-1 truncate">
+              {staffTotal > 0 ? "Staff Hajri" : "Total Bills"}
+            </p>
+          </div>
+        </div>
+
+        {/* 2 Crisp Single-Line Primary Buttons */}
+        <div className="grid grid-cols-2 sm:flex sm:items-center gap-2.5">
           <button
             type="button"
-            onClick={handleListenSummary}
-            className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold transition active:scale-95"
+            onClick={() => setModalOpen(isProductAccount ? "pos_bill" : "sale")}
+            className="min-h-[46px] sm:px-5 px-3 py-2.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow-[0_6px_16px_rgba(5,150,105,0.22)] active:scale-[0.98] transition"
           >
-            <Volume2 className="w-4 h-4 text-blue-600 shrink-0" />
-            <span>Listen (Suno)</span>
+            <Plus className="w-4 h-4 stroke-[2.5] shrink-0" />
+            <span className="truncate">New Bill (Bikri)</span>
           </button>
-
           <button
             type="button"
-            onClick={toggleSoundbox}
-            title={soundboxOn ? "Mute voice confirmation" : "Turn on voice confirmation"}
-            className={`inline-flex items-center justify-center gap-1.5 p-2.5 rounded-xl border text-xs font-bold transition active:scale-95 ${
-              soundboxOn
-                ? "bg-emerald-50 border-emerald-200 text-emerald-700"
-                : "bg-slate-50 border-slate-200 text-slate-400"
-            }`}
+            onClick={() => setModalOpen("purchase")}
+            className="min-h-[46px] sm:px-5 px-3 py-2.5 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow-sm active:scale-[0.98] transition"
           >
-            {soundboxOn ? <Volume2 className="w-4 h-4 shrink-0" /> : <VolumeX className="w-4 h-4 shrink-0" />}
-            <span className="sm:hidden">{soundboxOn ? "Sound On" : "Muted"}</span>
+            <ShoppingCart className="w-4 h-4 text-emerald-400 shrink-0" />
+            <span className="truncate">Buy Stock (Kharid)</span>
           </button>
-
           <a
             href={waDailySummaryHref}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-bold transition active:scale-95"
+            className="hidden sm:inline-flex items-center justify-center gap-1.5 px-4 py-2.5 min-h-[46px] rounded-2xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-xs font-bold text-emerald-800 ml-auto transition"
           >
             <Smartphone className="w-4 h-4 text-emerald-600 shrink-0" />
-            <span>Share Hisab</span>
+            <span>Share on WhatsApp</span>
           </a>
-
-          <button
-            type="button"
-            onClick={() => setModalOpen(isProductAccount ? "pos_bill" : "sale")}
-            className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs transition active:scale-95"
-          >
-            <Plus className="w-4 h-4 shrink-0" />
-            <span className="truncate">Make Bill</span>
-          </button>
         </div>
       </div>
 
-      {/* 2. TODAY'S SIMPLE REMINDERS (SWIPEABLE ON MOBILE) */}
-      {hasAlerts && (
-        <div className="flex overflow-x-auto no-scrollbar sm:flex-wrap items-center gap-2 pb-0.5 sm:pb-0">
-          <span className="hidden sm:inline text-xs font-bold text-slate-500 mr-1">To Check Today:</span>
-          {lowItems.length > 0 && (
-            <button
-              type="button"
-              onClick={() => setActiveView("inventory")}
-              className="shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-xs font-bold transition active:scale-95"
-            >
-              <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-              <span>{lowItems.length} Low Stock →</span>
-            </button>
-          )}
-          {pendingQueue.length > 0 && (
-            <button
-              type="button"
-              onClick={() => setActiveView("approvals")}
-              className="shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-900 border border-blue-200 text-xs font-bold transition active:scale-95"
-            >
-              <ShieldAlert className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-              <span>{pendingQueue.length} Staff Updates →</span>
-            </button>
-          )}
-          {totalReceivableInr > 0 && (
-            <button
-              type="button"
-              onClick={() => {
-                setSalesTab("customers");
-                setActiveView("sales");
-              }}
-              className="shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-800 border border-slate-200 text-xs font-bold transition tabular-nums active:scale-95"
-            >
-              <Users className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-              <span>₹{totalReceivableInr.toLocaleString("en-IN")} Udhar →</span>
-            </button>
-          )}
-        </div>
-      )}
-
-      {/* 3. FOUR BIG CLEAR NUMBER CARDS */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4 min-w-0">
+      {/* 2. EDITORIAL FINTECH KPI CARDS (ENGLISH + HINGLISH) */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 min-w-0">
+        {/* Card 1: Total Sales */}
         <div
           onClick={() => {
             setSalesTab("all");
             setActiveView("sales");
           }}
-          className="min-w-0 bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 border-t-4 border-t-emerald-500 hover:border-emerald-300 hover:-translate-y-0.5 hover:shadow-md active:scale-[0.98] shadow-xs cursor-pointer transition-all space-y-1.5 sm:space-y-2"
+          className="group min-w-0 bg-white p-4 sm:p-5 rounded-2xl border border-slate-200/80 shadow-[0_2px_10px_rgba(15,23,42,0.03)] hover:shadow-[0_10px_28px_rgba(15,23,42,0.07)] hover:border-emerald-300/80 hover:-translate-y-0.5 active:scale-[0.98] cursor-pointer transition-all space-y-2.5"
         >
-          <p className="text-[11px] sm:text-xs font-semibold text-slate-500 truncate">Total Sales (Bikri)</p>
-          <p className="text-lg sm:text-3xl font-extrabold text-slate-950 tracking-tight tabular-nums truncate">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11.5px] sm:text-xs font-semibold text-slate-500 truncate">
+              Total Sales (Bikri)
+            </span>
+            <span className="w-7 h-7 rounded-xl bg-emerald-50 text-emerald-600 ring-1 ring-inset ring-emerald-200/70 flex items-center justify-center shrink-0 group-hover:bg-emerald-600 group-hover:text-white transition">
+              <ArrowUpRight className="w-3.5 h-3.5" />
+            </span>
+          </div>
+          <p className="font-display text-xl sm:text-2xl font-extrabold text-slate-950 tracking-tight tabular-nums truncate">
             ₹{totalKamaiInr.toLocaleString("en-IN")}
           </p>
-          <p className="text-[10.5px] sm:text-xs text-emerald-700 font-semibold flex items-center justify-between gap-1">
-            <span className="truncate">{totalBillsCount} Bills ({collectionPct}%)</span>
-            <ArrowRight className="w-3.5 h-3.5 shrink-0" />
+          <div className="w-full h-1.5 rounded-full bg-slate-100 overflow-hidden">
+            <div
+              style={{ width: `${Math.max(4, Math.min(100, collectionPct))}%` }}
+              className="h-full rounded-full bg-gradient-to-r from-emerald-500 to-teal-500 transition-all duration-500"
+            />
+          </div>
+          <p className="text-[11px] font-semibold text-emerald-700 truncate">
+            {totalBillsCount} Bills • {collectionPct}% Jama
           </p>
         </div>
 
+        {/* Card 2: Customer Pending Money */}
         <div
           onClick={() => {
             setSalesTab("customers");
             setActiveView("sales");
           }}
-          className="min-w-0 bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 border-t-4 border-t-amber-500 hover:border-amber-300 hover:-translate-y-0.5 hover:shadow-md active:scale-[0.98] shadow-xs cursor-pointer transition-all space-y-1.5 sm:space-y-2"
+          className="group min-w-0 bg-white p-4 sm:p-5 rounded-2xl border border-slate-200/80 shadow-[0_2px_10px_rgba(15,23,42,0.03)] hover:shadow-[0_10px_28px_rgba(15,23,42,0.07)] hover:border-amber-300/80 hover:-translate-y-0.5 active:scale-[0.98] cursor-pointer transition-all space-y-2.5"
         >
-          <p className="text-[11px] sm:text-xs font-semibold text-slate-500 truncate">To Collect (Udhar)</p>
-          <p className="text-lg sm:text-3xl font-extrabold text-amber-700 tracking-tight tabular-nums truncate">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11.5px] sm:text-xs font-semibold text-slate-500 truncate">
+              Lena Hai (Udhar)
+            </span>
+            <span className="w-7 h-7 rounded-xl bg-amber-50 text-amber-600 ring-1 ring-inset ring-amber-200/70 flex items-center justify-center shrink-0">
+              <Users className="w-3.5 h-3.5" />
+            </span>
+          </div>
+          <p className="font-display text-xl sm:text-2xl font-extrabold text-amber-700 tracking-tight tabular-nums truncate">
             ₹{totalReceivableInr.toLocaleString("en-IN")}
           </p>
-          <div className="flex items-center justify-between gap-1">
-            <p className="text-[10.5px] sm:text-xs text-slate-500 font-medium truncate tabular-nums">
-              Pay: ₹{totalCreditorsPayablesInr.toLocaleString("en-IN")}
-            </p>
+          <div className="w-full h-1.5 rounded-full bg-amber-100/80 overflow-hidden">
+            <div
+              style={{
+                width: `${
+                  totalReceivableInr + totalCreditorsPayablesInr > 0
+                    ? Math.max(8, Math.round((totalReceivableInr / (totalReceivableInr + totalCreditorsPayablesInr)) * 100))
+                    : 0
+                }%`,
+              }}
+              className="h-full rounded-full bg-gradient-to-r from-amber-500 to-orange-500 transition-all duration-500"
+            />
+          </div>
+          <div className="flex items-center justify-between gap-1.5">
+            <span className="text-[11px] font-semibold text-slate-500 truncate tabular-nums">
+              Dena: ₹{totalCreditorsPayablesInr.toLocaleString("en-IN")}
+            </span>
             {totalReceivableInr > 0 && onOpenReceiveCustomerPayment && (
               <button
                 type="button"
@@ -537,7 +627,7 @@ export const SmallBusinessOverview: React.FC<SmallBusinessOverviewProps> = memo(
                   e.stopPropagation();
                   onOpenReceiveCustomerPayment();
                 }}
-                className="shrink-0 px-1.5 sm:px-2 py-0.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-700 text-[10px] font-extrabold transition"
+                className="shrink-0 px-2 py-0.5 rounded-lg bg-emerald-50 hover:bg-emerald-600 hover:text-white border border-emerald-200 text-emerald-700 text-[10px] font-extrabold transition"
               >
                 + Jama
               </button>
@@ -545,182 +635,231 @@ export const SmallBusinessOverview: React.FC<SmallBusinessOverviewProps> = memo(
           </div>
         </div>
 
+        {/* Card 3: Stock Value */}
         <div
           onClick={() => setActiveView("inventory")}
-          className="min-w-0 bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 border-t-4 border-t-blue-500 hover:border-blue-300 hover:-translate-y-0.5 hover:shadow-md active:scale-[0.98] shadow-xs cursor-pointer transition-all space-y-1.5 sm:space-y-2"
+          className="group min-w-0 bg-white p-4 sm:p-5 rounded-2xl border border-slate-200/80 shadow-[0_2px_10px_rgba(15,23,42,0.03)] hover:shadow-[0_10px_28px_rgba(15,23,42,0.07)] hover:border-sky-300/80 hover:-translate-y-0.5 active:scale-[0.98] cursor-pointer transition-all space-y-2.5"
         >
-          <p className="text-[11px] sm:text-xs font-semibold text-slate-500 truncate">
-            {isProductAccount ? "Stock Value (Maal)" : "Site Stock Value"}
-          </p>
-          <p className="text-lg sm:text-3xl font-extrabold text-slate-950 tracking-tight tabular-nums truncate">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11.5px] sm:text-xs font-semibold text-slate-500 truncate">
+              {isProductAccount ? "Stock (Maal)" : "Site Stock"}
+            </span>
+            <span className="w-7 h-7 rounded-xl bg-sky-50 text-sky-600 ring-1 ring-inset ring-sky-200/70 flex items-center justify-center shrink-0">
+              <Package className="w-3.5 h-3.5" />
+            </span>
+          </div>
+          <p className="font-display text-xl sm:text-2xl font-extrabold text-slate-950 tracking-tight tabular-nums truncate">
             ₹{totalInventoryValuationInr.toLocaleString("en-IN")}
           </p>
-          <p className={`text-[10.5px] sm:text-xs font-semibold truncate ${outItems.length > 0 ? "text-red-600" : "text-slate-500"}`}>
-            {data.inventory.length} Items • {lowItems.length} Low
+          <div className="w-full h-1.5 rounded-full bg-slate-100 overflow-hidden flex">
+            {data.inventory.length > 0 && (
+              <>
+                <div
+                  style={{ width: `${Math.round((healthyItemsCount / data.inventory.length) * 100)}%` }}
+                  className="h-full bg-sky-500 transition-all duration-500"
+                />
+                <div
+                  style={{ width: `${Math.round((lowItems.length / data.inventory.length) * 100)}%` }}
+                  className="h-full bg-amber-400 transition-all duration-500"
+                />
+              </>
+            )}
+          </div>
+          <p className={`text-[11px] font-semibold truncate ${lowItems.length > 0 ? "text-amber-700" : "text-slate-500"}`}>
+            {data.inventory.length} Items • {lowItems.length > 0 ? `${lowItems.length} Kam` : outItems.length > 0 ? `${outItems.length} Khatam` : "Sab Thik ✓"}
           </p>
         </div>
 
+        {/* Card 4: Net Profit */}
         <div
-          onClick={() => setActiveView(pendingApprovalsCount > 0 ? "approvals" : "reports")}
-          className="min-w-0 bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 border-t-4 border-t-slate-800 hover:border-slate-300 hover:-translate-y-0.5 hover:shadow-md active:scale-[0.98] shadow-xs cursor-pointer transition-all space-y-1.5 sm:space-y-2"
+          onClick={() => setActiveView("reports")}
+          className="group min-w-0 bg-white p-4 sm:p-5 rounded-2xl border border-slate-200/80 shadow-[0_2px_10px_rgba(15,23,42,0.03)] hover:shadow-[0_10px_28px_rgba(15,23,42,0.07)] hover:border-indigo-300/80 hover:-translate-y-0.5 active:scale-[0.98] cursor-pointer transition-all space-y-2.5"
         >
-          <p className="text-[11px] sm:text-xs font-semibold text-slate-500 truncate">Net Profit (Bachat)</p>
-          <p
-            className={`text-lg sm:text-3xl font-extrabold tracking-tight tabular-nums truncate ${
-              netSurplusInr >= 0 ? "text-emerald-700" : "text-rose-700"
-            }`}
-          >
-            ₹{netSurplusInr.toLocaleString("en-IN")}
-          </p>
-          <p className="text-[10.5px] sm:text-xs text-slate-500 font-medium truncate">
-            {totalExpensesInr > 0
-              ? `After ₹${totalExpensesInr.toLocaleString("en-IN")} Kharch`
-              : staffTotal > 0
-                ? `${staffPresentCount}/${staffTotal} Present`
-                : "Open Hisab →"}
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11.5px] sm:text-xs font-semibold text-slate-500 truncate">
+              Profit (Bachat)
+            </span>
+            <span className="w-7 h-7 rounded-xl bg-indigo-50 text-indigo-600 ring-1 ring-inset ring-indigo-200/70 flex items-center justify-center shrink-0">
+              <Wallet className="w-3.5 h-3.5" />
+            </span>
+          </div>
+          <div className="flex items-baseline gap-1.5 min-w-0">
+            <p
+              className={`font-display text-xl sm:text-2xl font-extrabold tracking-tight tabular-nums truncate ${
+                netSurplusInr >= 0 ? "text-emerald-700" : "text-rose-700"
+              }`}
+            >
+              ₹{netSurplusInr.toLocaleString("en-IN")}
+            </p>
+            {totalKamaiInr > 0 && (
+              <span
+                className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold shrink-0 tabular-nums ${
+                  netSurplusInr >= 0 ? "bg-emerald-50 text-emerald-700" : "bg-rose-50 text-rose-700"
+                }`}
+              >
+                {profitMarginPct}%
+              </span>
+            )}
+          </div>
+          <div className="w-full h-1.5 rounded-full bg-slate-100 overflow-hidden">
+            <div
+              style={{ width: `${Math.max(4, Math.min(100, Math.abs(profitMarginPct)))}%` }}
+              className={`h-full rounded-full transition-all duration-500 ${
+                netSurplusInr >= 0 ? "bg-indigo-500" : "bg-rose-500"
+              }`}
+            />
+          </div>
+          <p className="text-[11px] font-semibold text-indigo-700 flex items-center justify-between gap-1">
+            <span className="truncate">GST &amp; Hisab</span>
+            <ArrowRight className="w-3.5 h-3.5 shrink-0 group-hover:translate-x-0.5 transition" />
           </p>
         </div>
       </div>
 
-      {/* 4. FIVE CLEAN ACTION BUTTONS (SOFT ICONS, PLAIN LABELS) */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5 sm:gap-3 min-w-0">
-        <button
-          type="button"
-          onClick={() => setModalOpen(isProductAccount ? "pos_bill" : "sale")}
-          className="min-w-0 p-3 sm:p-4 rounded-2xl bg-white border border-slate-200 hover:border-emerald-300 hover:bg-emerald-50/30 active:scale-95 transition text-left flex items-center gap-2.5 sm:gap-3.5 shadow-xs"
-        >
-          <div className="w-9 h-9 sm:w-11 sm:h-11 rounded-xl sm:rounded-2xl bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
-            <Receipt className="w-4 h-4 sm:w-5 sm:h-5" />
-          </div>
-          <div className="min-w-0">
-            <p className="font-bold text-slate-900 text-xs sm:text-sm truncate">Make Bill</p>
-            <p className="text-[10.5px] sm:text-xs text-slate-500 truncate">Bill Banao</p>
-          </div>
-        </button>
+      {/* 3. PRECISION 1-TAP SHORTCUT LAUNCHPAD */}
+      <div className="bg-white rounded-3xl border border-slate-200/80 p-4 sm:p-5 shadow-[0_2px_12px_rgba(15,23,42,0.03)] space-y-3.5 min-w-0">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-xs sm:text-sm font-extrabold text-slate-900 tracking-tight">
+            Quick Menu (Jaldi Kaam)
+          </h2>
+          <a
+            href={waDailySummaryHref}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="sm:hidden inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200/80 text-emerald-800 text-[11px] font-bold hover:bg-emerald-100"
+          >
+            <Smartphone className="w-3.5 h-3.5 shrink-0" />
+            <span>Share on WhatsApp</span>
+          </a>
+        </div>
 
-        <button
-          type="button"
-          onClick={() => setModalOpen("sale")}
-          className="min-w-0 p-3 sm:p-4 rounded-2xl bg-white border border-slate-200 hover:border-amber-300 hover:bg-amber-50/30 active:scale-95 transition text-left flex items-center gap-2.5 sm:gap-3.5 shadow-xs"
-        >
-          <div className="w-9 h-9 sm:w-11 sm:h-11 rounded-xl sm:rounded-2xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
-            <Users className="w-4 h-4 sm:w-5 sm:h-5" />
-          </div>
-          <div className="min-w-0">
-            <p className="font-bold text-slate-900 text-xs sm:text-sm truncate">Add Credit</p>
-            <p className="text-[10.5px] sm:text-xs text-slate-500 truncate">Udhar Likho</p>
-          </div>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveView("inventory")}
-          className="min-w-0 p-3 sm:p-4 rounded-2xl bg-white border border-slate-200 hover:border-blue-300 hover:bg-blue-50/30 transition text-left flex items-center gap-2.5 sm:gap-3.5 shadow-xs"
-        >
-          <div className="w-9 h-9 sm:w-11 sm:h-11 rounded-xl sm:rounded-2xl bg-blue-100 text-blue-700 flex items-center justify-center shrink-0">
-            <Package className="w-4 h-4 sm:w-5 sm:h-5" />
-          </div>
-          <div className="min-w-0">
-            <p className="font-bold text-slate-900 text-xs sm:text-sm truncate">
-              {isProductAccount ? "Products & Stock" : "Check Stock"}
-            </p>
-            <p className="text-[10.5px] sm:text-xs text-slate-500 truncate">
-              {isProductAccount ? "Catalog (+ / -)" : "Maal (+ / -)"}
-            </p>
-          </div>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setModalOpen(isProductAccount ? "production" : "dpr")}
-          className="p-4 rounded-2xl bg-white border border-slate-200 hover:border-indigo-300 hover:bg-indigo-50/30 transition text-left flex items-center gap-3.5 shadow-xs"
-        >
-          <div className="w-11 h-11 rounded-2xl bg-indigo-100 text-indigo-700 flex items-center justify-center shrink-0">
-            {isProductAccount ? <Factory className="w-5 h-5" /> : <ClipboardList className="w-5 h-5" />}
-          </div>
-          <div className="min-w-0">
-            <p className="font-bold text-slate-900 text-sm truncate">
-              {isProductAccount ? "Raw → Ready" : "Daily Work"}
-            </p>
-            <p className="text-xs text-slate-500 truncate">
-              {isProductAccount ? "Bana / Production" : "Work DPR"}
-            </p>
-          </div>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setModalOpen("purchase")}
-          className="col-span-2 sm:col-span-1 p-4 rounded-2xl bg-white border border-slate-200 hover:border-slate-400 hover:bg-slate-50 transition text-left flex items-center gap-3.5 shadow-xs"
-        >
-          <div className="w-11 h-11 rounded-2xl bg-slate-100 text-slate-800 flex items-center justify-center shrink-0">
-            <ShoppingCart className="w-5 h-5" />
-          </div>
-          <div className="min-w-0">
-            <p className="font-bold text-slate-900 text-sm truncate">Buy Stock</p>
-            <p className="text-xs text-slate-500 truncate">Maal Kharid</p>
-          </div>
-        </button>
+        <div className="grid grid-cols-3 sm:grid-cols-6 gap-2.5">
+          {actionTiles.map((tile) => (
+            <button
+              key={tile.key}
+              type="button"
+              onClick={tile.onClick}
+              className="group min-w-0 p-3 rounded-2xl border border-slate-200/75 bg-slate-50/40 hover:bg-white hover:border-slate-300 hover:shadow-[0_6px_20px_rgba(15,23,42,0.06)] hover:-translate-y-0.5 flex flex-col items-center text-center gap-2 active:scale-95 transition-all"
+            >
+              <div className={`w-11 h-11 rounded-2xl ${tile.tileBg} flex items-center justify-center shrink-0 transition-transform group-hover:scale-105`}>
+                {tile.icon}
+              </div>
+              <div className="min-w-0 w-full">
+                <p className="text-xs font-bold text-slate-900 truncate">{tile.title}</p>
+                <p className="text-[10px] font-medium text-slate-500 truncate mt-0.5">{tile.sub}</p>
+              </div>
+            </button>
+          ))}
+        </div>
       </div>
 
-      {/* 5. EASY QUICK ENTRY (JALDI PAISA LIKHO) */}
+      {/* 4. SLEEK SEGMENTED QUICK MONEY ENTRY */}
       <form
         onSubmit={handleQuickEntrySubmit}
-        className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4"
+        className="min-w-0 w-full overflow-hidden bg-white rounded-3xl border border-slate-200/80 p-4 sm:p-6 shadow-[0_2px_12px_rgba(15,23,42,0.03)] space-y-4"
       >
-        <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div>
-            <h2 className="text-base font-bold text-slate-900">Quick Cash / Credit Entry (Jaldi Paisa Likho)</h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Tap customer name, pick ₹ amount, and click Save — no long form needed
+            <h2 className="text-sm sm:text-base font-extrabold text-slate-950">
+              Quick Money Entry (Jaldi Paisa Likho)
+            </h2>
+            <p className="text-[11px] text-slate-500">
+              Paisa Jama, Udhar, ya Kharch — 2 tap mein save karein
             </p>
           </div>
+          {staffTotal > 0 && (
+            <button
+              type="button"
+              onClick={() => setActiveView("staff")}
+              className="self-start sm:self-auto px-3 py-1.5 rounded-full bg-violet-50 border border-violet-200/80 text-violet-800 text-[11px] font-bold hover:bg-violet-100 transition"
+            >
+              Staff Hajri: {staffPresentCount}/{staffTotal}
+            </button>
+          )}
+        </div>
 
-          <div className="flex flex-wrap bg-slate-100 p-1 rounded-xl text-xs font-bold gap-0.5">
+        {/* Sleek Segmented Track */}
+        <div className="grid grid-cols-3 p-1.5 rounded-2xl bg-slate-100/90 border border-slate-200/70 gap-1 text-xs font-bold">
+          <button
+            type="button"
+            onClick={() => {
+              if (!isMoneyIn) setQuickType("upi");
+            }}
+            className={`py-2.5 px-2 rounded-xl transition flex items-center justify-center gap-1.5 ${
+              isMoneyIn
+                ? "bg-white text-emerald-700 shadow-sm ring-1 ring-emerald-200/70"
+                : "text-slate-600 hover:text-slate-900"
+            }`}
+          >
+            <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
+            <span className="truncate">Jama (Got)</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setQuickType("udhar")}
+            className={`py-2.5 px-2 rounded-xl transition flex items-center justify-center gap-1.5 ${
+              quickType === "udhar"
+                ? "bg-white text-amber-700 shadow-sm ring-1 ring-amber-200/70"
+                : "text-slate-600 hover:text-slate-900"
+            }`}
+          >
+            <span className="w-2 h-2 rounded-full bg-amber-500 shrink-0" />
+            <span className="truncate">Udhar (Credit)</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setQuickType("expense")}
+            className={`py-2.5 px-2 rounded-xl transition flex items-center justify-center gap-1.5 ${
+              quickType === "expense"
+                ? "bg-white text-rose-700 shadow-sm ring-1 ring-rose-200/70"
+                : "text-slate-600 hover:text-slate-900"
+            }`}
+          >
+            <span className="w-2 h-2 rounded-full bg-rose-500 shrink-0" />
+            <span className="truncate">Kharch (Spend)</span>
+          </button>
+        </div>
+
+        {isMoneyIn && (
+          <div className="inline-grid grid-cols-2 p-1 rounded-xl bg-slate-100/80 border border-slate-200/60 gap-1 text-xs font-bold">
             <button
               type="button"
               onClick={() => setQuickType("upi")}
-              className={`px-3 py-2 rounded-lg transition ${quickType === "upi" ? "bg-emerald-600 text-white shadow-xs" : "text-slate-600"}`}
+              className={`px-3.5 py-1.5 rounded-lg transition ${
+                quickType === "upi"
+                  ? "bg-slate-950 text-white shadow-2xs"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
             >
-              UPI Received
+              UPI / Online
             </button>
             <button
               type="button"
               onClick={() => setQuickType("cash")}
-              className={`px-3 py-2 rounded-lg transition ${quickType === "cash" ? "bg-emerald-700 text-white shadow-xs" : "text-slate-600"}`}
+              className={`px-3.5 py-1.5 rounded-lg transition ${
+                quickType === "cash"
+                  ? "bg-slate-950 text-white shadow-2xs"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
             >
-              Cash Received
-            </button>
-            <button
-              type="button"
-              onClick={() => setQuickType("udhar")}
-              className={`px-3 py-2 rounded-lg transition ${quickType === "udhar" ? "bg-amber-500 text-white shadow-xs" : "text-slate-600"}`}
-            >
-              Credit (Udhar)
-            </button>
-            <button
-              type="button"
-              onClick={() => setQuickType("expense")}
-              className={`px-3 py-2 rounded-lg transition ${quickType === "expense" ? "bg-rose-600 text-white shadow-xs" : "text-slate-600"}`}
-            >
-              Expense (Kharch)
+              Cash (Nakad)
             </button>
           </div>
-        </div>
+        )}
 
-        <div className="grid sm:grid-cols-12 gap-3 text-sm">
+        <div className="grid sm:grid-cols-12 gap-2.5">
           <div className="sm:col-span-5 flex items-center gap-2">
             <button
               type="button"
               onClick={handleMicForQuickEntry}
-              title="Speak customer & amount"
-              className={`p-3 rounded-xl border shrink-0 transition ${
+              title="Speak name & amount"
+              className={`p-3 rounded-2xl border shrink-0 transition active:scale-95 ${
                 isListeningVoice
-                  ? "bg-red-600 text-white border-red-600 animate-pulse"
+                  ? "bg-rose-600 text-white border-rose-600 animate-pulse"
                   : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
               }`}
             >
-              <Mic className="w-4 h-4" />
+              <Mic className="w-5 h-5" />
             </button>
             <input
               type="text"
@@ -728,57 +867,52 @@ export const SmallBusinessOverview: React.FC<SmallBusinessOverviewProps> = memo(
               onChange={(e) => setQuickParty(e.target.value)}
               placeholder={
                 quickType === "udhar"
-                  ? "Customer / Party Name..."
+                  ? "Customer / Party naam..."
                   : quickType === "expense"
-                    ? "Expense note (Rent, Tempo, Bijli...)"
-                    : "Customer Name (optional)..."
+                    ? "Kharch wajah (Rent, Auto, Chai)..."
+                    : "Customer naam (optional)..."
               }
-              className="w-full px-3.5 py-3 rounded-xl border border-slate-200 bg-slate-50/50 text-sm font-medium focus:bg-white focus:outline-none focus:ring-2 focus:ring-slate-900"
+              className="w-full px-3.5 py-3 rounded-2xl border border-slate-200 bg-slate-50/70 text-sm font-semibold text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-slate-900/15 focus:border-slate-400 transition"
             />
           </div>
 
           <div className="sm:col-span-4 relative">
-            <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 font-bold text-base">₹</span>
+            <span className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 font-extrabold text-base">₹</span>
             <input
               ref={quickAmountRef}
               type="number"
               min="1"
               value={quickAmount}
               onChange={(e) => setQuickAmount(e.target.value)}
-              placeholder="Amount..."
-              className="w-full pl-8 pr-3.5 py-3 rounded-xl border border-slate-200 bg-slate-50/50 text-base font-bold text-slate-950 focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600 tabular-nums"
+              placeholder="0"
+              className="w-full pl-9 pr-3.5 py-3 rounded-2xl border border-slate-200 bg-slate-50/70 text-lg font-extrabold text-slate-950 focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-500 tabular-nums transition"
             />
           </div>
 
           <div className="sm:col-span-3">
             <button
               type="submit"
-              className={`w-full h-full min-h-[46px] px-4 rounded-xl text-white font-bold text-sm transition ${
+              className={`w-full min-h-[48px] px-4 rounded-2xl text-white font-bold text-sm shadow-sm active:scale-95 transition ${
                 quickType === "udhar"
-                  ? "bg-amber-500 hover:bg-amber-600"
+                  ? "bg-amber-500 hover:bg-amber-600 shadow-amber-500/20"
                   : quickType === "expense"
-                    ? "bg-rose-600 hover:bg-rose-700"
-                    : "bg-emerald-600 hover:bg-emerald-700"
+                    ? "bg-rose-600 hover:bg-rose-700 shadow-rose-500/20"
+                    : "bg-emerald-600 hover:bg-emerald-700 shadow-emerald-600/20"
               }`}
             >
-              {quickType === "udhar"
-                ? "✓ Save Udhar"
-                : quickType === "expense"
-                  ? "✓ Save Kharch"
-                  : "✓ Save Cash / UPI"}
+              ✓ Save Entry
             </button>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-1.5 text-xs">
-            <span className="font-semibold text-slate-400 mr-1">Add ₹:</span>
             {[100, 500, 1000, 5000].map((amt) => (
               <button
                 key={amt}
                 type="button"
                 onClick={() => setQuickAmount(String((Number(quickAmount) || 0) + amt))}
-                className="px-3 py-1.5 rounded-full bg-slate-100 hover:bg-emerald-50 text-slate-800 font-semibold transition tabular-nums"
+                className="px-3 py-1 rounded-full bg-slate-100/80 hover:bg-emerald-50 border border-slate-200/80 text-slate-800 font-bold transition tabular-nums"
               >
                 +₹{amt.toLocaleString("en-IN")}
               </button>
@@ -787,7 +921,7 @@ export const SmallBusinessOverview: React.FC<SmallBusinessOverviewProps> = memo(
               <button
                 type="button"
                 onClick={() => setQuickAmount("")}
-                className="px-2.5 py-1.5 rounded-full text-red-600 hover:bg-red-50 font-semibold"
+                className="px-2.5 py-1 rounded-full text-rose-600 hover:bg-rose-50 font-semibold"
               >
                 Clear
               </button>
@@ -796,8 +930,7 @@ export const SmallBusinessOverview: React.FC<SmallBusinessOverviewProps> = memo(
 
           {quickType === "expense" ? (
             <div className="flex flex-wrap items-center gap-1.5 text-xs">
-              <span className="font-semibold text-slate-400 mr-0.5">Type:</span>
-              {["Rent", "Transport", "Electricity", "Salary & Tea", "Other"].map((tag) => (
+              {["Rent", "Transport", "Electricity", "Tea & Snacks", "Other"].map((tag) => (
                 <button
                   key={tag}
                   type="button"
@@ -805,10 +938,10 @@ export const SmallBusinessOverview: React.FC<SmallBusinessOverviewProps> = memo(
                     setQuickParty(tag);
                     quickAmountRef.current?.focus();
                   }}
-                  className={`px-2.5 py-1 rounded-full border font-medium transition ${
+                  className={`px-2.5 py-1 rounded-full border font-semibold transition ${
                     quickParty === tag
                       ? "bg-rose-600 text-white border-rose-600"
-                      : "bg-white hover:bg-rose-50 text-slate-700 border-slate-200"
+                      : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
                   }`}
                 >
                   {tag}
@@ -818,7 +951,6 @@ export const SmallBusinessOverview: React.FC<SmallBusinessOverviewProps> = memo(
           ) : (
             quickPartySuggestions.length > 0 && (
               <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                <span className="font-semibold text-slate-400 mr-0.5">Parties:</span>
                 {quickPartySuggestions.slice(0, 4).map((pName) => (
                   <button
                     key={pName}
@@ -827,10 +959,10 @@ export const SmallBusinessOverview: React.FC<SmallBusinessOverviewProps> = memo(
                       setQuickParty(pName);
                       quickAmountRef.current?.focus();
                     }}
-                    className={`px-2.5 py-1 rounded-full border font-medium transition truncate max-w-[140px] ${
+                    className={`px-2.5 py-1 rounded-full border font-semibold transition truncate max-w-[140px] ${
                       quickParty === pName
                         ? "bg-slate-900 text-white border-slate-900"
-                        : "bg-white hover:bg-slate-50 text-slate-700 border-slate-200"
+                        : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
                     }`}
                   >
                     {pName}
@@ -842,8 +974,8 @@ export const SmallBusinessOverview: React.FC<SmallBusinessOverviewProps> = memo(
         </div>
 
         {recentSavedEntries.length > 0 && (
-          <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100 text-xs">
-            <span className="text-slate-400 font-semibold">Last Saved:</span>
+          <div className="flex flex-wrap items-center gap-2 pt-2.5 border-t border-slate-100 text-xs">
+            <span className="text-slate-400 font-semibold">Recent:</span>
             {recentSavedEntries.map((entry) => (
               <button
                 key={entry.key}
@@ -858,56 +990,149 @@ export const SmallBusinessOverview: React.FC<SmallBusinessOverviewProps> = memo(
                     setActiveView("sales");
                   }
                 }}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-700 font-medium"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200/80 text-slate-700 font-medium"
               >
-                <span className={`text-[9px] font-bold px-1 rounded ${entry.kind === "pos" ? "bg-emerald-100 text-emerald-800" : "bg-slate-200 text-slate-700"}`}>
-                  {entry.kind === "pos" ? "POS" : "BILL"}
-                </span>
-                <span className="max-w-[120px] truncate">{entry.party}</span>
+                <span className="max-w-[110px] truncate">{entry.party}</span>
                 <b className="text-slate-950 tabular-nums">₹{entry.total.toLocaleString("en-IN")}</b>
-                {entry.status === "partial" && (
-                  <span className="text-[10px] font-bold text-amber-700">Due ₹{entry.due.toLocaleString("en-IN")}</span>
-                )}
-                {entry.status === "udhar" && (
-                  <span className="text-[10px] font-bold text-rose-700">Udhar</span>
+                {entry.due > 0 && (
+                  <span className="text-[10px] font-bold text-amber-700">
+                    Due ₹{entry.due.toLocaleString("en-IN")}
+                  </span>
                 )}
               </button>
             ))}
-            <button
-              type="button"
-              onClick={() => {
-                setSalesTab("all");
-                setActiveView("sales");
-              }}
-              className="ml-auto text-[11px] font-bold text-emerald-700 hover:text-emerald-800 underline underline-offset-2"
-            >
-              See all {totalBillsCount} bills →
-            </button>
           </div>
         )}
       </form>
 
-      {/* 5B. UNIFIED RECENT BILLS & HISTORY CARD (BOTH POS + CUSTOMER/CREDIT BILLS) */}
-      <div className="bg-white rounded-3xl border border-slate-200 shadow-xs overflow-hidden">
+      {/* 5. IMPORTANT ALERTS ONLY WHEN PRESENT */}
+      {(lowItems.length > 0 || pendingQueue.length > 0) && (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 sm:gap-4 min-w-0">
+          {lowItems.length > 0 && (
+            <div className="min-w-0 w-full overflow-hidden bg-white rounded-3xl border border-amber-200/90 p-4 sm:p-5 shadow-[0_2px_12px_rgba(245,158,11,0.06)] space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-extrabold text-slate-950 flex items-center gap-2">
+                  <span className="w-7 h-7 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+                    <AlertTriangle className="w-4 h-4" />
+                  </span>
+                  <span>Low Stock to Buy ({lowItems.length}) · Kam Maal</span>
+                </h3>
+                <div className="flex items-center gap-1.5">
+                  <a
+                    href={`https://wa.me/?text=${encodeURIComponent(
+                      `📦 *Order List (${data.businessProfile?.companyName || "Shop"})*\n` +
+                        lowItems.map((i) => `• ${i.name}: only ${i.currentStock} ${i.unit} left`).join("\n")
+                    )}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-[11px] font-bold px-2.5 py-1.5 rounded-xl bg-emerald-600 text-white hover:bg-emerald-700 whitespace-nowrap shadow-2xs"
+                  >
+                    WhatsApp List
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => setActiveView("inventory")}
+                    className="text-[11px] font-bold px-2.5 py-1.5 rounded-xl bg-slate-100 text-slate-800 hover:bg-slate-200 whitespace-nowrap"
+                  >
+                    Open →
+                  </button>
+                </div>
+              </div>
+              <div className="space-y-2">
+                {lowItems.slice(0, 3).map((item) => (
+                  <div
+                    key={item.id}
+                    onClick={() => setActiveView("inventory")}
+                    className="p-3 rounded-2xl border border-slate-200/80 bg-slate-50/70 hover:bg-white flex items-center justify-between gap-2 cursor-pointer transition"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs font-bold text-slate-950 truncate">{item.name}</p>
+                      <p className="text-[11px] text-slate-500 truncate">{item.warehouseName || item.siteName}</p>
+                    </div>
+                    <span
+                      className={`text-xs font-extrabold px-2.5 py-1 rounded-xl shrink-0 tabular-nums ${
+                        item.currentStock <= 0 ? "bg-rose-100 text-rose-700" : "bg-amber-100 text-amber-800"
+                      }`}
+                    >
+                      {item.currentStock} {item.unit}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {pendingQueue.length > 0 && (
+            <div className="min-w-0 w-full overflow-hidden bg-white rounded-3xl border border-blue-200/90 p-4 sm:p-5 shadow-[0_2px_12px_rgba(37,99,235,0.06)] space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-extrabold text-slate-950 flex items-center gap-2">
+                  <span className="w-7 h-7 rounded-xl bg-blue-100 text-blue-700 flex items-center justify-center shrink-0">
+                    <ShieldAlert className="w-4 h-4" />
+                  </span>
+                  <span>Staff Entries to Approve ({pendingQueue.length})</span>
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setActiveView("approvals")}
+                  className="text-[11px] font-bold px-2.5 py-1.5 rounded-xl bg-slate-100 text-slate-800 hover:bg-slate-200 whitespace-nowrap"
+                >
+                  Review All →
+                </button>
+              </div>
+              <div className="space-y-2">
+                {pendingQueue.slice(0, 3).map((q) => (
+                  <div
+                    key={q.id}
+                    className="p-3 rounded-2xl border border-slate-200/80 bg-slate-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs font-bold text-slate-950 break-words">{q.summary}</p>
+                      <p className="text-[11px] text-slate-500 truncate mt-0.5">{q.submitterName}</p>
+                    </div>
+                    {userRole === "owner" && (
+                      <div className="flex items-center justify-end gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleApprovalAction(q.id, "approve")}
+                          className="px-3.5 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 active:scale-95 transition"
+                        >
+                          ✓ Approve
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleApprovalAction(q.id, "reject")}
+                          className="px-2.5 py-1.5 rounded-xl bg-white border border-rose-200 text-rose-600 text-xs font-bold hover:bg-rose-50 active:scale-95 transition"
+                        >
+                          ✕
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* 6. RECENT BILLS & CREDIT */}
+      <div className="min-w-0 w-full bg-white rounded-3xl border border-slate-200/80 shadow-[0_2px_12px_rgba(15,23,42,0.03)] overflow-hidden">
         <div className="p-4 sm:p-5 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <h2 className="text-base font-bold text-slate-950 flex items-center gap-2">
+            <h2 className="text-sm sm:text-base font-extrabold text-slate-950 flex items-center gap-2">
               <Receipt className="w-4 h-4 text-emerald-600" />
-              <span>Recent Bills &amp; History</span>
+              <span>Recent Bills &amp; Credit</span>
               <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">
                 {allBillsHistory.length}
               </span>
             </h2>
-            <p className="text-[11px] text-slate-500 mt-0.5">
-              All Counter POS &amp; Customer / Credit bills in one place with date, paid &amp; udhar balance.
-            </p>
           </div>
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
             {(
               [
                 { key: "all", label: "All" },
-                { key: "partial", label: "Partial" },
-                { key: "udhar", label: "Udhar" },
+                { key: "partial", label: "Half Paid" },
+                { key: "udhar", label: "Unpaid" },
                 { key: "paid", label: "Paid" },
               ] as const
             ).map((f) => (
@@ -915,7 +1140,7 @@ export const SmallBusinessOverview: React.FC<SmallBusinessOverviewProps> = memo(
                 key={f.key}
                 type="button"
                 onClick={() => setRecentBillFilter(f.key)}
-                className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold border transition ${
+                className={`shrink-0 px-3 py-1.5 rounded-xl text-xs font-bold border transition ${
                   recentBillFilter === f.key
                     ? f.key === "partial"
                       ? "bg-amber-500 text-white border-amber-500"
@@ -923,7 +1148,7 @@ export const SmallBusinessOverview: React.FC<SmallBusinessOverviewProps> = memo(
                         ? "bg-rose-600 text-white border-rose-600"
                         : f.key === "paid"
                           ? "bg-emerald-600 text-white border-emerald-600"
-                          : "bg-slate-900 text-white border-slate-900"
+                          : "bg-slate-950 text-white border-slate-950"
                     : "bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100"
                 }`}
               >
@@ -937,16 +1162,16 @@ export const SmallBusinessOverview: React.FC<SmallBusinessOverviewProps> = memo(
           <div className="p-8 text-center space-y-3">
             <p className="text-xs text-slate-500 font-medium">
               {allBillsHistory.length === 0
-                ? "No bills created yet. Create a bill with full paid, partial (Paid + Udhar), or credit."
-                : `No ${recentBillFilter} bills right now.`}
+                ? "No bills created yet. Tap 'New Bill' above to create your first bill."
+                : `No ${recentBillFilter === "udhar" ? "unpaid" : recentBillFilter === "partial" ? "half-paid" : recentBillFilter} bills right now.`}
             </p>
             {allBillsHistory.length === 0 && (
               <button
                 type="button"
                 onClick={() => setModalOpen(isProductAccount ? "pos_bill" : "sale")}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 transition"
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-bold"
               >
-                <Plus className="w-3.5 h-3.5" />
+                <Plus className="w-4 h-4" />
                 <span>Create First Bill</span>
               </button>
             )}
@@ -956,55 +1181,30 @@ export const SmallBusinessOverview: React.FC<SmallBusinessOverviewProps> = memo(
             {filteredRecentBills.map((b) => (
               <div
                 key={b.key}
-                className="p-3.5 sm:px-5 sm:py-3.5 hover:bg-slate-50/70 transition flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+                className="p-3.5 sm:px-5 sm:py-4 hover:bg-slate-50/70 transition flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
               >
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
-                    <span
-                      className={`font-bold px-1.5 py-0.5 rounded uppercase ${
-                        b.kind === "pos"
-                          ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                          : "bg-slate-100 text-slate-700 border border-slate-200"
-                      }`}
-                    >
-                      {b.kind === "pos" ? "POS Bill" : "Customer Bill"}
-                    </span>
                     <span className="font-mono font-bold text-slate-700">{b.billNo}</span>
-                    {b.date && <span className="text-slate-500 font-semibold">• {b.date}</span>}
-                  </div>
-                  <div className="flex items-center gap-2 mt-1">
-                    <span className="font-bold text-sm text-slate-950 truncate">{b.party}</span>
+                    {b.date && <span className="text-slate-400 font-semibold">• {b.date}</span>}
                     <span
-                      className={`shrink-0 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase border ${getBillStatusBadgeClasses(b.status)}`}
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${getBillStatusBadgeClasses(b.status)}`}
                     >
-                      {b.status === "paid" ? "Paid" : b.status === "partial" ? "Partial" : "Udhar"}
+                      {b.status === "paid" ? "Paid" : b.status === "partial" ? "Half Paid" : "Unpaid"}
                     </span>
                   </div>
+                  <p className="font-bold text-sm text-slate-950 truncate mt-1">{b.party}</p>
                   <p className="text-[11px] text-slate-500 truncate mt-0.5">{b.summary}</p>
                 </div>
 
                 <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
                   <div className="sm:text-right">
-                    <div className="text-sm font-extrabold text-slate-950 tabular-nums">
+                    <div className="text-base font-extrabold text-slate-950 tabular-nums">
                       ₹{b.total.toLocaleString("en-IN")}
                     </div>
-                    {b.status === "partial" && (
-                      <div className="text-[10.5px] font-bold whitespace-nowrap">
-                        <span className="text-emerald-700">
-                          Paid ₹{b.paid.toLocaleString("en-IN")}
-                          {b.partialPaidDate ? ` (${b.partialPaidDate})` : ""}
-                        </span>{" "}
-                        · <span className="text-amber-800">Due ₹{b.due.toLocaleString("en-IN")}</span>
-                      </div>
-                    )}
-                    {b.status === "udhar" && (
-                      <div className="text-[10.5px] font-bold text-rose-700 whitespace-nowrap">
+                    {b.due > 0 && (
+                      <div className="text-[11px] font-bold text-rose-700 tabular-nums">
                         Due ₹{b.due.toLocaleString("en-IN")}
-                      </div>
-                    )}
-                    {b.status === "paid" && (
-                      <div className="text-[10.5px] font-semibold text-emerald-700 whitespace-nowrap">
-                        {b.modeLabel}
                       </div>
                     )}
                   </div>
@@ -1017,25 +1217,25 @@ export const SmallBusinessOverview: React.FC<SmallBusinessOverviewProps> = memo(
                           if (b.kind === "pos" && handleMarkShopSalePaid) handleMarkShopSalePaid(b.id);
                           else if (b.kind === "invoice" && handleMarkSalePaid) handleMarkSalePaid(b.id);
                         }}
-                        className="px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white text-[11px] font-bold hover:bg-emerald-700 transition whitespace-nowrap inline-flex items-center gap-1"
+                        className="px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 active:scale-95 transition inline-flex items-center gap-1"
                       >
-                        <CheckCircle2 className="w-3 h-3" />
+                        <CheckCircle2 className="w-3.5 h-3.5" />
                         <span>Paid</span>
                       </button>
                     )}
                     {onOpenEditBill && (
                       <button
                         type="button"
-                        title="Payment History / Edit Bill"
+                        title="Edit / Part Payment"
                         onClick={() => onOpenEditBill({ kind: b.kind, id: b.id })}
-                        className="p-2 rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 transition"
+                        className="p-2 rounded-xl border border-slate-200 bg-white text-slate-600 hover:bg-slate-100"
                       >
                         <Pencil className="w-3.5 h-3.5" />
                       </button>
                     )}
                     <button
                       type="button"
-                      title="View / Print / WhatsApp"
+                      title="Print / WhatsApp Slip"
                       onClick={() => {
                         if (b.kind === "pos" && setSelectedShopBillForPrint) {
                           setSelectedShopBillForPrint(b.raw);
@@ -1046,7 +1246,7 @@ export const SmallBusinessOverview: React.FC<SmallBusinessOverviewProps> = memo(
                           setActiveView("sales");
                         }
                       }}
-                      className="p-2 rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 transition"
+                      className="p-2 rounded-xl border border-slate-200 bg-white text-slate-600 hover:bg-slate-100"
                     >
                       <Printer className="w-3.5 h-3.5" />
                     </button>
@@ -1057,9 +1257,9 @@ export const SmallBusinessOverview: React.FC<SmallBusinessOverviewProps> = memo(
           </div>
         )}
 
-        <div className="px-4 py-3 sm:px-5 bg-slate-50 border-t border-slate-100 flex items-center justify-between gap-2 text-xs">
+        <div className="px-4 py-3 sm:px-5 bg-slate-50/70 border-t border-slate-100 flex items-center justify-between gap-2 text-xs">
           <span className="text-slate-500 font-medium">
-            Showing {filteredRecentBills.length} of {allBillsHistory.length} total bills
+            {allBillsHistory.length} total bills
           </span>
           <button
             type="button"
@@ -1067,255 +1267,165 @@ export const SmallBusinessOverview: React.FC<SmallBusinessOverviewProps> = memo(
               setSalesTab("all");
               setActiveView("sales");
             }}
-            className="font-bold text-slate-900 hover:text-emerald-700 inline-flex items-center gap-1 transition"
+            className="font-bold text-slate-900 hover:text-emerald-700 inline-flex items-center gap-1"
           >
-            <span>View All Bill History</span>
+            <span>View All Bills</span>
             <ArrowRight className="w-3.5 h-3.5" />
           </button>
         </div>
       </div>
 
-      {/* 6. CLEAN BUSINESS CHARTS WITH SIMPLE FOCUS PILLS */}
-      <div className="space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
-            <TrendingUp className="w-4 h-4 text-emerald-600" />
-            <span>Business Charts (Aasan Graphs)</span>
-          </h2>
-          <div className="inline-flex p-1 rounded-xl bg-white border border-slate-200 text-xs font-bold">
-            <button
-              type="button"
-              onClick={() => setChartLens("all")}
-              className={`px-3 py-1.5 rounded-lg transition ${
-                chartLens === "all" ? "bg-slate-900 text-white" : "text-slate-600"
-              }`}
-            >
-              All
-            </button>
-            <button
-              type="button"
-              onClick={() => setChartLens("money")}
-              className={`px-3 py-1.5 rounded-lg transition ${
-                chartLens === "money" ? "bg-emerald-600 text-white" : "text-slate-600"
-              }`}
-            >
-              Money &amp; Udhar
-            </button>
-            <button
-              type="button"
-              onClick={() => setChartLens("stock")}
-              className={`px-3 py-1.5 rounded-lg transition ${
-                chartLens === "stock" ? "bg-blue-600 text-white" : "text-slate-600"
-              }`}
-            >
-              Stock &amp; Branches
-            </button>
+      {/* 7. OPTIONAL COLLAPSIBLE GRAPHS */}
+      <div className="bg-white rounded-3xl border border-slate-200/80 p-4 shadow-[0_2px_12px_rgba(15,23,42,0.03)] space-y-4">
+        <button
+          type="button"
+          onClick={() => setShowCharts((v) => !v)}
+          className="w-full flex items-center justify-between gap-2 text-left"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-2xl bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-200/70 flex items-center justify-center shrink-0">
+              <TrendingUp className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-sm font-extrabold text-slate-950 truncate">
+                Sales &amp; Stock Graphs (Aasan Charts)
+              </p>
+              <p className="text-[11px] text-slate-500 truncate">
+                Yahan tap karke chart dekhein ya chhupayein
+              </p>
+            </div>
           </div>
-        </div>
+          <span className="p-2 rounded-xl bg-slate-100 text-slate-600 shrink-0">
+            {showCharts ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+          </span>
+        </button>
 
-        <DashboardAnalyticsCharts
-          data={data}
-          isSimpleMode={true}
-          totalSalesInr={totalSalesInr}
-          totalPurchasesInr={totalPurchasesInr}
-          totalDebtorsReceivablesInr={totalDebtorsReceivablesInr}
-          totalCreditorsPayablesInr={totalCreditorsPayablesInr}
-          totalExpensesInr={totalExpensesInr}
-          setActiveView={setActiveView}
-          setSalesTab={setSalesTab}
-          focusLens={chartLens}
-        />
+        {showCharts && (
+          <div className="space-y-4 pt-3 border-t border-slate-100">
+            <div className="inline-flex p-1 rounded-xl bg-slate-100 text-xs font-bold">
+              {(
+                [
+                  { key: "all", label: "All" },
+                  { key: "money", label: "Money & Due" },
+                  { key: "stock", label: "Stock" },
+                ] as const
+              ).map((t) => (
+                <button
+                  key={t.key}
+                  type="button"
+                  onClick={() => setChartLens(t.key)}
+                  className={`px-3 py-1.5 rounded-lg transition ${
+                    chartLens === t.key ? "bg-slate-900 text-white" : "text-slate-600"
+                  }`}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+            <DashboardAnalyticsCharts
+              data={data}
+              isSimpleMode={true}
+              totalSalesInr={totalSalesInr}
+              totalPurchasesInr={totalPurchasesInr}
+              totalDebtorsReceivablesInr={totalDebtorsReceivablesInr}
+              totalCreditorsPayablesInr={totalCreditorsPayablesInr}
+              totalExpensesInr={totalExpensesInr}
+              setActiveView={setActiveView}
+              setSalesTab={setSalesTab}
+              focusLens={chartLens}
+            />
+          </div>
+        )}
       </div>
 
-      {/* 7. CLEAN BOTTOM ACTION CARDS: LOW STOCK + STAFF & UNITS */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-5 min-w-0">
-        <div className="min-w-0 w-full overflow-hidden bg-white rounded-2xl border border-slate-200 p-4 sm:p-6 shadow-xs space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
-            <h3 className="text-sm sm:text-base font-bold text-slate-900">
-              Low Stock to Order ({lowItems.length})
-            </h3>
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
-              {lowItems.length > 0 && (
-                <a
-                  href={`https://wa.me/?text=${encodeURIComponent(
-                    `📦 *Order List (${data.businessProfile?.companyName || "Business"})*\n` +
-                      lowItems.map((i) => `• ${i.name}: ${i.currentStock} ${i.unit} bacha hai`).join("\n")
-                  )}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-[11px] sm:text-xs font-bold px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 whitespace-nowrap"
-                >
-                  WhatsApp List
-                </a>
-              )}
-              <button
-                type="button"
-                onClick={() => setActiveView("inventory")}
-                className="text-[11px] sm:text-xs font-semibold text-blue-600 hover:underline whitespace-nowrap"
-              >
-                Open Stock →
-              </button>
-            </div>
-          </div>
+      {/* 8. SHOPS / GODOWNS OR SITES */}
+      <div className="min-w-0 w-full overflow-hidden bg-white rounded-3xl border border-slate-200/80 p-4 sm:p-5 shadow-[0_2px_12px_rgba(15,23,42,0.03)] space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm font-extrabold text-slate-950">
+            {isProductAccount
+              ? `Shops & Godowns (${branches.length + warehouses.length})`
+              : `Your Sites (${data.sites.length})`}
+          </h3>
+          <button
+            type="button"
+            onClick={() => (isProductAccount ? onOpenCreateShop() : setModalOpen("site"))}
+            className="text-xs font-bold text-blue-700 hover:underline inline-flex items-center gap-1"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>{isProductAccount ? "Add Shop" : "Add Site"}</span>
+          </button>
+        </div>
 
-          {lowItems.length === 0 ? (
-            <div className="py-6 text-center text-xs text-slate-500 bg-slate-50 rounded-xl border border-dashed border-slate-200">
-              <CheckCircle2 className="w-6 h-6 text-emerald-500 mx-auto mb-1" />
-              All stock is sufficient (sab maal thik hai).
+        {isProductAccount ? (
+          branches.length === 0 ? (
+            <div className="py-5 text-center rounded-2xl border border-dashed border-slate-200 bg-slate-50/70 text-xs text-slate-500">
+              No extra shops or workshops added yet.
             </div>
           ) : (
-            <div className="space-y-2.5 min-w-0">
-              {lowItems.slice(0, 4).map((item) => (
-                <div
-                  key={item.id}
-                  onClick={() => setActiveView("inventory")}
-                  className="p-3 rounded-xl border border-slate-200 bg-slate-50/50 flex items-center justify-between gap-2.5 cursor-pointer hover:bg-amber-50/40 min-w-0"
-                >
-                  <div className="min-w-0 flex-1">
-                    <p className="text-xs font-bold text-slate-900 truncate">{item.name}</p>
-                    <p className="text-[11px] text-slate-500 truncate">{item.warehouseName || item.siteName}</p>
-                  </div>
-                  <span
-                    className={`text-xs font-bold px-2.5 py-1 rounded-lg shrink-0 tabular-nums whitespace-nowrap ${
-                      item.currentStock <= 0 ? "bg-red-100 text-red-700" : "bg-amber-100 text-amber-800"
-                    }`}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {branches.slice(0, 4).map((shp) => {
+                const meta = getBranchMeta(shp.branchType);
+                return (
+                  <div
+                    key={shp.id}
+                    onClick={() => setActiveView("shops")}
+                    className="p-3 rounded-2xl border border-slate-200/80 bg-slate-50/60 hover:bg-white hover:shadow-xs cursor-pointer transition flex items-center justify-between gap-2"
                   >
-                    {item.currentStock} {item.unit}
-                  </span>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-
-        <div className="min-w-0 w-full overflow-hidden bg-white rounded-2xl border border-slate-200 p-4 sm:p-6 shadow-xs space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
-            <h3 className="text-sm sm:text-base font-bold text-slate-900">
-              {pendingQueue.length > 0
-                ? `Staff Entries to Approve (${pendingQueue.length})`
-                : isProductAccount
-                  ? `Branches & Godowns (${branches.length + warehouses.length})`
-                  : `Your Sites (${data.sites.length})`}
-            </h3>
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
-              {warehouses.length > 0 && (
-                <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 whitespace-nowrap">
-                  {warehouses.length} Godown
-                </span>
-              )}
-              <button
-                type="button"
-                onClick={() => (isProductAccount ? onOpenCreateShop() : setModalOpen("site"))}
-                className="text-[11px] sm:text-xs font-semibold text-blue-600 hover:underline inline-flex items-center gap-1 whitespace-nowrap"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>{isProductAccount ? "Add Branch" : "Add Site"}</span>
-              </button>
-            </div>
-          </div>
-
-          {pendingQueue.length > 0 ? (
-            <div className="space-y-2.5 min-w-0">
-              {pendingQueue.slice(0, 3).map((q) => (
-                <div
-                  key={q.id}
-                  className="p-3 rounded-xl border border-slate-200 bg-slate-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 min-w-0"
-                >
-                  <div className="min-w-0 flex-1">
-                    <p className="text-xs font-bold text-slate-900 break-words sm:truncate">{q.summary}</p>
-                    <p className="text-[11px] text-slate-500 truncate mt-0.5">{q.submitterName}</p>
-                  </div>
-                  {userRole === "owner" && (
-                    <div className="flex items-center justify-end gap-1.5 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => handleApprovalAction(q.id, "approve")}
-                        className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 active:scale-95 transition"
-                      >
-                        ✓ Ok
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleApprovalAction(q.id, "reject")}
-                        className="px-2.5 py-1.5 rounded-lg bg-white border border-red-200 text-red-600 text-xs font-bold hover:bg-red-50 active:scale-95 transition"
-                      >
-                        ✕
-                      </button>
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
-          ) : isProductAccount ? (
-            branches.length === 0 ? (
-              <div className="py-6 text-center rounded-xl border border-dashed border-slate-200 bg-slate-50 text-xs text-slate-500">
-                No shops or manufacturing units added yet.
-              </div>
-            ) : (
-              <div className="space-y-2">
-                {branches.slice(0, 4).map((shp) => {
-                  const meta = getBranchMeta(shp.branchType);
-                  return (
-                    <div
-                      key={shp.id}
-                      onClick={() => setActiveView("shops")}
-                      className="p-3 rounded-xl border border-slate-200 bg-slate-50/60 hover:bg-white cursor-pointer transition flex items-center justify-between gap-2"
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <span className="w-8 h-8 rounded-lg bg-white border border-slate-200 flex items-center justify-center shrink-0">
-                          {shp.branchType === "manufacturing_unit" ? (
-                            <Factory className="w-4 h-4 text-indigo-600" />
-                          ) : shp.branchType === "workshop_assembly" ? (
-                            <Wrench className="w-4 h-4 text-indigo-600" />
-                          ) : shp.branchType === "wholesale_depot" ? (
-                            <Warehouse className="w-4 h-4 text-amber-600" />
-                          ) : (
-                            <Store className="w-4 h-4 text-emerald-600" />
-                          )}
-                        </span>
-                        <div className="min-w-0">
-                          <p className="text-xs font-bold text-slate-900 truncate">{shp.name}</p>
-                          <p className="text-[11px] text-slate-500 truncate">
-                            {meta.shortLabel} • {shp.city}
-                          </p>
-                        </div>
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className="w-9 h-9 rounded-xl bg-white border border-slate-200/80 flex items-center justify-center shrink-0">
+                        {shp.branchType === "manufacturing_unit" ? (
+                          <Factory className="w-4 h-4 text-indigo-600" />
+                        ) : shp.branchType === "workshop_assembly" ? (
+                          <Wrench className="w-4 h-4 text-indigo-600" />
+                        ) : shp.branchType === "wholesale_depot" ? (
+                          <Warehouse className="w-4 h-4 text-amber-600" />
+                        ) : (
+                          <Store className="w-4 h-4 text-emerald-600" />
+                        )}
+                      </span>
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-slate-900 truncate">{shp.name}</p>
+                        <p className="text-[11px] text-slate-500 truncate">
+                          {meta.shortLabel} • {shp.city}
+                        </p>
                       </div>
-                      <ArrowRight className="w-4 h-4 text-slate-400 shrink-0" />
                     </div>
-                  );
-                })}
-              </div>
-            )
-          ) : data.sites.length === 0 ? (
-            <div className="py-6 text-center rounded-xl border border-dashed border-slate-200 bg-slate-50 text-xs text-slate-500">
-              No project sites added yet.
-            </div>
-          ) : (
-            <div className="space-y-2">
-              {data.sites.slice(0, 4).map((site) => (
-                <div
-                  key={site.id}
-                  onClick={() => setActiveView("sites")}
-                  className="p-3 rounded-xl border border-slate-200 bg-slate-50/60 hover:bg-white cursor-pointer transition flex items-center justify-between gap-2"
-                >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <span className="w-8 h-8 rounded-lg bg-white border border-slate-200 flex items-center justify-center shrink-0">
-                      <HardHat className="w-4 h-4 text-blue-600" />
-                    </span>
-                    <div className="min-w-0">
-                      <p className="text-xs font-bold text-slate-900 truncate">{site.name}</p>
-                      <p className="text-[11px] text-slate-500 truncate">
-                        {site.city} • {site.progressPercent}% Done
-                      </p>
-                    </div>
+                    <ArrowRight className="w-4 h-4 text-slate-400 shrink-0" />
                   </div>
-                  <ArrowRight className="w-4 h-4 text-slate-400 shrink-0" />
-                </div>
-              ))}
+                );
+              })}
             </div>
-          )}
-        </div>
+          )
+        ) : data.sites.length === 0 ? (
+          <div className="py-5 text-center rounded-2xl border border-dashed border-slate-200 bg-slate-50/70 text-xs text-slate-500">
+            No project sites added yet.
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            {data.sites.slice(0, 4).map((site) => (
+              <div
+                key={site.id}
+                onClick={() => setActiveView("sites")}
+                className="p-3 rounded-2xl border border-slate-200/80 bg-slate-50/60 hover:bg-white hover:shadow-xs cursor-pointer transition flex items-center justify-between gap-2"
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="w-9 h-9 rounded-xl bg-white border border-slate-200/80 flex items-center justify-center shrink-0">
+                    <HardHat className="w-4 h-4 text-blue-600" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-slate-900 truncate">{site.name}</p>
+                    <p className="text-[11px] text-slate-500 truncate">
+                      {site.city} • {site.progressPercent}% Done
+                    </p>
+                  </div>
+                </div>
+                <ArrowRight className="w-4 h-4 text-slate-400 shrink-0" />
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );
 });
+SmallBusinessOverview.displayName = "SmallBusinessOverview";

@@ -56,7 +56,7 @@ import {
   Factory,
   Wrench,
 } from "lucide-react";
-import { initialMockState, sampleTemplateState, productTemplateState, MockState, UserAccount, UserRole, defaultOwnerAccount, BusinessProfile, BusinessAccountType, ShopBranchType, defaultBusinessProfile, getBranchMeta, getSaleCollectibleDue, getShopSaleCreditDue, buildStaffPaymentLedger, buildStaffThekaTracker, getNextThekaNo } from "@/lib/data/mock-db";
+import { initialMockState, sampleTemplateState, productTemplateState, MockState, UserAccount, UserRole, defaultOwnerAccount, BusinessProfile, BusinessAccountType, ShopBranchType, defaultBusinessProfile, getBranchMeta, getSaleCollectibleDue, getShopSaleCreditDue, getNextThekaNo } from "@/lib/data/mock-db";
 import { ResearchDossier } from "@/lib/agents/market-research";
 import { CallSimulationResult } from "@/lib/agents/calling-agent";
 import { MetaAdGenerationResult } from "@/lib/agents/meta-ads";
@@ -86,6 +86,7 @@ import type { SelectedBillForEdit } from "@/components/dashboard/BillEditModal";
 import type { PurchaseCreatePayload, PurchasePrefillData } from "@/components/dashboard/PurchaseStockModal";
 
 import { MobileBottomNav } from "@/components/dashboard/MobileBottomNav";
+import { AuthPortalView } from "@/components/dashboard/AuthPortalView";
 
 const DashboardModals = dynamic(() =>
   import("@/components/dashboard/DashboardModals").then((m) => m.DashboardModals)
@@ -102,7 +103,11 @@ const PurchaseStockModal = dynamic(() =>
 const SmallBusinessPurchasesView = dynamic(() =>
   import("@/components/dashboard/SmallBusinessPurchasesView").then((m) => m.SmallBusinessPurchasesView)
 , { ssr: false });
+const SmallBusinessStaffView = dynamic(() =>
+  import("@/components/dashboard/SmallBusinessStaffView").then((m) => m.SmallBusinessStaffView)
+, { ssr: false });
 import {
+  adjustStockWithBatches,
   applyPurchaseRestock,
   deductStockWithBatches,
   getSuggestedRestockQty,
@@ -207,6 +212,7 @@ function DashboardContent() {
   const [loginUsername, setLoginUsername] = useState("");
   const [loginPassword, setLoginPassword] = useState("");
   const [loginError, setLoginError] = useState("");
+  const [loginLoading, setLoginLoading] = useState(false);
   const [showLoginPassword, setShowLoginPassword] = useState(false);
   const [googleSignupToken, setGoogleSignupToken] = useState("");
   const [bannerDismissed, setBannerDismissed] = useState(false);
@@ -216,8 +222,10 @@ function DashboardContent() {
     ownerName: "",
     email: "",
     password: "",
+    confirmPassword: "",
     phone: "",
     city: "",
+    state: "Delhi",
     gstin: "",
     accountType: "product_based" as BusinessAccountType,
     businessSize: "small_local" as "small_local" | "mid_enterprise",
@@ -225,15 +233,17 @@ function DashboardContent() {
   const [regLoading, setRegLoading] = useState(false);
 
   useEffect(() => {
-    if (authModeParam === "register" && googleTokenParam && authEmailParam) {
+    if (authModeParam === "register") {
       setAuthTab("register");
+      setLoginError("");
+    }
+    if (authModeParam === "register" && googleTokenParam && authEmailParam) {
       setGoogleSignupToken(googleTokenParam);
       setRegForm((prev) => ({
         ...prev,
         email: authEmailParam,
         ownerName: prev.ownerName || authNameParam || authEmailParam.split("@")[0] || "",
       }));
-      setLoginError("");
     }
   }, [authModeParam, googleTokenParam, authEmailParam, authNameParam]);
 
@@ -427,7 +437,9 @@ function DashboardContent() {
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (loginLoading) return;
     setLoginError("");
+    setLoginLoading(true);
     const usersList = data.users && data.users.length > 0 ? data.users : [defaultOwnerAccount];
     try {
       const res = await fetch("/api/auth/login", {
@@ -480,35 +492,59 @@ function DashboardContent() {
       setActiveView("overview");
     } catch {
       setLoginError("Unable to reach authentication service.");
+    } finally {
+      setLoginLoading(false);
     }
   };
 
   const handleRegisterBusiness = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (regLoading) return;
     setLoginError("");
-    if (!regForm.companyName.trim() || !regForm.ownerName.trim() || !regForm.email.trim()) {
-      setLoginError("Please fill Business Name, Owner Name, and Email.");
+    const cleanCompany = regForm.companyName.trim();
+    const cleanOwner = regForm.ownerName.trim();
+    const cleanEmail = regForm.email.trim().toLowerCase();
+    const cleanPhone = regForm.phone.trim();
+    const cleanGstin = regForm.gstin.trim().toUpperCase();
+
+    if (cleanCompany.length < 2 || cleanOwner.length < 2 || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleanEmail)) {
+      setLoginError("Please enter valid Business Name, Owner Name, and Email address.");
       return;
     }
-    if (!googleSignupToken && (!regForm.password || regForm.password.length < 4)) {
-      setLoginError("Please create a password (minimum 4 characters) or Continue with Google.");
+    if (!googleSignupToken) {
+      if (!regForm.password || regForm.password.length < 6) {
+        setLoginError("Password must be at least 6 characters long (or Continue with Google).");
+        return;
+      }
+      if (regForm.password !== regForm.confirmPassword) {
+        setLoginError("Passwords do not match. Please re-enter the same password.");
+        return;
+      }
+    }
+    if (cleanPhone && !/^\d{10,15}$/.test(cleanPhone.replace(/\D/g, ""))) {
+      setLoginError("Please enter a valid 10–15 digit WhatsApp number.");
       return;
     }
+    if (cleanGstin && !/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/.test(cleanGstin)) {
+      setLoginError("GSTIN must be a valid 15-character Indian GST number.");
+      return;
+    }
+
     setRegLoading(true);
     try {
-      const cleanPhone = regForm.phone.trim();
       const regRes = await fetch("/api/auth/register", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
         body: JSON.stringify({
-          companyName: regForm.companyName.trim(),
-          ownerName: regForm.ownerName.trim(),
-          email: regForm.email.trim().toLowerCase(),
+          companyName: cleanCompany,
+          ownerName: cleanOwner,
+          email: cleanEmail,
           password: regForm.password,
           phone: cleanPhone,
           city: regForm.city.trim(),
-          gstin: regForm.gstin.trim(),
+          state: regForm.state.trim() || "Delhi",
+          gstin: cleanGstin,
           accountType: regForm.accountType,
           businessSize: regForm.businessSize,
           googleSignupToken: googleSignupToken || undefined,
@@ -550,8 +586,10 @@ function DashboardContent() {
 
       setAuthMethod(googleSignupToken ? "google" : "password");
       setGoogleSignupToken("");
+      setRegForm((prev) => ({ ...prev, password: "", confirmPassword: "" }));
       setCurrentUser(regJson.user);
-      setActiveView(cleanPhone ? "whatsapp" : "overview");
+      setActiveView("overview");
+      showToast(`Workspace "${newState.businessProfile.companyName}" ready!`);
     } catch {
       setLoginError("Registration failed. Please check your connection and try again.");
     } finally {
@@ -560,6 +598,7 @@ function DashboardContent() {
   };
 
   const handleLogout = async () => {
+    const prevWs = workspaceId;
     setCurrentUser(null);
     setAuthMethod("password");
     setLoginUsername("");
@@ -578,6 +617,14 @@ function DashboardContent() {
     setMobileMenuOpen(false);
     try {
       localStorage.removeItem("dammerz_current_user");
+      if (prevWs !== "default") {
+        localStorage.removeItem("dammerz_workspace_id");
+        localStorage.removeItem("dammerz_crm_state");
+        localStorage.removeItem("dammerz_business_profile");
+        setWorkspaceId("default");
+        dataRef.current = initialMockState;
+        setData(initialMockState);
+      }
       await fetch("/api/auth/logout", { method: "POST", credentials: "include" });
     } catch { }
     setActiveView("overview");
@@ -780,30 +827,6 @@ function DashboardContent() {
   const [purchasePrefill, setPurchasePrefill] = useState<PurchasePrefillData | null>(null);
   const [selectedPoForBill, setSelectedPoForBill] = useState<MockState["purchases"][0] | null>(null);
   const [selectedStaffForPayslip, setSelectedStaffForPayslip] = useState<MockState["staff"][0] | null>(null);
-  const [staffAdvOpenId, setStaffAdvOpenId] = useState<number | null>(null);
-  const [staffAdvInput, setStaffAdvInput] = useState("");
-  const [staffOtOpenId, setStaffOtOpenId] = useState<number | null>(null);
-  const [staffThekaOpenId, setStaffThekaOpenId] = useState<number | null>(null);
-  const [staffThekaDescInput, setStaffThekaDescInput] = useState("");
-  const [staffThekaAmtInput, setStaffThekaAmtInput] = useState("");
-  const [staffThekaDate, setStaffThekaDate] = useState(() => new Date().toISOString().split("T")[0]);
-  const [staffOtInput, setStaffOtInput] = useState("");
-  const [staffPayOpenId, setStaffPayOpenId] = useState<number | null>(null);
-  const [staffPayType, setStaffPayType] = useState<"salary" | "kharch" | "overtime">("salary");
-  const [staffPayMode, setStaffPayMode] = useState<"CASH" | "UPI" | "BANK">("CASH");
-  const [staffPayAmount, setStaffPayAmount] = useState("");
-  const [staffPayNote, setStaffPayNote] = useState("");
-  const [staffPayDate, setStaffPayDate] = useState(() => new Date().toISOString().split("T")[0]);
-  const [staffPayThekaId, setStaffPayThekaId] = useState<string>("");
-  const [showQuickStaffPay, setShowQuickStaffPay] = useState(false);
-  const [quickPayStaffId, setQuickPayStaffId] = useState<string>("");
-  const [quickPayType, setQuickPayType] = useState<"salary" | "kharch" | "overtime">("kharch");
-  const [quickPayMode, setQuickPayMode] = useState<"CASH" | "UPI" | "BANK">("CASH");
-  const [quickPayAmount, setQuickPayAmount] = useState("");
-  const [quickPayNote, setQuickPayNote] = useState("");
-  const [quickPayDate, setQuickPayDate] = useState(() => new Date().toISOString().split("T")[0]);
-  const [quickPayThekaId, setQuickPayThekaId] = useState<string>("");
-  const [quickHistoryThekaFilter, setQuickHistoryThekaFilter] = useState<string>("all");
   const [varSiteId, setVarSiteId] = useState("");
   const [varKind, setVarKind] = useState<"extra_work" | "snag_task">("extra_work");
   const [varTitle, setVarTitle] = useState("");
@@ -847,10 +870,6 @@ function DashboardContent() {
   const [approvalEditError, setApprovalEditError] = useState("");
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [selectedCalendarStaffId, setSelectedCalendarStaffId] = useState<number | null>(null);
-  const [staffSearch, setStaffSearch] = useState("");
-  const [staffStatusFilter, setStaffStatusFilter] = useState<"all" | "unmarked" | "present" | "theka">("all");
-  const [staffCalendarMonth, setStaffCalendarMonth] = useState(() => new Date().toISOString().slice(0, 7));
   const [inventoryMode, setInventoryMode] = useState<"auto" | "easy" | "warehouse">("auto");
   const [easyStockLogs, setEasyStockLogs] = useState<EasyStockMovementLog[]>([]);
 
@@ -2574,6 +2593,10 @@ function DashboardContent() {
     unitCost: number;
     currentStock: number;
     minThreshold?: number;
+    siteId?: number;
+    siteName?: string;
+    warehouseId?: number;
+    warehouseName?: string;
   }) => {
     const cleanName = payload.name.trim();
     if (!cleanName) return null;
@@ -2583,18 +2606,23 @@ function DashboardContent() {
       : dataRef.current.sites[0] || (dataRef.current.warehouses || [])[0];
     const qty = Math.max(0, Number(payload.currentStock) || 0);
     const threshold = Math.max(1, Number(payload.minThreshold) || 10);
+    const todayIso = new Date().toISOString().split("T")[0];
     const computedStatus: "healthy" | "low_stock" | "critical" =
       qty === 0 ? "critical" : qty <= threshold ? "low_stock" : "healthy";
-    const newItem = {
+    const newItem: MockState["inventory"][number] = {
       id: Date.now(),
-      siteId: defaultBranch?.id || 1,
-      siteName: defaultBranch?.name || (isProduct ? "Main Shop" : "Main Site"),
+      siteId: payload.siteId ?? defaultBranch?.id ?? 1,
+      siteName: payload.siteName ?? defaultBranch?.name ?? (isProduct ? "Main Shop" : "Main Site"),
+      ...(payload.warehouseId
+        ? { warehouseId: payload.warehouseId, warehouseName: payload.warehouseName }
+        : {}),
       name: cleanName,
       category: payload.category || "General Store",
       unit: payload.unit.trim() || "Pcs",
       currentStock: qty,
       minThreshold: threshold,
       unitCost: Math.max(0, Number(payload.unitCost) || 0),
+      ...(qty > 0 ? { lastRestocked: todayIso } : {}),
       status: computedStatus,
     };
     updateStateAndPersist((prev) => ({
@@ -2612,16 +2640,16 @@ function DashboardContent() {
     const prevQty = targetItem.currentStock;
     const nextQty = Math.max(0, prevQty + delta);
     const actualDelta = nextQty - prevQty;
-    const nextStatus: "healthy" | "low_stock" | "critical" =
-      nextQty === 0 ? "critical" : nextQty <= targetItem.minThreshold ? "low_stock" : "healthy";
+    const prevBatches = targetItem.rateBatches
+      ? targetItem.rateBatches.map((b) => ({ ...b }))
+      : undefined;
+    const prevLastRestocked = targetItem.lastRestocked;
     const todayIso = new Date().toISOString().split("T")[0];
     updateStateAndPersist((prev) => ({
       ...prev,
-      inventory: prev.inventory.map((item) => {
-        if (item.id !== itemId) return item;
-        if (delta < 0) return deductStockWithBatches(item, Math.abs(delta));
-        return { ...item, currentStock: nextQty, lastRestocked: todayIso, status: nextStatus };
-      }),
+      inventory: prev.inventory.map((item) =>
+        item.id === itemId ? adjustStockWithBatches(item, actualDelta, todayIso) : item
+      ),
     }));
     if (actualDelta !== 0) {
       setEasyStockLogs((prevLogs) => [
@@ -2633,6 +2661,8 @@ function DashboardContent() {
           delta: actualDelta,
           prevQty,
           nextQty,
+          prevBatches,
+          prevLastRestocked,
           date: todayIso,
           time: new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" }),
         },
@@ -2652,9 +2682,21 @@ function DashboardContent() {
       inventory: prev.inventory.map((item) => {
         if (item.id !== entry.itemId) return item;
         const restoredQty = Math.max(0, entry.prevQty);
+        const restoredBatches = entry.prevBatches
+          ? entry.prevBatches.map((b) => ({ ...b }))
+          : undefined;
         const nextStatus: "healthy" | "low_stock" | "critical" =
           restoredQty === 0 ? "critical" : restoredQty <= item.minThreshold ? "low_stock" : "healthy";
-        return { ...item, currentStock: restoredQty, status: nextStatus };
+        return {
+          ...item,
+          currentStock: restoredQty,
+          lastRestocked: entry.prevLastRestocked,
+          rateBatches: restoredBatches,
+          ...(restoredBatches && restoredBatches.length > 0
+            ? { unitCost: restoredBatches[restoredBatches.length - 1].unitCost }
+            : {}),
+          status: nextStatus,
+        };
       }),
     }));
     setEasyStockLogs((prev) => prev.filter((l) => l.id !== logId));
@@ -5280,357 +5322,35 @@ function DashboardContent() {
   if (!currentUser) {
     const availableUsers = data.users && data.users.length > 0 ? data.users : [defaultOwnerAccount];
     return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4 antialiased">
-        <div className="max-w-md w-full bg-white rounded-3xl border border-slate-200 shadow-xl p-8 space-y-6">
-          <div className="text-center space-y-2">
-            <div className="w-12 h-12 rounded-2xl bg-slate-900 text-white flex items-center justify-center mx-auto shadow-md">
-              <Building2 className="w-6 h-6" />
-            </div>
-            <h1 className="text-2xl font-extrabold tracking-tight text-slate-950">DAMMERZ</h1><p className="text-[11px] font-semibold text-indigo-700 uppercase tracking-wider">Business Management Application</p>
-            <p className="text-xs text-slate-500">
-              {authTab === "login"
-                ? "Sign in with your Owner, Manager, Site Engineer, or Supervisor credentials."
-                : "Register your business workspace & connect your Owner WhatsApp AI Agent."}
-            </p>
-          </div>
-
-          <div className="grid grid-cols-2 p-1 rounded-xl bg-slate-100 text-xs font-bold">
-            <button
-              type="button"
-              onClick={() => {
-                setAuthTab("login");
-                setLoginError("");
-              }}
-              className={`py-2 rounded-lg transition ${authTab === "login" ? "bg-white text-slate-950 shadow-xs" : "text-slate-500 hover:text-slate-800"}`}
-            >
-              Sign In
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setAuthTab("register");
-                setLoginError("");
-              }}
-              className={`py-2 rounded-lg transition ${authTab === "register" ? "bg-white text-slate-950 shadow-xs" : "text-slate-500 hover:text-slate-800"}`}
-            >
-              Register Business
-            </button>
-          </div>
-
-          {authTab === "register" ? (
-            <form onSubmit={handleRegisterBusiness} className="space-y-3 text-xs">
-              {loginError && (
-                <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 font-semibold flex items-center gap-2">
-                  <AlertTriangle className="w-4 h-4 shrink-0" />
-                  <span>{loginError}</span>
-                </div>
-              )}
-
-              {googleSignupToken ? (
-                <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 font-semibold flex items-center justify-between gap-2">
-                  <span className="truncate">✓ Google Verified: {regForm.email}</span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setGoogleSignupToken("");
-                      setRegForm((prev) => ({ ...prev, email: "" }));
-                    }}
-                    className="text-[10px] underline shrink-0"
-                  >
-                    Change
-                  </button>
-                </div>
-              ) : (
-                <a
-                  href="/api/auth/google?mode=register"
-                  className="w-full py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 font-bold text-xs transition shadow-2xs flex items-center justify-center gap-2.5"
-                >
-                  <svg className="w-4 h-4" viewBox="0 0 24 24" aria-hidden="true">
-                    <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z" />
-                    <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24z" />
-                    <path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14z" />
-                    <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96z" />
-                  </svg>
-                  <span>Sign Up with Google</span>
-                </a>
-              )}
-
-              <div className="grid grid-cols-2 gap-2.5">
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Business Name *</label>
-                  <input
-                    required
-                    type="text"
-                    placeholder="e.g. Sharma Traders"
-                    value={regForm.companyName}
-                    onChange={(e) => setRegForm({ ...regForm, companyName: e.target.value })}
-                    className="w-full px-3 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Owner Name *</label>
-                  <input
-                    required
-                    type="text"
-                    placeholder="e.g. Rajesh Sharma"
-                    value={regForm.ownerName}
-                    onChange={(e) => setRegForm({ ...regForm, ownerName: e.target.value })}
-                    className="w-full px-3 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-              </div>
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">Owner Email / Login ID *</label>
-                <input
-                  required
-                  type="email"
-                  disabled={Boolean(googleSignupToken)}
-                  placeholder="rajesh@sharmatraders.in"
-                  value={regForm.email}
-                  onChange={(e) => setRegForm({ ...regForm, email: e.target.value })}
-                  className="w-full px-3 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900 disabled:bg-slate-50"
-                />
-              </div>
-              <div className="grid grid-cols-2 gap-2.5">
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">
-                    {googleSignupToken ? "Password (Optional)" : "Password *"}
-                  </label>
-                  <input
-                    required={!googleSignupToken}
-                    type="password"
-                    minLength={googleSignupToken ? undefined : 6}
-                    placeholder={googleSignupToken ? "Optional backup password" : "Min 6 characters"}
-                    value={regForm.password}
-                    onChange={(e) => setRegForm({ ...regForm, password: e.target.value })}
-                    className="w-full px-3 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">WhatsApp Number</label>
-                  <input
-                    type="tel"
-                    placeholder="+91 98XXXXXXXX"
-                    value={regForm.phone}
-                    onChange={(e) => setRegForm({ ...regForm, phone: e.target.value })}
-                    className="w-full px-3 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-emerald-600"
-                  />
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-2.5">
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">City</label>
-                  <input
-                    type="text"
-                    placeholder="e.g. Gurugram"
-                    value={regForm.city}
-                    onChange={(e) => setRegForm({ ...regForm, city: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">GSTIN (Optional)</label>
-                  <input
-                    type="text"
-                    placeholder="07AABCM1234F1Z9"
-                    value={regForm.gstin}
-                    onChange={(e) => setRegForm({ ...regForm, gstin: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 uppercase focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">Business Type</label>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setRegForm({ ...regForm, accountType: "product_based" })}
-                    className={`p-2 rounded-xl border text-left transition ${regForm.accountType === "product_based" ? "bg-slate-900 text-white border-slate-900" : "border-slate-200 text-slate-700"}`}
-                  >
-                    <div className="font-bold">🏪 Product / Shop</div>
-                    <div className="text-[10px] opacity-75">Orders, POS &amp; Stock</div>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setRegForm({ ...regForm, accountType: "service_based" })}
-                    className={`p-2 rounded-xl border text-left transition ${regForm.accountType === "service_based" ? "bg-slate-900 text-white border-slate-900" : "border-slate-200 text-slate-700"}`}
-                  >
-                    <div className="font-bold">🏗️ Contractor / Service</div>
-                    <div className="text-[10px] opacity-75">Sites, Attendance &amp; Tenders</div>
-                  </button>
-                </div>
-              </div>
-
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">App Simplicity</label>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setRegForm({ ...regForm, businessSize: "small_local" })}
-                    className={`p-2 rounded-xl border text-left transition ${regForm.businessSize === "small_local" ? "bg-emerald-700 text-white border-emerald-700" : "border-slate-200 text-slate-700"}`}
-                  >
-                    <div className="font-bold">Small SME (Easy Mode)</div>
-                    <div className="text-[10px] opacity-80">Clean B2B UI + Orders &amp; Stock</div>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setRegForm({ ...regForm, businessSize: "mid_enterprise" })}
-                    className={`p-2 rounded-xl border text-left transition ${regForm.businessSize === "mid_enterprise" ? "bg-blue-700 text-white border-blue-700" : "border-slate-200 text-slate-700"}`}
-                  >
-                    <div className="font-bold">Mid / Enterprise</div>
-                    <div className="text-[10px] opacity-80">Full Suite + AI Agents</div>
-                  </button>
-                </div>
-              </div>
-
-              <button
-                type="submit"
-                disabled={regLoading}
-                className="w-full py-3 rounded-xl bg-[#075E54] text-white font-bold text-sm hover:bg-[#064e46] transition shadow-sm disabled:opacity-50"
-              >
-                {regLoading ? "Creating Workspace..." : "Create Profile & Open Dashboard"}
-              </button>
-
-              <div className="text-center pt-1">
-                <Link href="/checkout" className="text-[11px] font-semibold text-blue-600 hover:underline">
-                  Need a paid AI plan? Subscribe via PayU Gateway →
-                </Link>
-              </div>
-            </form>
-          ) : (
-            <form onSubmit={handleLogin} className="space-y-4 text-xs">
-              {(loginError || authErrorParam) && (
-                <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 font-semibold flex items-start gap-2">
-                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-                  <div className="space-y-1">
-                    <span>
-                      {loginError ||
-                        (authErrorParam === "google_not_configured"
-                          ? "Google OAuth keys are missing in .env / Vercel. Add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET."
-                          : authErrorParam === "google_unregistered"
-                            ? `Google email (${authEmailParam || ""}) is not registered yet. Switch to Register Business to create your workspace.`
-                            : authErrorParam === "account_disabled"
-                              ? "This login has been disabled by the Owner."
-                              : "Google sign-in failed. Verify your Google OAuth Authorized Redirect URI.")}
-                    </span>
-                    {authErrorParam === "google_not_configured" && typeof window !== "undefined" && (
-                      <p className="text-[10px] font-mono text-red-600 break-all">
-                        Callback URI: {window.location.origin}/api/auth/google/callback
-                      </p>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1.5">Username / Email</label>
-                <input
-                  required
-                  type="text"
-                  placeholder="e.g. owner@dammerz.in or supervisor@dammerz.in"
-                  value={loginUsername}
-                  onChange={(e) => setLoginUsername(e.target.value)}
-                  className="w-full px-4 py-3 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900 text-sm"
-                />
-              </div>
-
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1.5">Password</label>
-                <div className="relative">
-                  <input
-                    required
-                    type={showLoginPassword ? "text" : "password"}
-                    placeholder="Enter password"
-                    value={loginPassword}
-                    onChange={(e) => setLoginPassword(e.target.value)}
-                    className="w-full px-4 py-3 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900 text-sm pr-10"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowLoginPassword(!showLoginPassword)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
-                  >
-                    {showLoginPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
-                </div>
-              </div>
-
-              <button
-                type="submit"
-                className="w-full py-3 rounded-xl bg-slate-900 text-white font-bold text-sm hover:bg-slate-800 transition shadow-sm flex items-center justify-center gap-2"
-              >
-                <KeyRound className="w-4 h-4" />
-                <span>Sign In to Workspace</span>
-              </button>
-
-              <div className="relative py-1 flex items-center justify-center">
-                <div className="border-t border-slate-200 w-full" />
-                <span className="bg-white px-2.5 text-[10px] font-bold uppercase tracking-wider text-slate-400 shrink-0">
-                  Or
-                </span>
-                <div className="border-t border-slate-200 w-full" />
-              </div>
-
-              <a
-                href="/api/auth/google"
-                className="w-full py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 font-bold text-xs transition shadow-2xs flex items-center justify-center gap-2.5"
-              >
-                <svg className="w-4 h-4" viewBox="0 0 24 24" aria-hidden="true">
-                  <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z" />
-                  <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24z" />
-                  <path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14z" />
-                  <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96z" />
-                </svg>
-                <span>Continue with Google</span>
-              </a>
-            </form>
-          )}
-
-          {workspaceId === "default" &&
-            !availableUsers.some((u) => u.password === "__HASHED__" || u.password.startsWith("scrypt$")) && (
-              <div className="pt-4 border-t border-slate-100 space-y-2.5">
-                <p className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
-                  Demo Workspace Accounts
-                </p>
-                <div className="grid grid-cols-1 gap-1.5 max-h-44 overflow-y-auto pr-1">
-                  {availableUsers
-                    .filter((u) => u.status === "active")
-                    .map((u) => (
-                      <button
-                        key={u.id}
-                        type="button"
-                        onClick={() => {
-                          setLoginUsername(u.username);
-                          setLoginPassword("");
-                          setLoginError("Enter the password for this account above to sign in.");
-                        }}
-                        className="flex items-center justify-between px-3 py-2 rounded-xl border border-slate-200 hover:border-slate-900 hover:bg-slate-50 transition text-left"
-                      >
-                        <div>
-                          <div className="text-xs font-bold text-slate-900">{u.name}</div>
-                          <div className="text-[10px] text-slate-500 font-mono">{u.username}</div>
-                        </div>
-                        <span
-                          className={`text-[10px] px-2 py-0.5 rounded-full font-bold uppercase ${u.role === "owner"
-                            ? "bg-slate-900 text-white"
-                            : "bg-blue-50 text-blue-700 border border-blue-200"
-                            }`}
-                        >
-                          {u.role.replace("_", " ")}
-                        </span>
-                      </button>
-                    ))}
-                </div>
-              </div>
-            )}
-        </div>
-      </div>
+      <AuthPortalView
+        authTab={authTab}
+        setAuthTab={setAuthTab}
+        loginUsername={loginUsername}
+        setLoginUsername={setLoginUsername}
+        loginPassword={loginPassword}
+        setLoginPassword={setLoginPassword}
+        loginError={loginError}
+        setLoginError={setLoginError}
+        loginLoading={loginLoading}
+        showLoginPassword={showLoginPassword}
+        setShowLoginPassword={setShowLoginPassword}
+        googleSignupToken={googleSignupToken}
+        setGoogleSignupToken={setGoogleSignupToken}
+        authErrorParam={authErrorParam}
+        authEmailParam={authEmailParam}
+        regForm={regForm}
+        setRegForm={setRegForm}
+        regLoading={regLoading}
+        workspaceId={workspaceId}
+        availableUsers={availableUsers}
+        handleLogin={handleLogin}
+        handleRegisterBusiness={handleRegisterBusiness}
+      />
     );
   }
 
   return (
-    <div className="min-h-screen md:h-screen md:overflow-hidden w-full max-w-full overflow-x-clip bg-[#FBFBFC] text-slate-900 flex flex-col antialiased">
+    <div className="min-h-screen md:h-screen md:overflow-hidden w-full max-w-full overflow-x-clip bg-[#f5f7fb] text-slate-900 flex flex-col antialiased">
       {/* Payment Success Banner if routed from PayU */}
       {paymentSuccess && !bannerDismissed && (
         <div className="shrink-0 bg-emerald-600 text-white px-4 py-2.5 text-xs font-semibold flex items-center justify-between shadow-sm">
@@ -5745,7 +5465,7 @@ function DashboardContent() {
       )}
 
       {/* Top Application Bar */}
-      <header className="sticky top-0 md:static shrink-0 z-40 bg-white/90 backdrop-blur-lg border-b border-slate-200/90 pt-[env(safe-area-inset-top)]">
+      <header className="sticky top-0 md:static shrink-0 z-40 bg-white/85 backdrop-blur-xl border-b border-slate-200/75 shadow-[0_1px_10px_rgba(15,23,42,0.03)] pt-[env(safe-area-inset-top)]">
         <div className="h-14 flex items-center justify-between px-3.5 sm:px-6 gap-2 sm:gap-4">
           <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
             <button
@@ -5757,7 +5477,7 @@ function DashboardContent() {
               {mobileMenuOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
             </button>
             <Link href="/" className="flex items-center gap-2 sm:gap-2.5 shrink-0 min-w-0">
-              <div className="w-8 h-8 rounded-xl bg-slate-900 flex items-center justify-center text-white font-bold text-sm shadow-xs shrink-0">
+              <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-slate-950 via-slate-900 to-emerald-800 flex items-center justify-center text-emerald-300 font-bold text-sm shadow-sm shrink-0">
                 <Building2 className="w-4 h-4" />
               </div>
               <div className="min-w-0">
@@ -6191,7 +5911,7 @@ function DashboardContent() {
       {/* Main Layout Body */}
       <div className="flex-1 min-h-0 min-w-0 w-full flex md:overflow-hidden">
         {/* Navigation Sidebar */}
-        <aside className="w-60 bg-white border-r border-slate-200 shrink-0 hidden md:flex flex-col justify-between py-4 md:h-full md:overflow-y-auto overscroll-contain">
+        <aside className="w-60 bg-white/95 backdrop-blur-sm border-r border-slate-200/80 shrink-0 hidden md:flex flex-col justify-between py-4 md:h-full md:overflow-y-auto overscroll-contain">
           <div className="space-y-6 px-3">
             {/* Primary Section — Adapted to Business Account Type */}
             {data.businessProfile?.accountType === "product_based" ? (
@@ -6509,11 +6229,11 @@ function DashboardContent() {
                 SUBSCRIPTION_PLANS.find((p) => p.tierKey === data.businessProfile?.subscriptionTier) ||
                 SUBSCRIPTION_PLANS[1];
               return (
-                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
-                  <div className="flex items-center justify-between text-xs font-bold text-slate-900">
+                <div className="p-3.5 rounded-2xl bg-gradient-to-br from-slate-950 via-slate-900 to-emerald-950 text-white border border-slate-800 shadow-sm">
+                  <div className="flex items-center justify-between text-xs font-bold text-white gap-1">
                     <span className="truncate">{activeTier.name}</span>
                     <span
-                      className={`font-semibold capitalize shrink-0 ${data.businessProfile?.paymentStatus === "pending" ? "text-amber-700" : "text-emerald-700"
+                      className={`font-bold capitalize shrink-0 px-2 py-0.5 rounded-full text-[10px] ${data.businessProfile?.paymentStatus === "pending" ? "bg-amber-400/20 text-amber-300" : "bg-emerald-400/20 text-emerald-300"
                         }`}
                     >
                       {data.businessProfile?.paymentStatus === "pending"
@@ -6523,22 +6243,22 @@ function DashboardContent() {
                           : "Active"}
                     </span>
                   </div>
-                  <p className="text-[11px] text-slate-500 mt-1">
+                  <p className="text-[11px] text-slate-300 mt-1">
                     ₹{activeTier.priceInr.toLocaleString("en-IN")}/mo •{" "}
                     {data.businessProfile?.paymentStatus === "pending" ? "Awaiting PayU payment" : "Application Unlocked"}
                   </p>
-                  <div className="flex items-center justify-between gap-2 mt-1.5">
+                  <div className="flex items-center justify-between gap-2 mt-2 pt-2 border-t border-white/10">
                     <Link
                       href={`/checkout?tier=${activeTier.tierKey}${workspaceId && workspaceId !== "default" ? `&workspace=${encodeURIComponent(workspaceId)}` : ""}`}
-                      className="text-[11px] text-blue-600 hover:underline font-medium"
+                      className="text-[11px] text-emerald-300 hover:text-emerald-200 hover:underline font-semibold"
                     >
-                      Manage PayU Billing →
+                      Manage Billing →
                     </Link>
                     {workspaceId !== "default" && (
                       <button
                         type="button"
                         onClick={() => setPayuBillingOpen(true)}
-                        className="text-[11px] font-semibold text-slate-600 hover:text-slate-900 underline"
+                        className="text-[11px] font-semibold text-slate-300 hover:text-white underline"
                       >
                         Receipts
                       </button>
@@ -6571,7 +6291,7 @@ function DashboardContent() {
         {/* Dynamic Content Panel */}
         <main
           ref={mainScrollRef}
-          className={`flex-1 min-w-0 w-full max-w-full overflow-x-clip md:h-full md:overflow-y-auto overscroll-contain px-3 py-4 sm:p-6 lg:p-8 pb-[calc(5.75rem+env(safe-area-inset-bottom))] md:pb-8 ${isSimpleMode ? "bg-slate-50/70" : ""}`}
+          className={`flex-1 min-w-0 w-full max-w-full overflow-x-clip md:h-full md:overflow-y-auto overscroll-contain px-3 py-4 sm:p-6 lg:p-8 pb-[calc(6.5rem+env(safe-area-inset-bottom))] md:pb-8 bg-[#f5f7fb]`}
         >
           <div key={activeView} className="animate-crm-fade-up min-w-0 w-full max-w-full">
             {/* 1. OVERVIEW DASHBOARD */}
@@ -8338,6 +8058,7 @@ function DashboardContent() {
                 onQuickBillProduct={(item) => {
                   setPosForm((prev) => ({
                     ...prev,
+                    shopId: !item.warehouseId && item.siteId ? String(item.siteId) : prev.shopId,
                     inventoryItemId: String(item.id),
                     quantity: "1",
                     itemsSummary: `1 ${item.unit} ${item.name}`,
@@ -9257,1714 +8978,35 @@ function DashboardContent() {
                   />
                 );
               }
-              const qStaff = staffSearch.trim().toLowerCase();
-              const visibleStaffList = staffList.filter((st) => {
-                if (staffStatusFilter === "unmarked" && getStaffDayStatus(st, currentDayOfMonth) !== "unmarked") {
-                  return false;
-                }
-                if (staffStatusFilter === "present" && getStaffDayStatus(st, currentDayOfMonth) !== "present") {
-                  return false;
-                }
-                if (staffStatusFilter === "theka" && st.salaryType !== "theka") {
-                  return false;
-                }
-                if (!qStaff) return true;
-                return (
-                  st.name.toLowerCase().includes(qStaff) ||
-                  st.trade.toLowerCase().includes(qStaff) ||
-                  st.siteName.toLowerCase().includes(qStaff) ||
-                  (st.phone || "").toLowerCase().includes(qStaff)
-                );
-              });
-              const activeCalMonth =
-                /^\d{4}-\d{2}$/.test(staffCalendarMonth) && staffCalendarMonth <= currentYearMonth
-                  ? staffCalendarMonth
-                  : currentYearMonth;
-              const [calYrStr, calMoStr] = activeCalMonth.split("-");
-              const daysInCalMonth = new Date(Number(calYrStr) || 2026, Number(calMoStr) || 12, 0).getDate();
-
               return (
-                <div className="space-y-5 sm:space-y-6 w-full max-w-7xl mx-auto min-w-0">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div>
-                      <h1 className="text-2xl font-extrabold text-slate-950">
-                        {isProductAcc
-                          ? "Staff & Attendance (Karigari / Hajri)"
-                          : "Staff, Labor & Attendance"}
-                      </h1>
-                      <p className="text-xs text-slate-500 mt-1">
-                        {isProductAcc
-                          ? "Mark daily attendance (Hajri) for counter staff, helpers, drivers & factory team — auto-calculates monthly salary."
-                          : "Manage monthly engineers, daily wage workers, masons, bar-benders and contractor teams."}
-                      </p>
-                    </div>
-                    <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2">
-                      {staffList.length > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const targetSt = staffList.find((x) => String(x.id) === quickPayStaffId) || staffList[0];
-                            if (targetSt) {
-                              setQuickPayStaffId(String(targetSt.id));
-                              if (!quickPayThekaId) {
-                                const tt = buildStaffThekaTracker(targetSt);
-                                const firstActive = tt.jobs.find((j) => j.status === "active") || tt.jobs[0];
-                                if (firstActive) setQuickPayThekaId(String(firstActive.id));
-                              }
-                            }
-                            setShowQuickStaffPay(!showQuickStaffPay);
-                          }}
-                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-500 text-white text-xs font-bold shadow-xs hover:bg-amber-600 transition"
-                        >
-                          <Wallet className="w-3.5 h-3.5" />
-                          <span>+ Pay / Kharch</span>
-                        </button>
-                      )}
-                      {staffList.length > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => handleMarkAllPresentToday(staffList.map((s) => s.id))}
-                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold shadow-xs hover:bg-emerald-700 transition"
-                        >
-                          <CheckCircle2 className="w-3.5 h-3.5" />
-                          <span>Mark All Present Today</span>
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => exportStaffCSV()}
-                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-slate-200 text-slate-800 text-xs font-semibold shadow-xs hover:bg-slate-50 transition"
-                      >
-                        <Download className="w-3.5 h-3.5 text-blue-600" />
-                        <span>Export Payroll CSV</span>
-                      </button>
-                      <button
-                        onClick={() => setModalOpen("staff")}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold shadow-sm hover:bg-slate-800 transition"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                        <span>{isProductAcc ? "Add Staff" : "Add Staff / Labor"}</span>
-                      </button>
-                    </div>
-                  </div>
-
-                  {staffList.length > 0 && !isSimpleMode && !isProductAcc && (() => {
-                    const presentCount = staffList.filter(
-                      (st) => getStaffDayStatus(st, currentDayOfMonth) === "present"
-                    ).length;
-                    const salariedCount = staffList.filter((st) => st.roleType === "monthly_staff").length;
-                    const gangLaborCount = staffList.length - salariedCount;
-                    const accruedPayrollInr = staffList.reduce(
-                      (acc, st) => acc + getStaffAttendanceSummary(st).earnedSalary,
-                      0
-                    );
-                    const totalAdvInr = staffList.reduce((acc, st) => acc + (st.advancePaid || 0), 0);
-                    return (
-                      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-                        <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs">
-                          <span className="text-[11px] font-semibold text-slate-500">Present Today</span>
-                          <p className="text-xl font-extrabold text-emerald-700 mt-1">
-                            {presentCount} / {staffList.length}
-                          </p>
-                        </div>
-                        <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs">
-                          <span className="text-[11px] font-semibold text-slate-500">Engineers &amp; Staff</span>
-                          <p className="text-xl font-extrabold text-slate-950 mt-1">{salariedCount} Monthly</p>
-                        </div>
-                        <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs">
-                          <span className="text-[11px] font-semibold text-slate-500">NMR &amp; Contractor Gangs</span>
-                          <p className="text-xl font-extrabold text-slate-950 mt-1">{gangLaborCount} Crews</p>
-                        </div>
-                        <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs">
-                          <span className="text-[11px] font-semibold text-slate-500">Accrued Payroll (Net Adv)</span>
-                          <p className="text-xl font-extrabold text-slate-950 mt-1">
-                            ₹{Math.max(0, accruedPayrollInr - totalAdvInr).toLocaleString("en-IN")}
-                          </p>
-                          <p className="text-[10px] text-slate-500 mt-0.5">
-                            Advances: ₹{totalAdvInr.toLocaleString("en-IN")}
-                          </p>
-                        </div>
-                      </div>
-                    );
-                  })()}
-
-                  {staffList.length > 0 && showQuickStaffPay && (() => {
-                    const pickedStaff = staffList.find((x) => String(x.id) === quickPayStaffId) || staffList[0];
-                    const pickedSummary = pickedStaff ? getStaffAttendanceSummary(pickedStaff) : null;
-                    return (
-                      <div className="min-w-0 w-full overflow-hidden bg-white rounded-2xl border border-amber-200 p-4 shadow-sm space-y-3 text-xs">
-                        <div className="flex items-center justify-between">
-                          <div>
-                            <h3 className="font-extrabold text-slate-950 text-sm">Quick Employee Payment, Salary &amp; Kharch</h3>
-                            <p className="text-[11px] text-slate-500">Record daily Kharch (advance), Salary payout, or Overtime in 2 taps.</p>
-                          </div>
-                          <button type="button" onClick={() => setShowQuickStaffPay(false)} className="p-1 text-slate-400 hover:text-slate-700">
-                            <X className="w-4 h-4" />
-                          </button>
-                        </div>
-                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
-                          <div>
-                            <label className="block text-[11px] font-bold text-slate-600 mb-1">Employee / Staff</label>
-                            <ModernSelect
-                              value={String(pickedStaff?.id || "")}
-                              onChange={(e) => {
-                                setQuickPayStaffId(e.target.value);
-                                setQuickHistoryThekaFilter("all");
-                                const nextSt = staffList.find((x) => String(x.id) === e.target.value);
-                                if (nextSt) {
-                                  const tt = buildStaffThekaTracker(nextSt);
-                                  const firstActive = tt.jobs.find((j) => j.status === "active") || tt.jobs[0];
-                                  setQuickPayThekaId(firstActive ? String(firstActive.id) : "");
-                                } else {
-                                  setQuickPayThekaId("");
-                                }
-                              }}
-                              className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold"
-                            >
-                              {staffList.map((s) => (
-                                <option key={s.id} value={String(s.id)}>
-                                  {s.name} ({s.trade})
-                                </option>
-                              ))}
-                            </ModernSelect>
-                          </div>
-                          <div>
-                            <label className="block text-[11px] font-bold text-slate-600 mb-1">Entry Type</label>
-                            <div className="grid grid-cols-3 gap-1 bg-slate-100 p-1 rounded-xl font-bold">
-                              {(["salary", "kharch", "overtime"] as const).map((t) => (
-                                <button
-                                  key={t}
-                                  type="button"
-                                  onClick={() => setQuickPayType(t)}
-                                  className={`py-1.5 rounded-lg text-[11px] transition ${quickPayType === t ? "bg-slate-900 text-white" : "text-slate-600"}`}
-                                >
-                                  {t === "kharch" ? "Kharch" : t === "overtime" ? "OT" : "Salary"}
-                                </button>
-                              ))}
-                            </div>
-                          </div>
-                          <div>
-                            <label className="block text-[11px] font-bold text-slate-600 mb-1">Amount &amp; Mode</label>
-                            <div className="flex items-center gap-1.5">
-                              <input
-                                type="number"
-                                min="1"
-                                placeholder="₹ Amount"
-                                value={quickPayAmount}
-                                onChange={(e) => setQuickPayAmount(e.target.value)}
-                                className="flex-1 min-w-0 px-3 py-2 rounded-xl border border-slate-200 font-bold text-xs"
-                              />
-                              <select
-                                value={quickPayMode}
-                                onChange={(e) => setQuickPayMode(e.target.value as "CASH" | "UPI" | "BANK")}
-                                className="px-2.5 py-2 rounded-xl border border-slate-200 bg-slate-50 font-bold text-xs"
-                              >
-                                <option value="CASH">Cash</option>
-                                <option value="UPI">UPI</option>
-                                <option value="BANK">Bank</option>
-                              </select>
-                            </div>
-                          </div>
-                          <div>
-                            <label className="block text-[11px] font-bold text-slate-600 mb-1">Payment Date</label>
-                            <input
-                              type="date"
-                              value={quickPayDate}
-                              max={todayIsoDate}
-                              onChange={(e) => setQuickPayDate(e.target.value || todayIsoDate)}
-                              className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs font-semibold text-slate-800"
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-[11px] font-bold text-slate-600 mb-1">Note (Optional)</label>
-                            <div className="flex items-center gap-1.5">
-                              <input
-                                type="text"
-                                placeholder="e.g. Hafta kharch / Salary"
-                                value={quickPayNote}
-                                onChange={(e) => setQuickPayNote(e.target.value)}
-                                className="flex-1 min-w-0 px-3 py-2 rounded-xl border border-slate-200 text-xs"
-                              />
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  const amt = Math.abs(Number(quickPayAmount) || 0);
-                                  if (!pickedStaff || amt <= 0) return;
-                                  const linkedTheka = quickPayThekaId ? Number(quickPayThekaId) : undefined;
-                                  handleRecordStaffPayment(pickedStaff.id, {
-                                    type: quickPayType,
-                                    amount: amt,
-                                    paymentMode: quickPayMode,
-                                    note: quickPayNote,
-                                    date: quickPayDate,
-                                    ...(linkedTheka ? { thekaId: linkedTheka } : {}),
-                                  });
-                                  setQuickPayAmount("");
-                                  setQuickPayNote("");
-                                }}
-                                className="px-3.5 py-2 rounded-xl bg-slate-900 text-white font-bold hover:bg-slate-800 shrink-0"
-                              >
-                                Save
-                              </button>
-                            </div>
-                          </div>
-                        </div>
-                        {isSimpleMode && pickedStaff && (() => {
-                          const tInfo = buildStaffThekaTracker(pickedStaff);
-                          if (tInfo.jobs.length === 0) return null;
-                          return (
-                            <div className="flex flex-col sm:flex-row sm:items-center gap-2 pt-1">
-                              <label className="text-[11px] font-bold text-indigo-900 shrink-0">Link to Theka Job:</label>
-                              <select
-                                value={quickPayThekaId}
-                                onChange={(e) => setQuickPayThekaId(e.target.value)}
-                                className="px-3 py-1.5 rounded-xl border border-indigo-200 bg-indigo-50/60 text-xs font-semibold text-indigo-950 max-w-full"
-                              >
-                                <option value="">General / Overall Account</option>
-                                {tInfo.jobs.map((job) => (
-                                  <option key={job.id} value={String(job.id)}>
-                                    {job.thekaNo} · {job.formattedDate} · {job.description} (₹{job.amount.toLocaleString("en-IN")} · Left ₹{job.leftAmount.toLocaleString("en-IN")})
-                                  </option>
-                                ))}
-                              </select>
-                            </div>
-                          );
-                        })()}
-                        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            {[500, 1000, 2000, 5000].map((preset) => (
-                              <button
-                                key={preset}
-                                type="button"
-                                onClick={() => setQuickPayAmount(String(preset))}
-                                className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-[11px]"
-                              >
-                                ₹{preset.toLocaleString("en-IN")}
-                              </button>
-                            ))}
-                            {pickedSummary && pickedSummary.balanceDue > 0 && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setQuickPayType("salary");
-                                  setQuickPayAmount(String(pickedSummary.balanceDue));
-                                }}
-                                className="px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 font-bold text-[11px]"
-                              >
-                                Pay Balance ₹{pickedSummary.balanceDue.toLocaleString("en-IN")}
-                              </button>
-                            )}
-                          </div>
-                          {pickedSummary && (
-                            <span className="text-[11px] text-slate-600">
-                              {pickedStaff.name}: Earned <b>+₹{pickedSummary.earnedSalary.toLocaleString("en-IN")}</b> − Minus <b>₹{(pickedSummary.pfDeduction + pickedSummary.advancePaid + pickedSummary.salaryPaid).toLocaleString("en-IN")}</b> (Kharch ₹{pickedSummary.advancePaid.toLocaleString("en-IN")} + Paid ₹{pickedSummary.salaryPaid.toLocaleString("en-IN")}) ={" "}
-                              {pickedSummary.advanceRecoveryDue > 0 ? (
-                                <b className="text-amber-700">Adv Left ₹{pickedSummary.advanceRecoveryDue.toLocaleString("en-IN")}</b>
-                              ) : (
-                                <b className="text-emerald-700">Left ₹{pickedSummary.balanceDue.toLocaleString("en-IN")}</b>
-                              )}
-                            </span>
-                          )}
-                        </div>
-                        {pickedStaff && pickedSummary && (() => {
-                          const quickLedger = buildStaffPaymentLedger(pickedStaff, pickedSummary);
-                          const qThekas = buildStaffThekaTracker(pickedStaff);
-                          if (quickLedger.entries.length === 0) return null;
-                          const filteredEntries = quickLedger.entries.filter((entry) => {
-                            if (quickHistoryThekaFilter === "all") return true;
-                            if (quickHistoryThekaFilter === "general") return !entry.thekaId;
-                            return String(entry.thekaId) === quickHistoryThekaFilter;
-                          });
-                          return (
-                            <div className="pt-2.5 border-t border-slate-100 space-y-2">
-                              <div className="flex flex-wrap items-center justify-between gap-2">
-                                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                                  {pickedStaff.name} — Payment History (By Theka No &amp; Date)
-                                </span>
-                                <span className="text-[10px] text-slate-400 font-semibold">
-                                  {filteredEntries.length} / {quickLedger.entries.length} entries
-                                </span>
-                              </div>
-                              {qThekas.jobs.length > 0 && (
-                                <div className="flex flex-wrap items-center gap-1 text-[10px] font-bold">
-                                  <button
-                                    type="button"
-                                    onClick={() => setQuickHistoryThekaFilter("all")}
-                                    className={`px-2 py-0.5 rounded-full border ${quickHistoryThekaFilter === "all" ? "bg-slate-900 text-white border-slate-900" : "bg-white text-slate-600 border-slate-200"}`}
-                                  >
-                                    All
-                                  </button>
-                                  {qThekas.jobs.map((job) => (
-                                    <button
-                                      key={job.id}
-                                      type="button"
-                                      onClick={() => setQuickHistoryThekaFilter(String(job.id))}
-                                      className={`px-2 py-0.5 rounded-full border font-mono ${quickHistoryThekaFilter === String(job.id) ? "bg-indigo-700 text-white border-indigo-700" : "bg-indigo-50 text-indigo-800 border-indigo-200"}`}
-                                    >
-                                      {job.thekaNo}
-                                    </button>
-                                  ))}
-                                  <button
-                                    type="button"
-                                    onClick={() => setQuickHistoryThekaFilter("general")}
-                                    className={`px-2 py-0.5 rounded-full border ${quickHistoryThekaFilter === "general" ? "bg-slate-700 text-white border-slate-700" : "bg-slate-50 text-slate-600 border-slate-200"}`}
-                                  >
-                                    General
-                                  </button>
-                                </div>
-                              )}
-                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-44 overflow-y-auto">
-                                {filteredEntries.map((entry) => (
-                                  <div key={entry.id} className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl bg-slate-50 border border-slate-200/80 text-[11px]">
-                                    <div className="min-w-0">
-                                      <div className="flex items-center gap-1.5 flex-wrap">
-                                        <span className="px-1.5 py-0.5 rounded bg-slate-900 text-white text-[10px] font-bold">{entry.formattedDate}</span>
-                                        {entry.thekaNo ? (
-                                          <span className="px-1.5 py-0.5 rounded bg-indigo-700 text-white text-[9px] font-mono font-bold">
-                                            {entry.thekaNo}{entry.thekaDescription ? ` · ${entry.thekaDescription}` : ""}
-                                          </span>
-                                        ) : qThekas.jobs.length > 0 ? (
-                                          <span className="px-1.5 py-0.5 rounded bg-slate-200 text-slate-700 text-[9px] font-bold">General (Unassigned)</span>
-                                        ) : null}
-                                        <span className={`font-extrabold ${entry.effectSign === "+" ? "text-blue-700" : entry.type === "kharch" ? "text-amber-700" : "text-emerald-700"}`}>
-                                          {entry.effectSign}₹{entry.amount.toLocaleString("en-IN")}
-                                        </span>
-                                        <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${entry.type === "kharch" ? "bg-amber-100 text-amber-800" : entry.type === "overtime" ? "bg-blue-100 text-blue-700" : "bg-emerald-100 text-emerald-700"}`}>
-                                          {entry.type === "kharch" ? "Kharch" : entry.type === "overtime" ? "OT" : "Salary"}
-                                        </span>
-                                        <span className="text-[10px] text-slate-400">{entry.paymentMode}</span>
-                                      </div>
-                                      {entry.note && <p className="text-[10px] text-slate-500 truncate mt-0.5">{entry.note}</p>}
-                                      {qThekas.jobs.length > 0 && (
-                                        <div className="mt-1 flex items-center gap-1">
-                                          <span className="text-[9px] font-bold text-slate-400">For:</span>
-                                          <select
-                                            value={entry.thekaId ? String(entry.thekaId) : ""}
-                                            onChange={(e) => handleAssignPaymentTheka(pickedStaff.id, entry.id, e.target.value ? Number(e.target.value) : undefined)}
-                                            className="px-1.5 py-0.5 rounded border border-indigo-200 bg-white text-[9px] font-bold text-indigo-900 max-w-[180px]"
-                                          >
-                                            <option value="">General Account</option>
-                                            {qThekas.jobs.map((job) => (
-                                              <option key={job.id} value={String(job.id)}>
-                                                {job.thekaNo} · {job.description}
-                                              </option>
-                                            ))}
-                                          </select>
-                                        </div>
-                                      )}
-                                    </div>
-                                    <div className="flex items-center gap-1.5 shrink-0">
-                                      <span className={`text-[10px] font-extrabold tabular-nums ${entry.runningLeftAfter < 0 ? "text-rose-700" : "text-slate-700"}`}>
-                                        {entry.runningLeftAfter < 0
-                                          ? `Adv ₹${Math.abs(entry.runningLeftAfter).toLocaleString("en-IN")}`
-                                          : `Left ₹${entry.runningLeftAfter.toLocaleString("en-IN")}`}
-                                      </span>
-                                      {userRole === "owner" && (
-                                        <button
-                                          type="button"
-                                          onClick={() => handleDeleteStaffPayment(pickedStaff.id, entry.id)}
-                                          className="p-1 text-slate-400 hover:text-red-600 shrink-0"
-                                          title="Delete entry"
-                                        >
-                                          <Trash2 className="w-3.5 h-3.5" />
-                                        </button>
-                                      )}
-                                    </div>
-                                  </div>
-                                ))}
-                              </div>
-                            </div>
-                          );
-                        })()}
-                      </div>
-                    );
-                  })()}
-
-                  {staffList.length > 0 && (() => {
-                    const totalEarned = staffList.reduce((a, st) => a + getStaffAttendanceSummary(st).earnedSalary, 0);
-                    const totalKharch = staffList.reduce((a, st) => a + (st.advancePaid || 0), 0);
-                    const totalPaid = staffList.reduce((a, st) => a + (st.salaryPaid || 0), 0);
-                    const totalDue = staffList.reduce((a, st) => a + getStaffAttendanceSummary(st).balanceDue, 0);
-                    const totalAdvRecovery = staffList.reduce((a, st) => a + getStaffAttendanceSummary(st).advanceRecoveryDue, 0);
-                    return (
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                        <div className="bg-white p-3.5 rounded-2xl border border-slate-200 shadow-2xs">
-                          <span className="text-[11px] font-semibold text-slate-500">Total Earned</span>
-                          <p className="text-lg font-extrabold text-slate-950 mt-0.5 tabular-nums">₹{totalEarned.toLocaleString("en-IN")}</p>
-                        </div>
-                        <div className="bg-white p-3.5 rounded-2xl border border-amber-200/80 shadow-2xs">
-                          <span className="text-[11px] font-semibold text-amber-800">Kharch / Advance</span>
-                          <p className="text-lg font-extrabold text-amber-700 mt-0.5 tabular-nums">₹{totalKharch.toLocaleString("en-IN")}</p>
-                        </div>
-                        <div className="bg-white p-3.5 rounded-2xl border border-emerald-200/80 shadow-2xs">
-                          <span className="text-[11px] font-semibold text-emerald-800">Salary Paid</span>
-                          <p className="text-lg font-extrabold text-emerald-700 mt-0.5 tabular-nums">₹{totalPaid.toLocaleString("en-IN")}</p>
-                        </div>
-                        <div className="bg-white p-3.5 rounded-2xl border border-slate-200 shadow-2xs">
-                          {totalDue === 0 && totalAdvRecovery > 0 ? (
-                            <>
-                              <span className="text-[11px] font-semibold text-amber-800">Advance Due (Recoverable)</span>
-                              <p className="text-lg font-extrabold text-amber-700 mt-0.5 tabular-nums">₹{totalAdvRecovery.toLocaleString("en-IN")}</p>
-                            </>
-                          ) : (
-                            <>
-                              <span className="text-[11px] font-semibold text-slate-500">Balance Due</span>
-                              <p className="text-lg font-extrabold text-indigo-700 mt-0.5 tabular-nums">₹{totalDue.toLocaleString("en-IN")}</p>
-                              {totalAdvRecovery > 0 && (
-                                <p className="text-[10px] font-bold text-amber-700 mt-0.5">Advance Due: ₹{totalAdvRecovery.toLocaleString("en-IN")}</p>
-                              )}
-                            </>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })()}
-
-                  {staffList.length === 0 ? (
-                    <div className="bg-white rounded-2xl border border-dashed border-slate-200 p-12 text-center">
-                      <Users className="w-10 h-10 text-slate-400 mx-auto mb-3" />
-                      <h3 className="font-bold text-slate-900 text-base">
-                        {isProductAcc ? "No Staff Members Registered" : "No Workers or Staff Registered"}
-                      </h3>
-                      <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
-                        {isProductAcc
-                          ? "Add counter salesmen, storekeepers, delivery boys, or factory workers to track attendance and wages."
-                          : "Add site engineers, daily wage masons, or contractor gangs to manage attendance and wages."}
-                      </p>
-                      <button
-                        onClick={() => setModalOpen("staff")}
-                        className="mt-4 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
-                      >
-                        + Register Staff Member
-                      </button>
-                    </div>
-                  ) : (
-                    <>
-                      {/* Search & Status Filter Strip for Small Business Staff */}
-                      <div className="bg-white rounded-2xl border border-slate-200 p-3 shadow-xs flex flex-col sm:flex-row sm:items-center gap-2.5 min-w-0">
-                        <div className="relative flex-1 min-w-0">
-                          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                          <input
-                            type="text"
-                            value={staffSearch}
-                            onChange={(e) => setStaffSearch(e.target.value)}
-                            placeholder="Search staff by name, trade, or phone..."
-                            className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-slate-900"
-                          />
-                        </div>
-                        <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold">
-                          {(
-                            [
-                              { key: "all", label: `All (${staffList.length})` },
-                              { key: "unmarked", label: "Unmarked" },
-                              { key: "present", label: "Present" },
-                              ...(isSimpleMode ? [{ key: "theka", label: "Theka" }] : []),
-                            ] as Array<{ key: "all" | "unmarked" | "present" | "theka"; label: string }>
-                          ).map((f) => (
-                            <button
-                              key={f.key}
-                              type="button"
-                              onClick={() => setStaffStatusFilter(f.key)}
-                              className={`px-2.5 py-1.5 rounded-lg border transition ${staffStatusFilter === f.key ? "bg-slate-900 text-white border-slate-900" : "bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100"}`}
-                            >
-                              {f.label}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-
-                      {visibleStaffList.length === 0 ? (
-                        <div className="bg-white rounded-2xl border border-dashed border-slate-200 p-8 text-center text-xs text-slate-500">
-                          No staff members match your search or filter.
-                        </div>
-                      ) : (
-                        <>
-                      {/* Mobile App Attendance & Salary Cards */}
-                      <div className="md:hidden space-y-3 min-w-0">
-                        {visibleStaffList.map((st) => {
-                          const summary = getStaffAttendanceSummary(st);
-                          const todayStatus = getStaffDayStatus(st, currentDayOfMonth);
-                          return (
-                            <div key={st.id} className="min-w-0 w-full overflow-hidden bg-white rounded-2xl border border-slate-200 p-4 shadow-xs space-y-3">
-                              <div className="flex items-start justify-between gap-2">
-                                <div className="min-w-0">
-                                  <div className="flex items-center gap-2 flex-wrap">
-                                    <h3 className="font-extrabold text-slate-950 text-sm">{st.name}</h3>
-                                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-semibold capitalize">
-                                      {st.roleType.replace("_", " ")}
-                                    </span>
-                                    {isSimpleMode && st.salaryType === "theka" && (
-                                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 font-bold">
-                                        {isSimpleMode ? "THEKA" : "PROJECT"}
-                                      </span>
-                                    )}
-                                  </div>
-                                  <p className="text-[11px] text-slate-500 mt-0.5 truncate">
-                                    {st.trade} • {st.siteName}
-                                    {isSimpleMode && st.salaryType === "theka" && st.thekaTitle ? ` • ${st.thekaTitle}` : ""}
-                                  </p>
-                                </div>
-                                <div className="text-right shrink-0">
-                                  <p className="text-xs font-extrabold text-slate-950">
-                                    {isSimpleMode && st.salaryType === "theka"
-                                      ? `Theka ₹${summary.baseEarned.toLocaleString("en-IN")}`
-                                      : st.dailyWage
-                                        ? `₹${st.dailyWage}/day`
-                                        : `₹${(st.monthlySalary || 0).toLocaleString("en-IN")}/mo`}
-                                  </p>
-                                  <button
-                                    type="button"
-                                    onClick={() => setSelectedCalendarStaffId(st.id)}
-                                    className="text-[10px] font-mono font-bold text-blue-700 bg-blue-50 px-2 py-0.5 rounded-lg border border-blue-200 mt-1"
-                                  >
-                                    {summary.effectiveDays}/{daysInCurrentMonth} Days
-                                  </button>
-                                </div>
-                              </div>
-
-                              {/* 3-Segment Thumb Attendance Toggle */}
-                              <div className="grid grid-cols-3 gap-1.5 bg-slate-100 p-1 rounded-xl text-xs font-bold">
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    handleSetStaffAttendance(
-                                      st.id,
-                                      todayIsoDate,
-                                      todayStatus === "present" ? "unmarked" : "present"
-                                    )
-                                  }
-                                  className={`py-2 rounded-lg transition active:scale-95 ${todayStatus === "present"
-                                    ? "bg-emerald-600 text-white shadow-xs"
-                                    : "text-slate-600 hover:bg-white/60"
-                                    }`}
-                                >
-                                  Present
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    handleSetStaffAttendance(
-                                      st.id,
-                                      todayIsoDate,
-                                      todayStatus === "half_day" ? "unmarked" : "half_day"
-                                    )
-                                  }
-                                  className={`py-2 rounded-lg transition active:scale-95 ${todayStatus === "half_day"
-                                    ? "bg-amber-500 text-white shadow-xs"
-                                    : "text-slate-600 hover:bg-white/60"
-                                    }`}
-                                >
-                                  Half Day
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    handleSetStaffAttendance(
-                                      st.id,
-                                      todayIsoDate,
-                                      todayStatus === "absent" ? "unmarked" : "absent"
-                                    )
-                                  }
-                                  className={`py-2 rounded-lg transition active:scale-95 ${todayStatus === "absent"
-                                    ? "bg-red-600 text-white shadow-xs"
-                                    : "text-slate-600 hover:bg-white/60"
-                                    }`}
-                                >
-                                  Absent
-                                </button>
-                              </div>
-
-                              {/* Net Earnings & Quick Controls */}
-                              <div className="p-3 rounded-xl bg-slate-50 border border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-                                <div className="min-w-0">
-                                  <span className="text-[10px] font-semibold text-slate-500 block">
-                                    Earned +₹{summary.earnedSalary.toLocaleString("en-IN")} · Minus -₹{(summary.pfDeduction + summary.advancePaid + summary.salaryPaid).toLocaleString("en-IN")}
-                                  </span>
-                                  <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
-                                    <span className={`text-sm font-extrabold ${summary.advanceRecoveryDue > 0 ? "text-amber-700" : "text-emerald-700"}`}>
-                                      {summary.advanceRecoveryDue > 0
-                                        ? `Adv Left ₹${summary.advanceRecoveryDue.toLocaleString("en-IN")}`
-                                        : `Left ₹${summary.balanceDue.toLocaleString("en-IN")}`}
-                                    </span>
-                                    {(st.overtimePay || 0) > 0 && (
-                                      <span className="text-[10px] font-bold text-blue-700">+OT ₹{(st.overtimePay || 0).toLocaleString("en-IN")}</span>
-                                    )}
-                                    {(st.advancePaid || 0) > 0 && (
-                                      <span className="text-[10px] font-bold text-amber-700">Kharch -₹{(st.advancePaid || 0).toLocaleString("en-IN")}</span>
-                                    )}
-                                    {(st.salaryPaid || 0) > 0 && (
-                                      <span className="text-[10px] font-bold text-emerald-700">Paid -₹{(st.salaryPaid || 0).toLocaleString("en-IN")}</span>
-                                    )}
-                                  </div>
-                                </div>
-                                <div className="flex items-center gap-1 shrink-0 flex-wrap justify-end">
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      const opening = staffPayOpenId !== st.id;
-                                      setStaffPayOpenId(opening ? st.id : null);
-                                      setStaffOtOpenId(null);
-                                      setStaffAdvOpenId(null);
-                                      setStaffThekaOpenId(null);
-                                      if (opening) {
-                                        setStaffPayType("kharch");
-                                        setStaffPayDate(todayIsoDate);
-                                        const tt = buildStaffThekaTracker(st);
-                                        const firstActive = tt.jobs.find((j) => j.status === "active") || tt.jobs[0];
-                                        setStaffPayThekaId(firstActive ? String(firstActive.id) : "");
-                                      }
-                                      setStaffPayAmount("");
-                                      setStaffPayNote("");
-                                    }}
-                                    className="px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white text-[11px] font-bold shadow-2xs"
-                                  >
-                                    💸 Pay / Kharch
-                                  </button>
-                                  {isSimpleMode && (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      const opening = staffThekaOpenId !== st.id;
-                                      setStaffThekaOpenId(opening ? st.id : null);
-                                      setStaffOtOpenId(null);
-                                      setStaffAdvOpenId(null);
-                                      setStaffPayOpenId(null);
-                                      setStaffThekaDescInput("");
-                                      setStaffThekaAmtInput("");
-                                      setStaffThekaDate(todayIsoDate);
-                                    }}
-                                    className="px-2 py-1.5 rounded-lg bg-indigo-50 text-indigo-800 border border-indigo-200 text-[11px] font-bold"
-                                  >
-                                    + New Theka
-                                  </button>
-                                  )}
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setStaffOtOpenId(staffOtOpenId === st.id ? null : st.id);
-                                      setStaffAdvOpenId(null);
-                                      setStaffThekaOpenId(null);
-                                      setStaffOtInput("");
-                                    }}
-                                    className="px-2 py-1.5 rounded-lg bg-blue-50 text-blue-800 border border-blue-200 text-[11px] font-bold"
-                                  >
-                                    + OT
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setStaffAdvOpenId(staffAdvOpenId === st.id ? null : st.id);
-                                      setStaffOtOpenId(null);
-                                      setStaffThekaOpenId(null);
-                                      setStaffAdvInput("");
-                                    }}
-                                    className="px-2 py-1.5 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 text-[11px] font-bold"
-                                  >
-                                    {isSimpleMode ? "+ Kharchi" : "+ Adv"}
-                                  </button>
-                                </div>
-                              </div>
-
-                              {staffThekaOpenId === st.id && (() => {
-                                const tTracker = buildStaffThekaTracker(st);
-                                return (
-                                  <div className="p-3 rounded-xl bg-indigo-50/70 border border-indigo-200 space-y-3 text-xs">
-                                    <div className="space-y-2">
-                                      <div className="flex items-center justify-between gap-2">
-                                        <span className="font-extrabold text-indigo-950 flex items-center gap-1.5 flex-wrap">
-                                          <span>Add New Theka</span>
-                                          <span className="px-1.5 py-0.5 rounded bg-indigo-700 text-white text-[9px] font-mono font-bold">Next: {getNextThekaNo(st)}</span>
-                                        </span>
-                                        <span className="text-[10px] font-bold text-indigo-700">
-                                          {tTracker.activeCount} Active · {tTracker.completedCount} Done
-                                        </span>
-                                      </div>
-                                      <input
-                                        type="text"
-                                        placeholder="Naya Kaam (Jaise: 5 Sofe ka Theka)"
-                                        value={staffThekaDescInput}
-                                        onChange={(e) => setStaffThekaDescInput(e.target.value)}
-                                        className="w-full px-3 py-2 rounded-xl border border-indigo-200 bg-white text-xs font-semibold"
-                                      />
-                                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
-                                        <input
-                                          type="number"
-                                          min="1"
-                                          placeholder="₹ Theka Amount"
-                                          value={staffThekaAmtInput}
-                                          onChange={(e) => setStaffThekaAmtInput(e.target.value)}
-                                          className="px-3 py-2 rounded-xl border border-indigo-200 bg-white text-xs font-bold"
-                                        />
-                                        <input
-                                          type="date"
-                                          value={staffThekaDate}
-                                          max={todayIsoDate}
-                                          onChange={(e) => setStaffThekaDate(e.target.value || todayIsoDate)}
-                                          className="px-2.5 py-2 rounded-xl border border-indigo-200 bg-white text-xs font-semibold"
-                                        />
-                                        <button
-                                          type="button"
-                                          onClick={() => {
-                                            const amt = Math.abs(Number(staffThekaAmtInput) || 0);
-                                            if (amt <= 0) return;
-                                            handleAddStaffTheka(st.id, staffThekaDescInput, amt, false, staffThekaDate);
-                                            setStaffThekaDescInput("");
-                                            setStaffThekaAmtInput("");
-                                          }}
-                                          className="px-3.5 py-2 rounded-xl bg-indigo-600 text-white text-xs font-bold"
-                                        >
-                                          + Save Theka
-                                        </button>
-                                      </div>
-                                    </div>
-
-                                    {tTracker.jobs.length > 0 && (
-                                      <div className="pt-2 border-t border-indigo-200/80 space-y-2 max-h-64 overflow-y-auto">
-                                        <div className="text-[10px] font-bold uppercase tracking-wider text-indigo-900">
-                                          Theka History &amp; Per-Theka Payment ({tTracker.jobs.length})
-                                        </div>
-                                        {tTracker.jobs.map((job) => (
-                                          <div key={job.id} className="rounded-xl bg-white border border-indigo-200/80 p-2.5 space-y-1.5">
-                                            <div className="flex items-start justify-between gap-2">
-                                              <div className="min-w-0">
-                                                <div className="flex items-center gap-1.5 flex-wrap">
-                                                  <span className="px-1.5 py-0.5 rounded bg-indigo-700 text-white text-[9px] font-mono font-bold">{job.thekaNo}</span>
-                                                  <span className="px-1.5 py-0.5 rounded bg-slate-900 text-white text-[9px] font-bold">{job.formattedDate}</span>
-                                                  <b className="text-slate-950">{job.description}</b>
-                                                </div>
-                                                <p className="text-[10px] text-slate-600 mt-0.5">
-                                                  Theka +₹{job.amount.toLocaleString("en-IN")}
-                                                  {job.kharchForTheka > 0 ? ` · Kharch -₹${job.kharchForTheka.toLocaleString("en-IN")}` : ""}
-                                                  {job.paidForTheka > 0 ? ` · Paid -₹${job.paidForTheka.toLocaleString("en-IN")}` : ""}
-                                                </p>
-                                              </div>
-                                              <span className={`text-[11px] font-extrabold shrink-0 tabular-nums ${job.leftAmount < 0 ? "text-rose-700" : job.leftAmount === 0 ? "text-emerald-700" : "text-indigo-800"}`}>
-                                                {job.leftAmount < 0 ? `Adv ₹${Math.abs(job.leftAmount).toLocaleString("en-IN")}` : job.leftAmount === 0 ? "Settled ✓" : `Left ₹${job.leftAmount.toLocaleString("en-IN")}`}
-                                              </span>
-                                            </div>
-                                            <div className="flex flex-wrap items-center gap-1.5">
-                                              <button
-                                                type="button"
-                                                onClick={() => {
-                                                  setStaffThekaOpenId(null);
-                                                  setStaffPayOpenId(st.id);
-                                                  setStaffPayThekaId(String(job.id));
-                                                  setStaffPayType(job.leftAmount > 0 ? "salary" : "kharch");
-                                                  setStaffPayAmount(job.leftAmount > 0 ? String(job.leftAmount) : "");
-                                                  setStaffPayDate(todayIsoDate);
-                                                }}
-                                                className="px-2 py-1 rounded-lg bg-emerald-600 text-white text-[10px] font-bold"
-                                              >
-                                                + Pay / Kharch
-                                              </button>
-                                              {!job.isLegacy && (
-                                                <>
-                                                  <button
-                                                    type="button"
-                                                    onClick={() => handleToggleThekaStatus(st.id, job.id)}
-                                                    className={`px-2 py-1 rounded-lg text-[10px] font-bold border ${job.status === "completed" ? "bg-emerald-50 text-emerald-700 border-emerald-200" : "bg-amber-50 text-amber-800 border-amber-200"}`}
-                                                  >
-                                                    {job.status === "completed" ? "Completed ✓" : "Active · Mark Done"}
-                                                  </button>
-                                                  {userRole === "owner" && (
-                                                    <button
-                                                      type="button"
-                                                      onClick={() => handleDeleteStaffTheka(st.id, job.id)}
-                                                      className="p-1 text-slate-400 hover:text-red-600 ml-auto"
-                                                      title="Delete Theka"
-                                                    >
-                                                      <Trash2 className="w-3.5 h-3.5" />
-                                                    </button>
-                                                  )}
-                                                </>
-                                              )}
-                                            </div>
-                                            {job.payments.length > 0 && (
-                                              <div className="pt-1.5 border-t border-slate-100 space-y-1">
-                                                {job.payments.map((pay) => (
-                                                  <div key={pay.id} className="flex items-center justify-between gap-2 text-[10px] text-slate-700">
-                                                    <span className="truncate">
-                                                      <b>{pay.formattedDate}</b> · {pay.type === "kharch" ? "Kharch" : pay.type === "overtime" ? "OT" : "Pay"} ({pay.paymentMode})
-                                                      {pay.note ? ` · ${pay.note}` : ""}
-                                                    </span>
-                                                    <div className="flex items-center gap-1 shrink-0">
-                                                      <b className={pay.type === "overtime" ? "text-blue-700" : pay.type === "kharch" ? "text-amber-700" : "text-emerald-700"}>
-                                                        {pay.type === "overtime" ? "+" : "-"}₹{pay.amount.toLocaleString("en-IN")}
-                                                      </b>
-                                                      <span className={`text-[9px] font-bold tabular-nums ${pay.runningLeftAfter < 0 ? "text-rose-700" : pay.runningLeftAfter === 0 ? "text-emerald-700" : "text-slate-500"}`}>
-                                                        {pay.runningLeftAfter < 0 ? `Adv ₹${Math.abs(pay.runningLeftAfter).toLocaleString("en-IN")}` : pay.runningLeftAfter === 0 ? "Settled" : `Left ₹${pay.runningLeftAfter.toLocaleString("en-IN")}`}
-                                                      </span>
-                                                      {userRole === "owner" && (
-                                                        <button type="button" onClick={() => handleDeleteStaffPayment(st.id, pay.id)} className="text-slate-400 hover:text-red-600">
-                                                          <Trash2 className="w-3 h-3" />
-                                                        </button>
-                                                      )}
-                                                    </div>
-                                                  </div>
-                                                ))}
-                                              </div>
-                                            )}
-                                          </div>
-                                        ))}
-                                      </div>
-                                    )}
-                                  </div>
-                                );
-                              })()}
-                              {staffOtOpenId === st.id && (
-                                <div className="flex items-center gap-1.5">
-                                  <input
-                                    type="number"
-                                    min="1"
-                                    placeholder="₹ Overtime"
-                                    value={staffOtInput}
-                                    onChange={(e) => setStaffOtInput(e.target.value)}
-                                    className="flex-1 min-w-0 px-3 py-2 rounded-xl border border-blue-300 text-xs font-bold"
-                                  />
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      const amt = Math.abs(Number(staffOtInput) || 0);
-                                      if (amt > 0) handleAddStaffOvertime(st.id, amt);
-                                      setStaffOtOpenId(null);
-                                      setStaffOtInput("");
-                                    }}
-                                    className="px-3.5 py-2 rounded-xl bg-blue-600 text-white text-xs font-bold"
-                                  >
-                                    Add OT
-                                  </button>
-                                  {(st.overtimePay || 0) > 0 && (
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        handleAddStaffOvertime(st.id, 0, true);
-                                        setStaffOtOpenId(null);
-                                      }}
-                                      className="px-2.5 py-2 rounded-xl border border-slate-200 text-slate-600 text-xs"
-                                    >
-                                      Clear
-                                    </button>
-                                  )}
-                                </div>
-                              )}
-                              {staffAdvOpenId === st.id && (
-                                <div className="flex items-center gap-1.5">
-                                  <input
-                                    type="number"
-                                    min="1"
-                                    placeholder={isSimpleMode ? "₹ Kharchi Amount" : "₹ Advance Amount"}
-                                    value={staffAdvInput}
-                                    onChange={(e) => setStaffAdvInput(e.target.value)}
-                                    className="flex-1 min-w-0 px-3 py-2 rounded-xl border border-amber-300 text-xs font-bold"
-                                  />
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      const amt = Math.abs(Number(staffAdvInput) || 0);
-                                      if (amt > 0) handleAddStaffAdvance(st.id, amt);
-                                      setStaffAdvOpenId(null);
-                                      setStaffAdvInput("");
-                                    }}
-                                    className="px-3.5 py-2 rounded-xl bg-amber-600 text-white text-xs font-bold"
-                                  >
-                                    Save
-                                  </button>
-                                  {(st.advancePaid || 0) > 0 && (
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        handleAddStaffAdvance(st.id, 0, true);
-                                        setStaffAdvOpenId(null);
-                                      }}
-                                      className="px-2.5 py-2 rounded-xl border border-slate-200 text-slate-600 text-xs"
-                                    >
-                                      Clear
-                                    </button>
-                                  )}
-                                </div>
-                              )}
-
-                              {staffPayOpenId === st.id && (
-                                <div className="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200 space-y-2.5 text-xs">
-                                  <div className="flex items-center justify-between gap-2">
-                                    <span className="font-extrabold text-emerald-950">Pay Salary / Record Kharch</span>
-                                    {summary.balanceDue > 0 && (
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          setStaffPayType("salary");
-                                          setStaffPayAmount(String(summary.balanceDue));
-                                        }}
-                                        className="px-2 py-0.5 rounded-md bg-emerald-600 text-white text-[10px] font-bold"
-                                      >
-                                        Fill ₹{summary.balanceDue.toLocaleString("en-IN")}
-                                      </button>
-                                    )}
-                                  </div>
-                                  <div className="grid grid-cols-3 gap-1 bg-white p-1 rounded-xl border border-emerald-200 font-bold">
-                                    {(["salary", "kharch", "overtime"] as const).map((t) => (
-                                      <button
-                                        key={t}
-                                        type="button"
-                                        onClick={() => setStaffPayType(t)}
-                                        className={`py-1.5 rounded-lg text-[11px] ${staffPayType === t ? "bg-slate-900 text-white" : "text-slate-600"}`}
-                                      >
-                                        {t === "kharch" ? "Kharch / Adv" : t === "overtime" ? "Overtime" : "Salary Pay"}
-                                      </button>
-                                    ))}
-                                  </div>
-                                  <div className="flex items-center gap-1.5 flex-wrap">
-                                    {[500, 1000, 2000, 5000].map((amt) => (
-                                      <button
-                                        key={amt}
-                                        type="button"
-                                        onClick={() => setStaffPayAmount(String(amt))}
-                                        className="px-2 py-1 rounded-lg bg-white border border-emerald-200 text-emerald-900 text-[10px] font-bold"
-                                      >
-                                        ₹{amt}
-                                      </button>
-                                    ))}
-                                  </div>
-                                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
-                                    <input
-                                      type="number"
-                                      min="1"
-                                      placeholder="₹ Amount"
-                                      value={staffPayAmount}
-                                      onChange={(e) => setStaffPayAmount(e.target.value)}
-                                      className="px-3 py-2 rounded-xl border border-emerald-200 bg-white text-xs font-bold"
-                                    />
-                                    <select
-                                      value={staffPayMode}
-                                      onChange={(e) => setStaffPayMode(e.target.value as "CASH" | "UPI" | "BANK")}
-                                      className="px-2.5 py-2 rounded-xl border border-emerald-200 bg-white text-xs font-bold"
-                                    >
-                                      <option value="CASH">Cash</option>
-                                      <option value="UPI">UPI</option>
-                                      <option value="BANK">Bank</option>
-                                    </select>
-                                    <input
-                                      type="date"
-                                      value={staffPayDate}
-                                      max={todayIsoDate}
-                                      onChange={(e) => setStaffPayDate(e.target.value || todayIsoDate)}
-                                      className="px-2.5 py-2 rounded-xl border border-emerald-200 bg-white text-xs font-semibold text-slate-700"
-                                    />
-                                  </div>
-                                  {isSimpleMode && (() => {
-                                    const cardThekas = buildStaffThekaTracker(st);
-                                    if (cardThekas.jobs.length === 0) return null;
-                                    return (
-                                      <select
-                                        value={staffPayThekaId}
-                                        onChange={(e) => setStaffPayThekaId(e.target.value)}
-                                        className="w-full px-2.5 py-2 rounded-xl border border-indigo-200 bg-white text-xs font-semibold text-indigo-950"
-                                      >
-                                        <option value="">General / Overall Account</option>
-                                        {cardThekas.jobs.map((job) => (
-                                          <option key={job.id} value={String(job.id)}>
-                                            {job.thekaNo} · {job.formattedDate} · {job.description} (Left ₹{job.leftAmount.toLocaleString("en-IN")})
-                                          </option>
-                                        ))}
-                                      </select>
-                                    );
-                                  })()}
-                                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-1.5">
-                                    <input
-                                      type="text"
-                                      placeholder="Note (e.g. Hafta kharch / Salary)"
-                                      value={staffPayNote}
-                                      onChange={(e) => setStaffPayNote(e.target.value)}
-                                      className="flex-1 min-w-0 px-3 py-2 rounded-xl border border-emerald-200 bg-white text-xs"
-                                    />
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        const amt = Math.abs(Number(staffPayAmount) || 0);
-                                        if (amt <= 0) return;
-                                        const linkedTheka = staffPayThekaId ? Number(staffPayThekaId) : undefined;
-                                        handleRecordStaffPayment(st.id, {
-                                          type: staffPayType,
-                                          amount: amt,
-                                          paymentMode: staffPayMode,
-                                          note: staffPayNote,
-                                          date: staffPayDate,
-                                          ...(linkedTheka ? { thekaId: linkedTheka } : {}),
-                                        });
-                                        setStaffPayAmount("");
-                                        setStaffPayNote("");
-                                      }}
-                                      className="px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold shrink-0"
-                                    >
-                                      Save
-                                    </button>
-                                  </div>
-                                  {(() => {
-                                    const cardLedger = buildStaffPaymentLedger(st, summary);
-                                    const cThekas = buildStaffThekaTracker(st);
-                                    if (cardLedger.entries.length === 0) return null;
-                                    return (
-                                      <div className="pt-2 border-t border-emerald-200/70 space-y-1.5 max-h-56 overflow-y-auto">
-                                        <div className="flex items-center justify-between text-[10px] font-bold uppercase text-emerald-900">
-                                          <span>Payment History (By Theka &amp; Date)</span>
-                                          <span>Minus / Left</span>
-                                        </div>
-                                        {cardLedger.entries.slice(0, 10).map((entry) => (
-                                          <div key={entry.id} className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg bg-white border border-emerald-100 text-[11px]">
-                                            <div className="min-w-0">
-                                              <div className="flex items-center gap-1 flex-wrap">
-                                                <span className="px-1.5 py-0.5 rounded bg-slate-900 text-white text-[9px] font-bold">{entry.formattedDate}</span>
-                                                {entry.thekaNo ? (
-                                                  <span className="px-1.5 py-0.5 rounded bg-indigo-700 text-white text-[9px] font-mono font-bold">
-                                                    {entry.thekaNo}{entry.thekaDescription ? ` · ${entry.thekaDescription}` : ""}
-                                                  </span>
-                                                ) : cThekas.jobs.length > 0 ? (
-                                                  <span className="px-1.5 py-0.5 rounded bg-slate-200 text-slate-700 text-[9px] font-bold">General</span>
-                                                ) : null}
-                                                <b className={entry.effectSign === "+" ? "text-blue-700" : entry.type === "kharch" ? "text-amber-700" : "text-emerald-700"}>
-                                                  {entry.effectSign}₹{entry.amount.toLocaleString("en-IN")}
-                                                </b>
-                                                <span className="text-[10px] text-slate-500">
-                                                  {entry.type === "kharch" ? "Kharch" : entry.type === "overtime" ? "OT" : "Salary"} ({entry.paymentMode})
-                                                </span>
-                                              </div>
-                                              {entry.note && <p className="text-[10px] text-slate-500 truncate mt-0.5">{entry.note}</p>}
-                                              {cThekas.jobs.length > 0 && (
-                                                <div className="mt-1 flex items-center gap-1">
-                                                  <span className="text-[9px] font-bold text-slate-400">For:</span>
-                                                  <select
-                                                    value={entry.thekaId ? String(entry.thekaId) : ""}
-                                                    onChange={(e) => handleAssignPaymentTheka(st.id, entry.id, e.target.value ? Number(e.target.value) : undefined)}
-                                                    className="px-1.5 py-0.5 rounded border border-indigo-200 bg-white text-[9px] font-bold text-indigo-900 max-w-[170px]"
-                                                  >
-                                                    <option value="">General Account</option>
-                                                    {cThekas.jobs.map((job) => (
-                                                      <option key={job.id} value={String(job.id)}>
-                                                        {job.thekaNo} · {job.description}
-                                                      </option>
-                                                    ))}
-                                                  </select>
-                                                </div>
-                                              )}
-                                            </div>
-                                            <div className="flex items-center gap-1 shrink-0">
-                                              <span className={`text-[10px] font-extrabold tabular-nums ${entry.runningLeftAfter < 0 ? "text-rose-700" : "text-slate-700"}`}>
-                                                {entry.runningLeftAfter < 0
-                                                  ? `Adv ₹${Math.abs(entry.runningLeftAfter).toLocaleString("en-IN")}`
-                                                  : `Left ₹${entry.runningLeftAfter.toLocaleString("en-IN")}`}
-                                              </span>
-                                              {userRole === "owner" && (
-                                                <button
-                                                  type="button"
-                                                  onClick={() => handleDeleteStaffPayment(st.id, entry.id)}
-                                                  className="p-1 text-slate-400 hover:text-red-600"
-                                                  title="Delete entry"
-                                                >
-                                                  <Trash2 className="w-3 h-3" />
-                                                </button>
-                                              )}
-                                            </div>
-                                          </div>
-                                        ))}
-                                      </div>
-                                    );
-                                  })()}
-                                </div>
-                              )}
-
-                              <div className="flex items-center gap-2">
-                                <button
-                                  type="button"
-                                  onClick={() => setSelectedStaffForPayslip(st)}
-                                  className="flex-1 py-2 rounded-xl bg-emerald-50 text-emerald-700 font-bold text-xs border border-emerald-200 hover:bg-emerald-100 flex items-center justify-center gap-1.5"
-                                >
-                                  <Printer className="w-3.5 h-3.5" />
-                                  <span>Open Salary Slip</span>
-                                </button>
-                                {userRole === "owner" && (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleDeleteStaff(st.id, st.name)}
-                                    title="Remove Staff"
-                                    className="px-3 py-2 rounded-xl border border-red-200 bg-red-50/70 text-red-700 hover:bg-red-100 transition"
-                                  >
-                                    <Trash2 className="w-3.5 h-3.5" />
-                                  </button>
-                                )}
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-
-                      {/* Desktop Staff Table */}
-                      <div className="hidden md:block bg-white rounded-2xl border border-slate-200 overflow-x-auto shadow-sm">
-                        <table className="w-full text-left text-xs">
-                          <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase tracking-wider font-semibold">
-                            <tr>
-                              <th className="px-5 py-3.5">{isProductAcc ? "Staff / Team Name" : "Name / Gang Name"}</th>
-                              <th className="px-5 py-3.5">{isProductAcc ? "Branch & Role" : "Location & Trade"}</th>
-                              <th className="px-5 py-3.5">Base Pay Rate</th>
-                              <th className="px-5 py-3.5">Today Present Toggle</th>
-                              <th className="px-5 py-3.5">Present Days (Month)</th>
-                              <th className="px-5 py-3.5">{isSimpleMode ? "Earned & Advance (Kharchi)" : "Net Earnings & Advances"}</th>
-                              <th className="px-5 py-3.5 text-right">Actions</th>
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-slate-100 text-slate-700">
-                            {visibleStaffList.map((st) => {
-                              const summary = getStaffAttendanceSummary(st);
-                              const todayStatus = getStaffDayStatus(st, currentDayOfMonth);
-                              return (
-                                <React.Fragment key={st.id}>
-                                <tr className="hover:bg-slate-50/70 transition">
-                                  <td className="px-5 py-4">
-                                    <div className="font-bold text-slate-950">{st.name}</div>
-                                    <div className="flex items-center gap-1 flex-wrap mt-0.5">
-                                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-medium capitalize">
-                                        {st.roleType.replace("_", " ")}
-                                      </span>
-                                      {isSimpleMode && st.salaryType === "theka" && (
-                                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 font-bold">
-                                          {isSimpleMode ? "THEKA" : "PROJECT"}
-                                        </span>
-                                      )}
-                                    </div>
-                                  </td>
-                                  <td className="px-5 py-4">
-                                    <div className="font-medium text-slate-800">{st.trade}</div>
-                                    <div className="text-[11px] text-slate-500">{st.siteName}</div>
-                                    {isSimpleMode && st.salaryType === "theka" && st.thekaTitle && (
-                                      <div className="text-[10px] text-indigo-700 font-semibold mt-0.5">{st.thekaTitle}</div>
-                                    )}
-                                  </td>
-                                  <td className="px-5 py-4 font-semibold text-slate-900">
-                                    {isSimpleMode && st.salaryType === "theka"
-                                      ? `Theka ₹${summary.baseEarned.toLocaleString("en-IN")}`
-                                      : st.dailyWage
-                                        ? `₹${st.dailyWage}/day`
-                                        : `₹${(st.monthlySalary || 0).toLocaleString("en-IN")}/mo`}
-                                  </td>
-                                  <td className="px-5 py-4">
-                                    <div className="flex flex-wrap items-center gap-1.5">
-                                      {todayStatus === "unmarked" && (
-                                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200">
-                                          {isSimpleMode ? "Not Marked (Baki)" : "Unmarked"}
-                                        </span>
-                                      )}
-                                      <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-[11px] font-bold">
-                                        <button
-                                          type="button"
-                                          onClick={() =>
-                                            handleSetStaffAttendance(
-                                              st.id,
-                                              todayIsoDate,
-                                              todayStatus === "present" ? "unmarked" : "present"
-                                            )
-                                          }
-                                          className={`px-2 py-1 rounded-md transition ${todayStatus === "present"
-                                            ? "bg-emerald-600 text-white shadow-2xs"
-                                            : "text-slate-600 hover:text-slate-900"
-                                            }`}
-                                        >
-                                          Present
-                                        </button>
-                                        <button
-                                          type="button"
-                                          onClick={() =>
-                                            handleSetStaffAttendance(
-                                              st.id,
-                                              todayIsoDate,
-                                              todayStatus === "half_day" ? "unmarked" : "half_day"
-                                            )
-                                          }
-                                          className={`px-2 py-1 rounded-md transition ${todayStatus === "half_day"
-                                            ? "bg-amber-500 text-white shadow-2xs"
-                                            : "text-slate-600 hover:text-slate-900"
-                                            }`}
-                                        >
-                                          Half
-                                        </button>
-                                        <button
-                                          type="button"
-                                          onClick={() =>
-                                            handleSetStaffAttendance(
-                                              st.id,
-                                              todayIsoDate,
-                                              todayStatus === "absent" ? "unmarked" : "absent"
-                                            )
-                                          }
-                                          className={`px-2 py-1 rounded-md transition ${todayStatus === "absent"
-                                            ? "bg-red-600 text-white shadow-2xs"
-                                            : "text-slate-600 hover:text-slate-900"
-                                            }`}
-                                        >
-                                          Absent
-                                        </button>
-                                      </div>
-                                    </div>
-                                  </td>
-                                  <td className="px-5 py-4">
-                                    <button
-                                      type="button"
-                                      onClick={() => setSelectedCalendarStaffId(st.id)}
-                                      className="font-mono font-bold text-blue-700 hover:text-blue-900 bg-blue-50 px-2.5 py-1 rounded-lg border border-blue-200"
-                                    >
-                                      {summary.effectiveDays} / {daysInCurrentMonth} Days
-                                    </button>
-                                  </td>
-                                  <td className="px-5 py-4">
-                                    <div className={`font-extrabold text-sm ${summary.advanceRecoveryDue > 0 ? "text-amber-700" : "text-slate-950"}`}>
-                                      ₹{(summary.advanceRecoveryDue > 0 ? summary.advanceRecoveryDue : summary.balanceDue).toLocaleString("en-IN")}
-                                      <span className={`text-[10px] font-semibold ml-1 ${summary.advanceRecoveryDue > 0 ? "text-amber-700" : "text-emerald-700"}`}>
-                                        {summary.advanceRecoveryDue > 0 ? "Adv Due" : "Due"}
-                                      </span>
-                                    </div>
-                                    <div className="text-[10px] text-slate-500 mt-0.5">
-                                      Earned ₹{summary.baseEarned.toLocaleString("en-IN")}
-                                      {(st.overtimePay || 0) > 0 && (
-                                        <span className="text-blue-700 font-bold ml-1">
-                                          +OT ₹{(st.overtimePay || 0).toLocaleString("en-IN")}
-                                        </span>
-                                      )}
-                                      {(st.advancePaid || 0) > 0 && (
-                                        <span className="text-amber-700 font-bold ml-1">
-                                          • Kharch -₹{(st.advancePaid || 0).toLocaleString("en-IN")}
-                                        </span>
-                                      )}
-                                      {(st.salaryPaid || 0) > 0 && (
-                                        <span className="text-emerald-700 font-bold ml-1">
-                                          • Paid -₹{(st.salaryPaid || 0).toLocaleString("en-IN")}
-                                        </span>
-                                      )}
-                                    </div>
-                                    {staffOtOpenId === st.id && (
-                                      <div className="mt-1.5 flex items-center gap-1">
-                                        <input
-                                          type="number"
-                                          min="1"
-                                          placeholder="₹ OT"
-                                          value={staffOtInput}
-                                          onChange={(e) => setStaffOtInput(e.target.value)}
-                                          className="w-20 px-2 py-1 rounded-lg border border-blue-300 text-[11px] font-bold"
-                                        />
-                                        <button
-                                          type="button"
-                                          onClick={() => {
-                                            const amt = Math.abs(Number(staffOtInput) || 0);
-                                            if (amt > 0) handleAddStaffOvertime(st.id, amt);
-                                            setStaffOtOpenId(null);
-                                            setStaffOtInput("");
-                                          }}
-                                          className="px-2 py-1 rounded-lg bg-blue-600 text-white text-[10px] font-bold"
-                                        >
-                                          +OT
-                                        </button>
-                                        {(st.overtimePay || 0) > 0 && (
-                                          <button
-                                            type="button"
-                                            onClick={() => {
-                                              handleAddStaffOvertime(st.id, 0, true);
-                                              setStaffOtOpenId(null);
-                                            }}
-                                            className="px-1.5 py-1 rounded-lg border border-slate-200 text-slate-600 text-[10px]"
-                                          >
-                                            Clear
-                                          </button>
-                                        )}
-                                      </div>
-                                    )}
-                                    {/* Desktop Theka panel renders in expanded row below */}
-                                    {staffAdvOpenId === st.id && (
-                                      <div className="mt-1.5 flex items-center gap-1">
-                                        <input
-                                          type="number"
-                                          min="1"
-                                          placeholder="₹ Adv"
-                                          value={staffAdvInput}
-                                          onChange={(e) => setStaffAdvInput(e.target.value)}
-                                          className="w-20 px-2 py-1 rounded-lg border border-amber-300 text-[11px] font-bold"
-                                        />
-                                        <button
-                                          type="button"
-                                          onClick={() => {
-                                            const amt = Math.abs(Number(staffAdvInput) || 0);
-                                            if (amt > 0) handleAddStaffAdvance(st.id, amt);
-                                            setStaffAdvOpenId(null);
-                                            setStaffAdvInput("");
-                                          }}
-                                          className="px-2 py-1 rounded-lg bg-amber-600 text-white text-[10px] font-bold"
-                                        >
-                                          Save
-                                        </button>
-                                        {(st.advancePaid || 0) > 0 && (
-                                          <button
-                                            type="button"
-                                            onClick={() => {
-                                              handleAddStaffAdvance(st.id, 0, true);
-                                              setStaffAdvOpenId(null);
-                                            }}
-                                            className="px-1.5 py-1 rounded-lg border border-slate-200 text-slate-600 text-[10px]"
-                                          >
-                                            Clear
-                                          </button>
-                                        )}
-                                      </div>
-                                    )}
-                                  </td>
-                                  <td className="px-5 py-4 text-right">
-                                    <div className="inline-flex items-center justify-end gap-1.5 flex-wrap">
-                                      {isSimpleMode && (
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          const opening = staffThekaOpenId !== st.id;
-                                          setStaffThekaOpenId(opening ? st.id : null);
-                                          setStaffOtOpenId(null);
-                                          setStaffAdvOpenId(null);
-                                          setStaffThekaDescInput("");
-                                          setStaffThekaAmtInput("");
-                                          setStaffThekaDate(todayIsoDate);
-                                        }}
-                                        className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-indigo-50 text-indigo-800 font-semibold border border-indigo-200 hover:bg-indigo-100 transition shadow-2xs"
-                                      >
-                                        <span>Theka</span>
-                                      </button>
-                                      )}
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          setStaffOtOpenId(staffOtOpenId === st.id ? null : st.id);
-                                          setStaffAdvOpenId(null);
-                                          setStaffThekaOpenId(null);
-                                          setStaffOtInput("");
-                                        }}
-                                        className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-blue-50 text-blue-800 font-semibold border border-blue-200 hover:bg-blue-100 transition shadow-2xs"
-                                      >
-                                        <span>+ OT</span>
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          setStaffAdvOpenId(staffAdvOpenId === st.id ? null : st.id);
-                                          setStaffOtOpenId(null);
-                                          setStaffThekaOpenId(null);
-                                          setStaffAdvInput("");
-                                        }}
-                                        className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-amber-50 text-amber-800 font-semibold border border-amber-200 hover:bg-amber-100 transition shadow-2xs"
-                                      >
-                                        <span>{isSimpleMode ? "+ Kharchi" : "+ Advance"}</span>
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          setQuickPayStaffId(String(st.id));
-                                          setQuickPayDate(todayIsoDate);
-                                          setShowQuickStaffPay(true);
-                                          mainScrollRef.current?.scrollTo({ top: 0, behavior: "smooth" });
-                                        }}
-                                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white font-semibold hover:bg-emerald-700 transition shadow-2xs"
-                                      >
-                                        <Wallet className="w-3 h-3" />
-                                        <span>Pay</span>
-                                      </button>
-                                      <button
-                                        onClick={() => setSelectedStaffForPayslip(st)}
-                                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-50 text-emerald-700 font-semibold border border-emerald-200 hover:bg-emerald-100 transition shadow-2xs"
-                                      >
-                                        <Printer className="w-3 h-3" />
-                                        <span>Payslip</span>
-                                      </button>
-                                      {userRole === "owner" && (
-                                        <button
-                                          type="button"
-                                          onClick={() => handleDeleteStaff(st.id, st.name)}
-                                          title="Remove Staff"
-                                          className="inline-flex items-center p-1.5 rounded-lg border border-red-200 bg-red-50/70 text-red-600 hover:bg-red-100 transition"
-                                        >
-                                          <Trash2 className="w-3.5 h-3.5" />
-                                        </button>
-                                      )}
-                                    </div>
-                                  </td>
-                                </tr>
-                                {isSimpleMode && staffThekaOpenId === st.id && (() => {
-                                  const dTracker = buildStaffThekaTracker(st);
-                                  return (
-                                    <tr className="bg-indigo-50/40">
-                                      <td colSpan={7} className="px-5 py-4 space-y-3">
-                                        <div className="flex flex-wrap items-center justify-between gap-2">
-                                          <div>
-                                            <h4 className="font-extrabold text-indigo-950 text-xs flex items-center gap-1.5 flex-wrap">
-                                              <span>{st.name} — Add New Theka &amp; Job History</span>
-                                              <span className="px-1.5 py-0.5 rounded bg-indigo-700 text-white text-[10px] font-mono font-bold">Next: {getNextThekaNo(st)}</span>
-                                            </h4>
-                                            <p className="text-[11px] text-indigo-800/80">Same worker par naya Theka add karein aur har Theka ka payment/kharch alag track karein.</p>
-                                          </div>
-                                          <span className="text-[11px] font-bold text-indigo-800">
-                                            {dTracker.activeCount} Active · {dTracker.completedCount} Completed · Total ₹{dTracker.totalThekaAmount.toLocaleString("en-IN")}
-                                          </span>
-                                        </div>
-                                        <div className="grid grid-cols-1 lg:grid-cols-4 gap-2">
-                                          <input
-                                            type="text"
-                                            placeholder="Kaam (Jaise: 5 Sofe ka Theka)"
-                                            value={staffThekaDescInput}
-                                            onChange={(e) => setStaffThekaDescInput(e.target.value)}
-                                            className="lg:col-span-2 px-3 py-2 rounded-xl border border-indigo-200 bg-white text-xs font-semibold"
-                                          />
-                                          <input
-                                            type="number"
-                                            min="1"
-                                            placeholder="₹ Theka Amount"
-                                            value={staffThekaAmtInput}
-                                            onChange={(e) => setStaffThekaAmtInput(e.target.value)}
-                                            className="px-3 py-2 rounded-xl border border-indigo-200 bg-white text-xs font-bold"
-                                          />
-                                          <div className="flex items-center gap-1.5">
-                                            <input
-                                              type="date"
-                                              value={staffThekaDate}
-                                              max={todayIsoDate}
-                                              onChange={(e) => setStaffThekaDate(e.target.value || todayIsoDate)}
-                                              className="flex-1 min-w-0 px-2.5 py-2 rounded-xl border border-indigo-200 bg-white text-xs font-semibold"
-                                            />
-                                            <button
-                                              type="button"
-                                              onClick={() => {
-                                                const amt = Math.abs(Number(staffThekaAmtInput) || 0);
-                                                if (amt <= 0) return;
-                                                handleAddStaffTheka(st.id, staffThekaDescInput, amt, false, staffThekaDate);
-                                                setStaffThekaDescInput("");
-                                                setStaffThekaAmtInput("");
-                                              }}
-                                              className="px-3.5 py-2 rounded-xl bg-indigo-600 text-white text-xs font-bold shrink-0"
-                                            >
-                                              + Add Theka
-                                            </button>
-                                          </div>
-                                        </div>
-                                        {dTracker.jobs.length > 0 && (
-                                          <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5">
-                                            {dTracker.jobs.map((job) => (
-                                              <div key={job.id} className="rounded-xl bg-white border border-indigo-200 p-3 space-y-2">
-                                                <div className="flex items-start justify-between gap-2">
-                                                  <div>
-                                                    <div className="flex items-center gap-1.5 flex-wrap">
-                                                      <span className="px-1.5 py-0.5 rounded bg-indigo-700 text-white text-[10px] font-mono font-bold">{job.thekaNo}</span>
-                                                      <span className="px-1.5 py-0.5 rounded bg-slate-900 text-white text-[10px] font-bold">{job.formattedDate}</span>
-                                                      <span className="font-extrabold text-slate-950">{job.description}</span>
-                                                    </div>
-                                                    <p className="text-[11px] text-slate-600 mt-0.5">
-                                                      Theka +₹{job.amount.toLocaleString("en-IN")}
-                                                      {job.kharchForTheka > 0 ? ` · Kharch -₹${job.kharchForTheka.toLocaleString("en-IN")}` : ""}
-                                                      {job.paidForTheka > 0 ? ` · Paid -₹${job.paidForTheka.toLocaleString("en-IN")}` : ""}
-                                                    </p>
-                                                  </div>
-                                                  <span className={`text-xs font-extrabold tabular-nums ${job.leftAmount < 0 ? "text-rose-700" : job.leftAmount === 0 ? "text-emerald-700" : "text-indigo-800"}`}>
-                                                    {job.leftAmount < 0 ? `Adv ₹${Math.abs(job.leftAmount).toLocaleString("en-IN")}` : job.leftAmount === 0 ? "Settled ✓" : `Left ₹${job.leftAmount.toLocaleString("en-IN")}`}
-                                                  </span>
-                                                </div>
-                                                <div className="flex flex-wrap items-center gap-1.5">
-                                                  <button
-                                                    type="button"
-                                                    onClick={() => {
-                                                      setQuickPayStaffId(String(st.id));
-                                                      setQuickPayThekaId(String(job.id));
-                                                      setQuickPayType(job.leftAmount > 0 ? "salary" : "kharch");
-                                                      setQuickPayAmount(job.leftAmount > 0 ? String(job.leftAmount) : "");
-                                                      setQuickPayDate(todayIsoDate);
-                                                      setShowQuickStaffPay(true);
-                                                      mainScrollRef.current?.scrollTo({ top: 0, behavior: "smooth" });
-                                                    }}
-                                                    className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-bold"
-                                                  >
-                                                    + Pay / Kharch This Theka
-                                                  </button>
-                                                  {!job.isLegacy && (
-                                                    <>
-                                                      <button
-                                                        type="button"
-                                                        onClick={() => handleToggleThekaStatus(st.id, job.id)}
-                                                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border ${job.status === "completed" ? "bg-emerald-50 text-emerald-700 border-emerald-200" : "bg-amber-50 text-amber-800 border-amber-200"}`}
-                                                      >
-                                                        {job.status === "completed" ? "Completed ✓" : "Mark Completed"}
-                                                      </button>
-                                                      {userRole === "owner" && (
-                                                        <button
-                                                          type="button"
-                                                          onClick={() => handleDeleteStaffTheka(st.id, job.id)}
-                                                          className="p-1 text-slate-400 hover:text-red-600 ml-auto"
-                                                          title="Delete Theka"
-                                                        >
-                                                          <Trash2 className="w-3.5 h-3.5" />
-                                                        </button>
-                                                      )}
-                                                    </>
-                                                  )}
-                                                </div>
-                                                {job.payments.length > 0 && (
-                                                  <div className="pt-1.5 border-t border-slate-100 space-y-1">
-                                                    {job.payments.map((pay) => (
-                                                      <div key={pay.id} className="flex items-center justify-between gap-2 text-[11px] text-slate-700">
-                                                        <span>
-                                                          <b>{pay.formattedDate}</b> · {pay.type === "kharch" ? "Kharch" : pay.type === "overtime" ? "OT" : "Salary"} ({pay.paymentMode})
-                                                          {pay.note ? ` · ${pay.note}` : ""}
-                                                        </span>
-                                                        <div className="flex items-center gap-1.5">
-                                                          <b className={pay.type === "overtime" ? "text-blue-700" : pay.type === "kharch" ? "text-amber-700" : "text-emerald-700"}>
-                                                            {pay.type === "overtime" ? "+" : "-"}₹{pay.amount.toLocaleString("en-IN")}
-                                                          </b>
-                                                          <span className={`text-[10px] font-bold tabular-nums ${pay.runningLeftAfter < 0 ? "text-rose-700" : pay.runningLeftAfter === 0 ? "text-emerald-700" : "text-slate-500"}`}>
-                                                            {pay.runningLeftAfter < 0 ? `Adv ₹${Math.abs(pay.runningLeftAfter).toLocaleString("en-IN")}` : pay.runningLeftAfter === 0 ? "Settled" : `Left ₹${pay.runningLeftAfter.toLocaleString("en-IN")}`}
-                                                          </span>
-                                                          {userRole === "owner" && (
-                                                            <button type="button" onClick={() => handleDeleteStaffPayment(st.id, pay.id)} className="text-slate-400 hover:text-red-600">
-                                                              <Trash2 className="w-3 h-3" />
-                                                            </button>
-                                                          )}
-                                                        </div>
-                                                      </div>
-                                                    ))}
-                                                  </div>
-                                                )}
-                                              </div>
-                                            ))}
-                                          </div>
-                                        )}
-                                      </td>
-                                    </tr>
-                                  );
-                                })()}
-                                </React.Fragment>
-                              );
-                            })}
-                          </tbody>
-                        </table>
-                      </div>
-                        </>
-                      )}
-
-                      {/* Monthly Attendance Calendar & Present-Basis Salary Breakdown */}
-                      {(() => {
-                        const activeStaff =
-                          staffList.find((s) => s.id === selectedCalendarStaffId) || staffList[0];
-                        if (!activeStaff) return null;
-                        const calSummary = getStaffAttendanceSummary(activeStaff, activeCalMonth);
-                        return (
-                          <div className="min-w-0 w-full overflow-hidden bg-white rounded-2xl border border-slate-200 p-4 sm:p-6 shadow-sm space-y-4">
-                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100">
-                              <div>
-                                <h2 className="text-sm font-bold text-slate-950">
-                                  Monthly Attendance Calendar ({activeCalMonth}) — {activeStaff.name}
-                                </h2>
-                                <p className="text-xs text-slate-500 mt-0.5">
-                                  Click any date cell below to toggle Present (P) → Half Day (H) → Absent (A) → Unmarked. Salary updates automatically on present basis.
-                                </p>
-                              </div>
-                              <div className="flex flex-wrap items-center gap-2">
-                                <input
-                                  type="month"
-                                  value={activeCalMonth}
-                                  max={currentYearMonth}
-                                  onChange={(e) => {
-                                    if (e.target.value) setStaffCalendarMonth(e.target.value);
-                                  }}
-                                  className="px-2.5 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold text-slate-800"
-                                />
-                                <button
-                                  type="button"
-                                  onClick={() => handleFillUnmarkedMonthPresent(activeStaff.id, activeCalMonth)}
-                                  className="px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold hover:bg-emerald-100 transition"
-                                >
-                                  ✓ Fill Past Days Present
-                                </button>
-                                <ModernSelect
-                                  value={activeStaff.id}
-                                  onChange={(e) => setSelectedCalendarStaffId(Number(e.target.value))}
-                                  className="px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold text-slate-900"
-                                >
-                                  {staffList.map((s) => (
-                                    <option key={s.id} value={s.id}>
-                                      {s.name} ({s.trade})
-                                    </option>
-                                  ))}
-                                </ModernSelect>
-                              </div>
-                            </div>
-
-                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-                              <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200">
-                                <span className="text-emerald-700 font-semibold">Present Days</span>
-                                <p className="text-lg font-extrabold text-emerald-900 mt-0.5">{calSummary.present} Days</p>
-                              </div>
-                              <div className="p-3 rounded-xl bg-amber-50 border border-amber-200">
-                                <span className="text-amber-700 font-semibold">Half Days (0.5x)</span>
-                                <p className="text-lg font-extrabold text-amber-900 mt-0.5">{calSummary.half} Days</p>
-                              </div>
-                              <div className="p-3 rounded-xl bg-red-50 border border-red-200">
-                                <span className="text-red-700 font-semibold">Absent Days</span>
-                                <p className="text-lg font-extrabold text-red-900 mt-0.5">{calSummary.absent} Days</p>
-                              </div>
-                              <div className="p-3 rounded-xl bg-slate-900 text-white">
-                                <span className="text-slate-300 font-semibold">
-                                  {calSummary.advanceRecoveryDue > 0 ? "Adv Left (Recoverable)" : "Balance Left"}
-                                </span>
-                                <p className={`text-lg font-extrabold mt-0.5 ${calSummary.advanceRecoveryDue > 0 ? "text-amber-300" : "text-emerald-400"}`}>
-                                  ₹{(calSummary.advanceRecoveryDue > 0 ? calSummary.advanceRecoveryDue : calSummary.balanceDue).toLocaleString("en-IN")}
-                                </p>
-                                <p className="text-[10px] text-slate-300 mt-0.5">
-                                  Earned ₹{calSummary.earnedSalary.toLocaleString("en-IN")} − Minus ₹{(calSummary.pfDeduction + calSummary.advancePaid + calSummary.salaryPaid).toLocaleString("en-IN")}
-                                </p>
-                              </div>
-                            </div>
-
-                            <div>
-                              <div className="grid grid-cols-7 gap-1 sm:gap-2 pt-2">
-                                {Array.from({ length: daysInCalMonth }, (_, idx) => idx + 1).map((dayNum) => {
-                                  const status = getStaffDayStatus(activeStaff, dayNum, activeCalMonth);
-                                  const dateKey = `${activeCalMonth}-${String(dayNum).padStart(2, "0")}`;
-                                  const isFuture = status === "future";
-                                  const nextStatus =
-                                    status === "present"
-                                      ? "half_day"
-                                      : status === "half_day"
-                                        ? "absent"
-                                        : status === "absent"
-                                          ? "unmarked"
-                                          : "present";
-                                  return (
-                                    <button
-                                      key={dayNum}
-                                      type="button"
-                                      disabled={isFuture}
-                                      onClick={() => handleSetStaffAttendance(activeStaff.id, dateKey, nextStatus)}
-                                      className={`p-1.5 sm:p-2.5 rounded-lg sm:rounded-xl border text-center transition flex flex-col items-center justify-center gap-0.5 sm:gap-1 ${isFuture
-                                        ? "bg-slate-50/40 border-slate-100 text-slate-300 cursor-not-allowed"
-                                        : status === "present"
-                                          ? "bg-emerald-50 border-emerald-200 text-emerald-800 hover:bg-emerald-100"
-                                          : status === "half_day"
-                                            ? "bg-amber-50 border-amber-200 text-amber-800 hover:bg-amber-100"
-                                            : status === "absent"
-                                              ? "bg-red-50 border-red-200 text-red-700 hover:bg-red-100"
-                                              : "bg-slate-50 border-slate-200 text-slate-400 hover:bg-slate-100"
-                                        }`}
-                                    >
-                                      <span className="text-[11px] font-bold">{dayNum}</span>
-                                      <span className="text-[10px] font-extrabold uppercase">
-                                        {status === "present" ? "P" : status === "half_day" ? "H" : status === "absent" ? "A" : "—"}
-                                      </span>
-                                    </button>
-                                  );
-                                })}
-                              </div>
-                            </div>
-                          </div>
-                        );
-                      })()}
-                    </>
-                  )}
-                </div>
+                <SmallBusinessStaffView
+                  staffList={staffList}
+                  isSimpleMode={isSimpleMode}
+                  isProductAcc={isProductAcc}
+                  userRole={userRole}
+                  todayIsoDate={todayIsoDate}
+                  currentYearMonth={currentYearMonth}
+                  currentDayOfMonth={currentDayOfMonth}
+                  daysInCurrentMonth={daysInCurrentMonth}
+                  getStaffDayStatus={getStaffDayStatus}
+                  getStaffAttendanceSummary={getStaffAttendanceSummary}
+                  handleSetStaffAttendance={handleSetStaffAttendance}
+                  handleMarkAllPresentToday={handleMarkAllPresentToday}
+                  handleFillUnmarkedMonthPresent={handleFillUnmarkedMonthPresent}
+                  handleAddStaffAdvance={handleAddStaffAdvance}
+                  handleAddStaffOvertime={handleAddStaffOvertime}
+                  handleRecordStaffPayment={handleRecordStaffPayment}
+                  handleDeleteStaffPayment={handleDeleteStaffPayment}
+                  handleAddStaffTheka={handleAddStaffTheka}
+                  handleToggleThekaStatus={handleToggleThekaStatus}
+                  handleAssignPaymentTheka={handleAssignPaymentTheka}
+                  handleDeleteStaffTheka={handleDeleteStaffTheka}
+                  handleDeleteStaff={handleDeleteStaff}
+                  exportStaffCSV={exportStaffCSV}
+                  setSelectedStaffForPayslip={setSelectedStaffForPayslip}
+                  setModalOpen={setModalOpen}
+                  onScrollTop={() => mainScrollRef.current?.scrollTo({ top: 0, behavior: "smooth" })}
+                />
               );
             })()}
 
