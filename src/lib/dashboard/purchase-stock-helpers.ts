@@ -1,5 +1,9 @@
-import { computeStockStatus } from "@/lib/crm/approvals";
-import type { MockState, PurchaseLineItem, StockRateBatch } from "@/lib/data/mock-db";
+import {
+  computeStockStatus,
+  type MockState,
+  type PurchaseLineItem,
+  type StockRateBatch,
+} from "@/lib/data/mock-db";
 
 export interface StockMovementLogEntry {
   id: number;

@@ -67,6 +67,7 @@ const PayuBillingModal = dynamic(() =>
   import("@/components/dashboard/PayuBillingModal").then((m) => m.PayuBillingModal)
 , { ssr: false });
 import { applyApprovalToState, computeStockStatus } from "@/lib/crm/approvals";
+import { splitChatCommands } from "@/lib/ai/command-parsers";
 import {
   exportDayBookCsv,
   exportExpensesCsv,
@@ -1616,21 +1617,7 @@ function DashboardContent() {
       const subName = currentUser?.name || "Site Team Member";
       const subRole = userRole.replace("_", " ").toUpperCase();
 
-      const byLinesOrSemi = userText
-        .split(/[\n;]+/)
-        .map((s) => s.trim())
-        .filter(Boolean);
-      const clauses: string[] = [];
-      for (const chunk of byLinesOrSemi) {
-        const parts = chunk
-          .split(
-            /\s+(?:and|&|aur)\s+(?=(?:mark|add|receive|received|inward|outward|issue|issued|used|deduct|sold|sale|bill|purchase|bought|expense|spent|pay|paid|salary|advance|kharch|kharchi|present|absent|half|set|update|log)\b)/i
-          )
-          .map((s) => s.trim())
-          .filter(Boolean);
-        clauses.push(...(parts.length > 0 ? parts : [chunk]));
-      }
-      const commandClauses = clauses.length > 0 ? clauses : [userText];
+      const commandClauses = splitChatCommands(userText);
       const staffNames = data.staff.map((s) => s.name).filter(Boolean).slice(0, 50);
       const inventoryNames = data.inventory.map((i) => i.name).filter(Boolean).slice(0, 50);
 

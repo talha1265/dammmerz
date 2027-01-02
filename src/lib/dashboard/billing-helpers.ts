@@ -1,7 +1,7 @@
-import { computeStockStatus } from "@/lib/crm/approvals";
 import {
   type BillPaymentEntry,
   type MockState,
+  computeStockStatus,
   getSaleCollectibleDue,
   getShopSaleCreditDue,
 } from "@/lib/data/mock-db";
@@ -290,6 +290,146 @@ export function filterBranchScopedState(
 /**
  * Computes top-level revenue, GST, expense, inventory, receivable, and payable KPIs.
  */
+export const STANDARD_GST_SLABS = [0, 5, 12, 18, 28] as const;
+
+export function resolveEffectiveGstRatePct(params: {
+  gstRatePct?: number;
+  baseAmount: number;
+  taxGst: number;
+}): number {
+  if (params.gstRatePct !== undefined && Number.isFinite(params.gstRatePct)) {
+    return Math.max(0, Math.round(params.gstRatePct));
+  }
+  if (!params.taxGst || params.taxGst <= 0 || params.baseAmount <= 0) return 0;
+  const rawPct = (params.taxGst / params.baseAmount) * 100;
+  for (const slab of STANDARD_GST_SLABS) {
+    if (Math.abs(rawPct - slab) <= 1.2) return slab;
+  }
+  return Math.round(rawPct);
+}
+
+export interface GstSlabSummaryRow {
+  ratePct: number;
+  label: string;
+  docCount: number;
+  taxableValue: number;
+  cgst: number;
+  sgst: number;
+  totalGst: number;
+  invoiceValue: number;
+}
+
+export interface GstReportSummary {
+  slabRows: GstSlabSummaryRow[];
+  totalDocs: number;
+  nonGstCount: number;
+  gstCount: number;
+  nonGstTotalValue: number;
+  gstTaxableValue: number;
+  totalTaxableAll: number;
+  totalOutputCgst: number;
+  totalOutputSgst: number;
+  totalOutputGst: number;
+  totalInvoiceValue: number;
+  totalPurchasesInr: number;
+  estimatedInputGst: number;
+  netGstPayable: number;
+}
+
+/**
+ * Aggregates GST vs Non-GST (0%) sales across both Tax Invoices and POS Counter Bills
+ * alongside estimated Input Tax Credit from vendor purchases for compliant reporting.
+ */
+export function computeGstReportSummary(
+  sales: MockState["sales"] = [],
+  shopSales: MockState["shopSales"] = [],
+  purchases: MockState["purchases"] = []
+): GstReportSummary {
+  const buckets = new Map<number, GstSlabSummaryRow>();
+
+  const getBucket = (rate: number): GstSlabSummaryRow => {
+    const existing = buckets.get(rate);
+    if (existing) return existing;
+    const row: GstSlabSummaryRow = {
+      ratePct: rate,
+      label: rate === 0 ? "0% (Non-GST / Exempt)" : `${rate}% GST (${rate / 2}% + ${rate / 2}%)`,
+      docCount: 0,
+      taxableValue: 0,
+      cgst: 0,
+      sgst: 0,
+      totalGst: 0,
+      invoiceValue: 0,
+    };
+    buckets.set(rate, row);
+    return row;
+  };
+
+  // Always show 0% and 18% baseline rows so comparisons remain explicit even when empty
+  getBucket(0);
+  getBucket(18);
+
+  const ingestDoc = (rate: number, base: number, tax: number, total: number) => {
+    const b = getBucket(rate);
+    const cgst = Math.round(tax / 2);
+    const sgst = Math.max(0, tax - cgst);
+    b.docCount += 1;
+    b.taxableValue += Math.max(0, base);
+    b.cgst += cgst;
+    b.sgst += sgst;
+    b.totalGst += Math.max(0, tax);
+    b.invoiceValue += Math.max(0, total);
+  };
+
+  for (const s of sales) {
+    const rate = resolveEffectiveGstRatePct({
+      gstRatePct: s.gstRatePct,
+      baseAmount: s.amount,
+      taxGst: s.taxGst,
+    });
+    ingestDoc(rate, s.amount, s.taxGst, s.totalAmount);
+  }
+
+  for (const b of shopSales) {
+    const base = Math.max(0, b.totalAmount - b.taxGst);
+    const rate = resolveEffectiveGstRatePct({
+      gstRatePct: b.gstRatePct,
+      baseAmount: base,
+      taxGst: b.taxGst,
+    });
+    ingestDoc(rate, base, b.taxGst, b.totalAmount);
+  }
+
+  const slabRows = Array.from(buckets.values()).sort((a, c) => a.ratePct - c.ratePct);
+  const zeroRow = buckets.get(0)!;
+  const totalDocs = slabRows.reduce((acc, r) => acc + r.docCount, 0);
+  const totalTaxableAll = slabRows.reduce((acc, r) => acc + r.taxableValue, 0);
+  const totalOutputCgst = slabRows.reduce((acc, r) => acc + r.cgst, 0);
+  const totalOutputSgst = slabRows.reduce((acc, r) => acc + r.sgst, 0);
+  const totalOutputGst = slabRows.reduce((acc, r) => acc + r.totalGst, 0);
+  const totalInvoiceValue = slabRows.reduce((acc, r) => acc + r.invoiceValue, 0);
+
+  const totalPurchasesInr = purchases.reduce((acc, p) => acc + (p.totalAmount || 0), 0);
+  const estimatedInputGst = Math.round(totalPurchasesInr * (18 / 118));
+  const netGstPayable = Math.max(0, totalOutputGst - estimatedInputGst);
+
+  return {
+    slabRows,
+    totalDocs,
+    nonGstCount: zeroRow.docCount,
+    gstCount: Math.max(0, totalDocs - zeroRow.docCount),
+    nonGstTotalValue: zeroRow.invoiceValue,
+    gstTaxableValue: Math.max(0, totalTaxableAll - zeroRow.taxableValue),
+    totalTaxableAll,
+    totalOutputCgst,
+    totalOutputSgst,
+    totalOutputGst,
+    totalInvoiceValue,
+    totalPurchasesInr,
+    estimatedInputGst,
+    netGstPayable,
+  };
+}
+
 export function computeBranchMetrics(
   scoped: MockState,
   allData: MockState
@@ -297,7 +437,9 @@ export function computeBranchMetrics(
   const pendingApprovalsCount = allData.approvalQueue.filter((a) => a.status === "pending").length;
   const totalSalesInr = scoped.sales.reduce((acc, s) => acc + s.totalAmount, 0);
   const totalSalesBaseInr = scoped.sales.reduce((acc, s) => acc + s.amount, 0);
-  const totalSalesGstInr = scoped.sales.reduce((acc, s) => acc + s.taxGst, 0);
+  const invoiceGstInr = scoped.sales.reduce((acc, s) => acc + (s.taxGst || 0), 0);
+  const posGstInr = (scoped.shopSales || []).reduce((acc, b) => acc + (b.taxGst || 0), 0);
+  const totalSalesGstInr = invoiceGstInr + posGstInr;
   const totalPurchasesInr = scoped.purchases.reduce((acc, p) => acc + p.totalAmount, 0);
   const totalExpensesInr = (scoped.expenses || []).reduce((acc, e) => acc + e.amount, 0);
   const estimatedInputTaxGstInr = Math.round(totalPurchasesInr * (18 / 118));

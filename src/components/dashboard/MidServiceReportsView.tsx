@@ -25,6 +25,7 @@ import {
 import { MockState } from "@/lib/data/mock-db";
 import { DashboardModalKey, DashboardViewKey } from "@/components/dashboard/DashboardModals";
 import { DashboardAnalyticsCharts } from "@/components/dashboard/DashboardAnalyticsCharts";
+import { GstComplianceSummaryCard } from "@/components/dashboard/GstComplianceSummaryCard";
 import { ModernSelect } from "@/components/ui/select";
 
 export interface MidServiceReportsViewProps {
@@ -551,16 +552,24 @@ export const MidServiceReportsView: React.FC<MidServiceReportsViewProps> = ({
       )}
 
       {/* ============================================================ */}
-      {/* TAB 2: TAX CENTER (18% GST RECONCILIATION & TDS 194C/J/I)    */}
+      {/* TAB 2: TAX CENTER (ALL-SLAB GST RECONCILIATION & TDS 194C/J/I) */}
       {/* ============================================================ */}
       {subTab === "tax" && (
-        <div className="grid lg:grid-cols-12 gap-5">
-          {/* 18% GST & Withholding Tax Summary */}
+        <div className="space-y-5">
+          <GstComplianceSummaryCard
+            sales={data.sales}
+            shopSales={data.shopSales || []}
+            purchases={data.purchases}
+            isSimpleMode={false}
+            onExportGstr1Csv={exportGstr1CSV}
+          />
+          <div className="grid lg:grid-cols-12 gap-5">
+          {/* GST Input/Output Summary */}
           <div className="lg:col-span-5 bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4">
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-sm font-bold text-slate-950 flex items-center gap-2">
                 <Receipt className="w-4 h-4 text-blue-600" />
-                <span>18% GST Input/Output Summary</span>
+                <span>GST Input/Output Summary</span>
               </h3>
               <button
                 type="button"
@@ -801,6 +810,7 @@ export const MidServiceReportsView: React.FC<MidServiceReportsViewProps> = ({
               </>
             )}
           </div>
+        </div>
         </div>
       )}
 

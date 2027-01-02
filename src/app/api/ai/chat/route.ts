@@ -29,7 +29,17 @@ interface ChatRequestBody {
 }
 
 interface ParsedAction {
-  entityType?: "inventory_log" | "attendance" | "daily_progress" | "purchase_order" | "sales" | "site_expense" | "staff_payment" | "staff_theka" | "summary";
+  entityType?:
+    | "inventory_log"
+    | "attendance"
+    | "daily_progress"
+    | "purchase_order"
+    | "sales"
+    | "site_expense"
+    | "staff_payment"
+    | "staff_theka"
+    | "staff_create"
+    | "summary";
   summary?: string;
   extractedDetails?: Record<string, unknown>;
   confidence?: number;
@@ -156,6 +166,7 @@ export async function POST(req: NextRequest) {
     const prompt = `You are an AI Site & Shop Operations Assistant for an Indian Business Management Application.
 Submitter: "${submitterName}" (${submitterRole})
 Location: "${siteName}" (ID: ${siteId})
+AccountProfile: ${dbState?.businessProfile?.businessSize === "small_local" ? "small_local" : "mid_enterprise"}
 Input: "${message}"
 CatalogItems: "${mergedInventory}"
 StaffList: "${mergedStaff}"
@@ -173,13 +184,18 @@ Live Business Context:
 
 Important extraction rules:
 - Use entityType: "summary" if the user asks for a summary, status, report, counts, remaining stock, or asks a question in English or Hinglish ('hinglish', 'batao', 'kitna', 'kitne', etc.) without giving an update command. Put the accurate Hinglish/English business summary (using ONLY numbers from Live Business Context above) in responseToUser and leave extractedDetails as {}.
+- Use entityType: "staff_create" when adding/hiring a new employee/worker/karigar (e.g. "Add new employee Ramesh Painter phone 9876543210 daily wage 800", "Naya staff jodo Suresh salary 18000"). Set extractedDetails: { name, trade, roleType: "daily_labor" | "monthly_staff" | "contractor_team", phone, salaryType: "daily_wage" | "monthly" | "theka", dailyWage, monthlySalary, thekaTitle, thekaAmount, joiningDate: "YYYY-MM-DD" }.
 - Use entityType: "staff_theka" when assigning a NEW Theka/contract to a worker (e.g. "Shivam ko 15000 ka naya theka sofa polish ka"). Set extractedDetails: { staffName, amount, totalAmount, description, thekaDate: "YYYY-MM-DD", thekaNo?: "THK-004" }.
 - Use entityType: "staff_payment" whenever paying salary, wages, bonus/overtime, advance, employee kharch/kharchi/peshgi, OR paying against a Theka number (e.g. "shivam ko 2500 rupee diye 3 no theka ke to usme add kerde", "Pay Rahul 5000 salary", "Rahul ko 15 Dec 2000 kharch diya", "Give Suresh 1500 advance via UPI"). Set extractedDetails: { staffName: exact match from StaffList or employee name, paymentType: "salary" | "kharch" | "overtime", amount: number, totalAmount: number, paymentMode: "CASH" | "UPI" | "BANK", paymentDate: "YYYY-MM-DD" (today is ${todayIso} if unspecified), thekaNo?: "THK-003" (normalize "3 no theka"/"theka 3"/"theka #3" to "THK-003"), note?: string }.
-- Use entityType: "attendance" (extractedDetails: { staffName: exact match from StaffList or "ALL", attendanceStatus: "present"|"half_day"|"absent", dayOfMonth?: number, presentCount?: number }), "inventory_log" (for ANY product/material/unit like pcs, nag, kg, bori, bags, box, peti, ltr, sqft, feet, sheet, bundle, roll, dozen — inward/add/aaya/mila OR outward/used/nikala/gaya/bika; extractedDetails: { item: exact match from CatalogItems or item name, quantity: number, unit: string, type: "inward"|"outward", unitCost?: number }), "sales" (extractedDetails: { clientName, totalAmount, quantity, unit, item }), "purchase_order" (extractedDetails: { vendorName, totalAmount, quantity, unit }), "site_expense" (ONLY for non-employee general expenses like tea, fuel, electricity, rent, freight; extractedDetails: { category, amount, totalAmount, item }), or "daily_progress" (extractedDetails: { laborCount, remarks }).
+- Use entityType: "attendance" (extractedDetails: { staffName: exact match from StaffList or "ALL", attendanceStatus: "present"|"half_day"|"absent", attendanceDate: "YYYY-MM-DD" (today is ${todayIso} if unspecified, resolve "25 Dec 2026"/"kal"/"15 tareek"), dayOfMonth?: number, presentCount?: number }).
+- Use entityType: "inventory_log" (for ANY product/material stock update inward or outward; extractedDetails: { item: exact match from CatalogItems or item name, quantity: number, unit: string, type: "inward"|"outward", unitCost?: number, category?: string, date: "YYYY-MM-DD" }).
+- Use entityType: "sales" for creating a customer bill, invoice, bikri, or historical bill with custom date/GST/buyer details. Set extractedDetails: { clientName, clientBusinessName, clientPhone, clientAddress, clientGstin, billDate: "YYYY-MM-DD" (default ${todayIso}), dueDate: "YYYY-MM-DD", gstRatePct: 0 | 5 | 12 | 18 | 28 (honor explicit "0%" / "without gst" / "non-gst" => 0, or explicit slab like 18; default 0 for small_local unless GSTIN/GST specified, else 18), amount: number (taxable base before GST), taxGst: number, totalAmount: number (base + taxGst), paymentStatus: "paid" | "partial" | "unpaid", paidAmount?: number, paymentMode?: "CASH" | "UPI" | "CARD", item?: string, quantity?: number, unit?: string, itemsSummary?: string, lineItems?: Array<{ inventoryItemId?: number, name: string, quantity: number, unit: string, unitPrice: number }> }.
+- Use entityType: "purchase_order" when buying/ordering stock from a vendor/supplier (even on historical dates). Set extractedDetails: { vendorName, vendorGstin, purchaseDate: "YYYY-MM-DD" (default ${todayIso}), category, item, quantity, unit, unitCost, totalAmount, paidAmount?: number, paymentStatus: "paid" | "pending" | "advance_paid", paymentMode?: "UPI" | "CASH" | "BANK", deliveryStatus: "delivered" | "ordered", itemsSummary?: string, lineItems?: Array<{ name: string, category: string, quantity: number, unit: string, unitCost: number }> }.
+- Use entityType: "site_expense" (ONLY for non-employee general expenses like tea, fuel, electricity, rent, freight; extractedDetails: { category, amount, totalAmount, item, date: "YYYY-MM-DD" }), or "daily_progress" (extractedDetails: { laborCount, remarks }).
 - Keep stock item quantity and Theka numbers separate from rupee amount. Reply in clear natural Hinglish if the user asks in Hinglish or mentions 'hinglish'.
 
 Task:
-1. Determine "entityType": "summary" | "staff_theka" | "staff_payment" | "inventory_log" | "attendance" | "sales" | "purchase_order" | "daily_progress" | "site_expense".
+1. Determine "entityType": "summary" | "staff_create" | "staff_theka" | "staff_payment" | "inventory_log" | "attendance" | "sales" | "purchase_order" | "daily_progress" | "site_expense".
 2. Extract clean structured details in "extractedDetails" (always numeric values for quantity, presentCount, totalAmount).
 3. Create a crisp 1-sentence "summary".
 4. Calculate a "confidence" score (0.80 to 0.99).

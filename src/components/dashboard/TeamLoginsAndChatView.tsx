@@ -1294,7 +1294,7 @@ export const SiteAiChatView: React.FC<SiteAiChatViewProps> = ({
                     <div className="mt-2.5 p-2.5 rounded-xl bg-white border border-slate-200 text-[11px] space-y-1.5">
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-bold uppercase text-indigo-700">
-                          {msg.queuedItem.entityType.replace("_", " ")}
+                          {msg.queuedItem.entityType.replace(/_/g, " ")}
                         </span>
                         <span
                           className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${
@@ -1313,6 +1313,30 @@ export const SiteAiChatView: React.FC<SiteAiChatViewProps> = ({
                         </span>
                       </div>
                       <p className="font-semibold text-slate-800">{liveItem?.summary || msg.queuedItem.summary}</p>
+                      {msg.queuedItem.entityType === "sales" && msg.queuedItem.details && (
+                        <div className="flex flex-wrap gap-1.5 text-[10px] text-slate-600 pt-0.5">
+                          {Boolean(msg.queuedItem.details.billDate) && (
+                            <span className="px-1.5 py-0.5 rounded bg-slate-100 font-semibold">
+                              Date: {String(msg.queuedItem.details.billDate)}
+                            </span>
+                          )}
+                          {msg.queuedItem.details.gstRatePct !== undefined && (
+                            <span className="px-1.5 py-0.5 rounded bg-blue-50 text-blue-800 font-bold">
+                              GST: {String(msg.queuedItem.details.gstRatePct)}% (₹{Number(msg.queuedItem.details.taxGst || 0).toLocaleString("en-IN")})
+                            </span>
+                          )}
+                          {Boolean(msg.queuedItem.details.clientGstin) && (
+                            <span className="px-1.5 py-0.5 rounded bg-slate-100 font-mono font-bold">
+                              GSTIN: {String(msg.queuedItem.details.clientGstin)}
+                            </span>
+                          )}
+                          {Boolean(msg.queuedItem.details.clientPhone) && (
+                            <span className="px-1.5 py-0.5 rounded bg-slate-100">
+                              {String(msg.queuedItem.details.clientPhone)}
+                            </span>
+                          )}
+                        </div>
+                      )}
                       {liveStatus === "pending" && userRole === "owner" && (
                         <div className="flex flex-wrap items-center gap-2 pt-1">
                           <button
@@ -1364,6 +1388,24 @@ export const SiteAiChatView: React.FC<SiteAiChatViewProps> = ({
             className="px-2.5 py-1 rounded-full bg-amber-50 border border-amber-200 text-amber-900 font-semibold hover:bg-amber-100 whitespace-nowrap"
           >
             💸 Staff Pay / Kharch
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              setChatInput(
+                "Create bill\nName: Rajesh Kumar\nFirm: Kumar Traders\nAddress: Plot 45 Sector 14, Gurugram\nPhone: 9811223344\nGSTIN: 07AABCU9603R1ZM\nDate: 15 Dec 2026\nItems: 20 Bags Cement @ 400\nGST: 18%\nPaid: 5000 UPI"
+              )
+            }
+            className="px-2.5 py-1 rounded-full bg-blue-50 border border-blue-200 text-blue-900 font-semibold hover:bg-blue-100 whitespace-nowrap"
+          >
+            🧾 Historical Bill (Name/Addr/GST/Date)
+          </button>
+          <button
+            type="button"
+            onClick={() => setChatInput("Add employee Ramesh Kumar Painter phone 9876543210 daily wage 850")}
+            className="px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-900 font-semibold hover:bg-emerald-100 whitespace-nowrap"
+          >
+            👷 + Add Employee
           </button>
           {data.businessProfile?.accountType === "product_based" ? (
             <>
@@ -1470,12 +1512,20 @@ export const SiteAiChatView: React.FC<SiteAiChatViewProps> = ({
             <Mic className="w-3.5 h-3.5 animate-pulse" />
             <span className="hidden sm:inline">{isListeningSpeech ? "Listening..." : "Voice Note"}</span>
           </button>
-          <input
-            type="text"
+          <textarea
+            rows={1}
             value={chatInput}
             onChange={(e) => setChatInput(e.target.value)}
-            placeholder="Log stock, attendance ('Rahul ko present'), or pay salary/kharch ('Pay Amit 5000 salary', 'Rahul ko 1500 kharch diya')..."
-            className="flex-1 min-w-0 px-3 sm:px-4 py-2.5 rounded-xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-slate-900 bg-white"
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                if (chatInput.trim() && !isAiChatLoading) {
+                  e.currentTarget.form?.requestSubmit();
+                }
+              }
+            }}
+            placeholder="Paste historical bill (Name, Address, GSTIN, Date), buy stock, mark attendance ('25 Dec Rahul absent'), or add/pay staff..."
+            className="flex-1 min-w-0 px-3 sm:px-4 py-2 rounded-xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-slate-900 bg-white resize-y min-h-[40px] max-h-36 leading-snug"
           />
           <button
             type="submit"

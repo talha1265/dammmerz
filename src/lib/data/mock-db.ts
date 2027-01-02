@@ -436,7 +436,8 @@ export interface MockState {
       | "sales"
       | "site_expense"
       | "staff_payment"
-      | "staff_theka";
+      | "staff_theka"
+      | "staff_create";
     siteId: number;
     siteName: string;
     submitterName: string;
@@ -2142,4 +2143,14 @@ export function buildStaffThekaTracker(staff: MockState["staff"][0]): {
     totalLinkedMinus,
     unlinkedPaymentsCount,
   };
+}
+
+/** Computes stock health tier consistently across inventory creation, restocking, and deductions. */
+export function computeStockStatus(
+  stock: number,
+  threshold: number
+): "healthy" | "low_stock" | "critical" {
+  if (stock <= 0) return "critical";
+  if (stock <= threshold) return "low_stock";
+  return "healthy";
 }

@@ -1,4 +1,5 @@
 import { formatLedgerDate, getShopSaleCreditDue, type MockState } from "@/lib/data/mock-db";
+import { resolveEffectiveGstRatePct } from "@/lib/dashboard/billing-helpers";
 import { computeItemStockWorth, getActiveRateBatches } from "@/lib/dashboard/purchase-stock-helpers";
 
 export type CsvCellValue = string | number | boolean | null | undefined;
@@ -99,9 +100,10 @@ export function exportSalesLedgerCsv(
     "Phone",
     "Branch / Site",
     "Payment Mode / Status",
+    "GST Slab (%)",
     "Base Amount (INR)",
-    "CGST 9% (INR)",
-    "SGST 9% (INR)",
+    "CGST (INR)",
+    "SGST (INR)",
     "Total GST (INR)",
     "Total Amount (INR)",
     "Collected (INR)",
@@ -123,6 +125,11 @@ export function exportSalesLedgerCsv(
     const matchedOrder = orders.find((o) => o.convertedToInvoice === s.invoiceNumber);
     const cgst = Math.round(s.taxGst / 2);
     const sgst = Math.max(0, s.taxGst - cgst);
+    const slabPct = resolveEffectiveGstRatePct({
+      gstRatePct: s.gstRatePct,
+      baseAmount: s.amount,
+      taxGst: s.taxGst,
+    });
     const collected =
       s.paymentStatus === "paid" ? s.totalAmount : Math.min(s.totalAmount, s.paidAmount || 0);
     const pending = Math.max(0, s.totalAmount - collected);
@@ -140,10 +147,11 @@ export function exportSalesLedgerCsv(
       s.invoiceNumber,
       s.billDate || s.dueDate,
       s.dueDate,
-      s.clientName,
-      matchedOrder?.customerPhone || "",
+      s.clientBusinessName ? `${s.clientBusinessName} (${s.clientName})` : s.clientName,
+      s.clientPhone || matchedOrder?.customerPhone || "",
       s.siteName,
       s.paymentStatus.toUpperCase(),
+      slabPct,
       s.amount,
       cgst,
       sgst,
@@ -158,6 +166,11 @@ export function exportSalesLedgerCsv(
     const base = Math.max(0, b.totalAmount - b.taxGst);
     const cgst = Math.round(b.taxGst / 2);
     const sgst = Math.max(0, b.taxGst - cgst);
+    const slabPct = resolveEffectiveGstRatePct({
+      gstRatePct: b.gstRatePct,
+      baseAmount: base,
+      taxGst: b.taxGst,
+    });
     const isCredit = b.paymentMode === "CREDIT";
     const pending = getShopSaleCreditDue(b);
     const collected = Math.max(0, b.totalAmount - pending);
@@ -176,7 +189,7 @@ export function exportSalesLedgerCsv(
       b.billNumber,
       b.date,
       b.date,
-      b.customerName,
+      b.customerBusinessName ? `${b.customerBusinessName} (${b.customerName})` : b.customerName,
       b.customerPhone || "",
       b.shopName,
       isCredit ? (paidNow > 0 ? `PARTIAL (Paid ₹${paidNow}, Due ₹${pending})` : "CREDIT (PENDING)") : `${b.paymentMode} (PAID)`,
@@ -496,6 +509,7 @@ export function exportGstr1SummaryCsv(data: MockState): { exportedCount: number;
     "Invoice / Bill Number",
     "Document Date",
     "Customer / Party",
+    "Buyer GSTIN",
     "Place of Supply",
     "Location / Branch",
     "Tax Rate (%)",
@@ -517,7 +531,11 @@ export function exportGstr1SummaryCsv(data: MockState): { exportedCount: number;
   data.sales.forEach((s) => {
     const cgst = Math.round(s.taxGst / 2);
     const sgst = Math.max(0, s.taxGst - cgst);
-    const rate = s.taxGst > 0 && s.amount > 0 ? Math.round((s.taxGst / s.amount) * 100) : 0;
+    const rate = resolveEffectiveGstRatePct({
+      gstRatePct: s.gstRatePct,
+      baseAmount: s.amount,
+      taxGst: s.taxGst,
+    });
     sumTaxable += s.amount;
     sumCgst += cgst;
     sumSgst += sgst;
@@ -525,11 +543,12 @@ export function exportGstr1SummaryCsv(data: MockState): { exportedCount: number;
     sumTotal += s.totalAmount;
 
     rows.push([
-      "B2B / Credit Supply",
-      "Tax / Credit Invoice",
+      rate === 0 ? "Non-GST / Exempt Supply" : s.clientGstin ? "B2B Registered Supply" : "B2C / Credit Supply",
+      rate === 0 ? "Sales Bill (0% Non-GST)" : "Tax Invoice",
       s.invoiceNumber,
-      s.dueDate,
-      s.clientName,
+      s.billDate || s.dueDate,
+      s.clientBusinessName ? `${s.clientBusinessName} (${s.clientName})` : s.clientName,
+      s.clientGstin || "",
       stateName,
       s.siteName,
       rate,
@@ -546,7 +565,11 @@ export function exportGstr1SummaryCsv(data: MockState): { exportedCount: number;
     const base = Math.max(0, b.totalAmount - b.taxGst);
     const cgst = Math.round(b.taxGst / 2);
     const sgst = Math.max(0, b.taxGst - cgst);
-    const rate = b.taxGst > 0 && base > 0 ? Math.round((b.taxGst / base) * 100) : 0;
+    const rate = resolveEffectiveGstRatePct({
+      gstRatePct: b.gstRatePct,
+      baseAmount: base,
+      taxGst: b.taxGst,
+    });
     sumTaxable += base;
     sumCgst += cgst;
     sumSgst += sgst;
@@ -554,11 +577,12 @@ export function exportGstr1SummaryCsv(data: MockState): { exportedCount: number;
     sumTotal += b.totalAmount;
 
     rows.push([
-      "B2C Counter POS",
+      rate === 0 ? "POS Non-GST Supply" : b.customerGstin ? "POS B2B Supply" : "POS B2C Supply",
       `POS (${b.paymentMode})`,
       b.billNumber,
       b.date,
-      b.customerName,
+      b.customerBusinessName ? `${b.customerBusinessName} (${b.customerName})` : b.customerName,
+      b.customerGstin || "",
       stateName,
       b.shopName,
       rate,
@@ -578,6 +602,7 @@ export function exportGstr1SummaryCsv(data: MockState): { exportedCount: number;
   rows.push([
     "TOTAL",
     `${rows.length} Documents`,
+    "",
     "",
     "",
     "",

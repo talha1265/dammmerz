@@ -75,6 +75,7 @@ export const ModernSelect: React.FC<ModernSelectProps> = ({
 }) => {
   const [open, setOpen] = useState(false);
   const [mounted, setMounted] = useState(false);
+  const [isMobileSheet, setIsMobileSheet] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [highlightedIdx, setHighlightedIdx] = useState<number>(-1);
   const [coords, setCoords] = useState<{
@@ -82,18 +83,21 @@ export const ModernSelect: React.FC<ModernSelectProps> = ({
     bottom: number;
     left: number;
     width: number;
+    maxListHeight: number;
     openUp: boolean;
   }>({
     top: 0,
     bottom: 0,
     left: 12,
-    width: 220,
+    width: 240,
+    maxListHeight: 240,
     openUp: false,
   });
 
   const containerRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
@@ -124,18 +128,29 @@ export const ModernSelect: React.FC<ModernSelectProps> = ({
 
   const updatePosition = useCallback(() => {
     if (!buttonRef.current || typeof window === "undefined") return;
+    const vw = window.innerWidth;
+    const vh = window.visualViewport?.height || window.innerHeight;
+    const mobile = vw < 640;
+    setIsMobileSheet(mobile);
+    if (mobile) return;
+
     const rect = buttonRef.current.getBoundingClientRect();
-    const minMenuWidth = showSearch ? Math.max(rect.width, 220) : Math.max(rect.width, 180);
-    const width = Math.min(minMenuWidth, window.innerWidth - 24);
-    const estimatedHeight = showSearch ? 280 : 240;
-    const spaceBelow = window.innerHeight - rect.bottom;
-    const openUp = spaceBelow < estimatedHeight && rect.top > estimatedHeight;
-    const clampedLeft = Math.max(12, Math.min(rect.left, window.innerWidth - width - 12));
+    const minMenuWidth = showSearch ? Math.max(rect.width, 240) : Math.max(rect.width, 190);
+    const width = Math.min(minMenuWidth, vw - 24);
+    const searchChrome = showSearch ? 52 : 8;
+    const spaceBelow = Math.max(0, vh - rect.bottom - 14);
+    const spaceAbove = Math.max(0, rect.top - 14);
+    const openUp = spaceBelow < 220 && spaceAbove > spaceBelow;
+    const availableSpace = openUp ? spaceAbove : spaceBelow;
+    const maxListHeight = Math.max(130, Math.min(256, availableSpace - searchChrome));
+    const clampedLeft = Math.max(12, Math.min(rect.left, vw - width - 12));
+
     setCoords({
       top: rect.bottom + 6,
-      bottom: window.innerHeight - rect.top + 6,
+      bottom: vh - rect.top + 6,
       left: clampedLeft,
       width,
+      maxListHeight,
       openUp,
     });
   }, [showSearch]);
@@ -148,13 +163,16 @@ export const ModernSelect: React.FC<ModernSelectProps> = ({
     }
     updatePosition();
 
-    // Initialize highlighted index on currently selected enabled option
     const initIdx = filteredOptions.findIndex((o) => o.value === currentVal && !o.disabled);
     setHighlightedIdx(initIdx >= 0 ? initIdx : filteredOptions.findIndex((o) => !o.disabled));
 
-    // Focus search box cleanly without scrolling page
+    // Only auto-focus search on non-touch desktop pointers so mobile screens don't pop up keyboard over options
+    const isCoarsePointer =
+      typeof window !== "undefined" &&
+      (window.innerWidth < 640 || window.matchMedia?.("(pointer: coarse)").matches);
+
     const focusTimer = window.setTimeout(() => {
-      if (showSearch && searchInputRef.current) {
+      if (showSearch && !isCoarsePointer && searchInputRef.current) {
         searchInputRef.current.focus({ preventScroll: true });
       }
     }, 10);
@@ -177,21 +195,23 @@ export const ModernSelect: React.FC<ModernSelectProps> = ({
     document.addEventListener("mousedown", handleOutside);
     window.addEventListener("scroll", handleScrollOrResize, true);
     window.addEventListener("resize", handleScrollOrResize);
+    window.visualViewport?.addEventListener("resize", handleScrollOrResize);
     return () => {
       window.clearTimeout(focusTimer);
       document.removeEventListener("mousedown", handleOutside);
       window.removeEventListener("scroll", handleScrollOrResize, true);
       window.removeEventListener("resize", handleScrollOrResize);
+      window.visualViewport?.removeEventListener("resize", handleScrollOrResize);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, updatePosition, showSearch]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || isMobileSheet) return;
     if (highlightedIdx >= 0 && optionRefs.current[highlightedIdx]) {
       optionRefs.current[highlightedIdx]?.scrollIntoView({ block: "nearest" });
     }
-  }, [highlightedIdx, open]);
+  }, [highlightedIdx, open, isMobileSheet]);
 
   const handleSelect = useCallback(
     (val: string) => {
@@ -291,6 +311,113 @@ export const ModernSelect: React.FC<ModernSelectProps> = ({
         ? "w-auto"
         : "w-full";
 
+  const sheetTitle =
+    ariaLabel ||
+    title ||
+    (placeholder !== "Select..." ? placeholder : options[0]?.value === "" ? options[0].label.replace(/^-+\s*|\s*-+$/g, "") : "Choose Option");
+
+  const renderOptionsList = (mobile: boolean) => (
+    <div
+      ref={listRef}
+      style={{
+        maxHeight: mobile ? undefined : `${coords.maxListHeight}px`,
+        WebkitOverflowScrolling: "touch",
+      }}
+      className={
+        mobile
+          ? "flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y py-1.5 divide-y divide-slate-100/70"
+          : "py-1 overflow-y-auto overscroll-contain touch-pan-y"
+      }
+    >
+      {filteredOptions.length === 0 ? (
+        <div className="px-4 py-6 text-center text-xs text-slate-500">
+          No options match &ldquo;{searchQuery}&rdquo;
+        </div>
+      ) : (
+        groups.map((grp, gIdx) => (
+          <div key={gIdx}>
+            {grp.group && (
+              <div className="sticky top-0 z-10 px-4 py-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400 bg-slate-50/95 backdrop-blur-xs border-y border-slate-100 first:border-t-0">
+                {grp.group}
+              </div>
+            )}
+            {grp.items.map((opt) => {
+              const isSelected = opt.value === currentVal;
+              const isHighlighted = opt.flatIndex === highlightedIdx;
+              return (
+                <button
+                  key={`${grp.group || "root"}-${opt.flatIndex}-${opt.value}`}
+                  ref={(el) => {
+                    optionRefs.current[opt.flatIndex] = el;
+                  }}
+                  type="button"
+                  role="option"
+                  aria-selected={isSelected}
+                  disabled={opt.disabled}
+                  onMouseEnter={() => {
+                    if (!opt.disabled) setHighlightedIdx(opt.flatIndex);
+                  }}
+                  onClick={() => {
+                    if (!opt.disabled) handleSelect(opt.value);
+                  }}
+                  className={`w-full text-left flex items-center justify-between gap-2.5 transition touch-pan-y ${
+                    mobile ? "px-4 py-3 text-[13px] leading-snug" : "px-3.5 py-2 text-xs"
+                  } ${
+                    opt.disabled
+                      ? "text-slate-400 cursor-not-allowed bg-slate-50/50"
+                      : isSelected
+                        ? "bg-slate-900 text-white font-semibold"
+                        : isHighlighted
+                          ? "bg-slate-100 text-slate-950 font-medium"
+                          : "text-slate-700 hover:bg-slate-50 hover:text-slate-950 font-medium"
+                  }`}
+                >
+                  <span className={mobile ? "break-words flex-1" : "truncate"}>{opt.label}</span>
+                  {isSelected && <Check className="w-4 h-4 text-emerald-400 shrink-0" />}
+                </button>
+              );
+            })}
+          </div>
+        ))
+      )}
+    </div>
+  );
+
+  const renderSearchHeader = (mobile: boolean) =>
+    showSearch && (
+      <div className={`${mobile ? "px-4 pb-2.5 pt-1" : "p-2"} border-b border-slate-100 bg-slate-50/70 shrink-0`}>
+        <div className="relative flex items-center">
+          <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 pointer-events-none" />
+          <input
+            ref={searchInputRef}
+            type="text"
+            value={searchQuery}
+            onChange={(e) => {
+              setSearchQuery(e.target.value);
+              setHighlightedIdx(0);
+            }}
+            placeholder={searchPlaceholder}
+            className={`w-full pl-8 pr-8 rounded-xl border border-slate-200 bg-white text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-900/15 focus:border-slate-400 ${
+              mobile ? "py-2.5 text-[13px]" : "py-1.5 text-xs"
+            }`}
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => {
+                setSearchQuery("");
+                searchInputRef.current?.focus({ preventScroll: true });
+              }}
+              className="absolute right-2.5 text-slate-400 hover:text-slate-700"
+              aria-label="Clear search"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+      </div>
+    );
+
   return (
     <div ref={containerRef} className={`relative ${resolvedContainerClass}`} onKeyDown={handleKeyDown}>
       {required && (
@@ -335,104 +462,53 @@ export const ModernSelect: React.FC<ModernSelectProps> = ({
       {open &&
         mounted &&
         createPortal(
-          <div
-            ref={menuRef}
-            role="listbox"
-            onKeyDown={handleKeyDown}
-            style={{
-              position: "fixed",
-              top: coords.openUp ? undefined : coords.top,
-              bottom: coords.openUp ? coords.bottom : undefined,
-              left: coords.left,
-              width: coords.width,
-              zIndex: 9999,
-            }}
-            className="bg-white rounded-xl border border-slate-200/95 shadow-[0_14px_34px_-10px_rgba(15,23,42,0.22)] ring-1 ring-slate-900/5 overflow-hidden animate-crm-fade-up"
-          >
-            {showSearch && (
-              <div className="p-2 border-b border-slate-100 bg-slate-50/70">
-                <div className="relative flex items-center">
-                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 pointer-events-none" />
-                  <input
-                    ref={searchInputRef}
-                    type="text"
-                    value={searchQuery}
-                    onChange={(e) => {
-                      setSearchQuery(e.target.value);
-                      setHighlightedIdx(0);
-                    }}
-                    placeholder={searchPlaceholder}
-                    className="w-full pl-8 pr-7 py-1.5 rounded-lg border border-slate-200 bg-white text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-900/15 focus:border-slate-400"
-                  />
-                  {searchQuery && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSearchQuery("");
-                        searchInputRef.current?.focus({ preventScroll: true });
-                      }}
-                      className="absolute right-2 text-slate-400 hover:text-slate-700"
-                      aria-label="Clear search"
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
-                  )}
+          isMobileSheet ? (
+            <div
+              onClick={() => setOpen(false)}
+              className="fixed inset-0 z-[10000] bg-slate-950/45 backdrop-blur-[1px] flex items-end justify-center"
+            >
+              <div
+                ref={menuRef}
+                role="listbox"
+                onClick={(e) => e.stopPropagation()}
+                onKeyDown={handleKeyDown}
+                className="w-full max-h-[78dvh] bg-white rounded-t-3xl border-t border-slate-200 shadow-2xl flex flex-col overflow-hidden pb-[env(safe-area-inset-bottom)] animate-crm-sheet-up"
+              >
+                <div className="w-10 h-1 rounded-full bg-slate-300 mx-auto mt-2.5 mb-1 shrink-0" />
+                <div className="px-4 py-2 flex items-center justify-between gap-2 border-b border-slate-100 shrink-0">
+                  <span className="text-xs font-extrabold text-slate-900 truncate">{sheetTitle}</span>
+                  <button
+                    type="button"
+                    onClick={() => setOpen(false)}
+                    className="p-1.5 rounded-full bg-slate-100 text-slate-600 hover:bg-slate-200 shrink-0"
+                    aria-label="Close options"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
                 </div>
+                {renderSearchHeader(true)}
+                {renderOptionsList(true)}
               </div>
-            )}
-
-            <div className="py-1 max-h-60 overflow-y-auto">
-              {filteredOptions.length === 0 ? (
-                <div className="px-3.5 py-4 text-center text-xs text-slate-500">
-                  No options match &ldquo;{searchQuery}&rdquo;
-                </div>
-              ) : (
-                groups.map((grp, gIdx) => (
-                  <div key={gIdx}>
-                    {grp.group && (
-                      <div className="sticky top-0 z-10 px-3.5 py-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400 bg-slate-50/95 backdrop-blur-xs border-y border-slate-100 first:border-t-0">
-                        {grp.group}
-                      </div>
-                    )}
-                    {grp.items.map((opt) => {
-                      const isSelected = opt.value === currentVal;
-                      const isHighlighted = opt.flatIndex === highlightedIdx;
-                      return (
-                        <button
-                          key={`${grp.group || "root"}-${opt.flatIndex}-${opt.value}`}
-                          ref={(el) => {
-                            optionRefs.current[opt.flatIndex] = el;
-                          }}
-                          type="button"
-                          role="option"
-                          aria-selected={isSelected}
-                          disabled={opt.disabled}
-                          onMouseEnter={() => {
-                            if (!opt.disabled) setHighlightedIdx(opt.flatIndex);
-                          }}
-                          onClick={() => {
-                            if (!opt.disabled) handleSelect(opt.value);
-                          }}
-                          className={`w-full px-3.5 py-2 text-left text-xs flex items-center justify-between gap-2 transition ${
-                            opt.disabled
-                              ? "text-slate-400 cursor-not-allowed bg-slate-50/50"
-                              : isSelected
-                                ? "bg-slate-900 text-white font-semibold"
-                                : isHighlighted
-                                  ? "bg-slate-100 text-slate-950 font-medium"
-                                  : "text-slate-700 hover:bg-slate-50 hover:text-slate-950 font-medium"
-                          }`}
-                        >
-                          <span className="truncate">{opt.label}</span>
-                          {isSelected && <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />}
-                        </button>
-                      );
-                    })}
-                  </div>
-                ))
-              )}
             </div>
-          </div>,
+          ) : (
+            <div
+              ref={menuRef}
+              role="listbox"
+              onKeyDown={handleKeyDown}
+              style={{
+                position: "fixed",
+                top: coords.openUp ? undefined : coords.top,
+                bottom: coords.openUp ? coords.bottom : undefined,
+                left: coords.left,
+                width: coords.width,
+                zIndex: 9999,
+              }}
+              className="bg-white rounded-xl border border-slate-200/95 shadow-[0_14px_34px_-10px_rgba(15,23,42,0.22)] ring-1 ring-slate-900/5 overflow-hidden animate-crm-fade-up"
+            >
+              {renderSearchHeader(false)}
+              {renderOptionsList(false)}
+            </div>
+          ),
           document.body
         )}
     </div>

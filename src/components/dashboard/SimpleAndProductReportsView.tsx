@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { MockState, getBranchMeta, getShopSaleCreditDue } from "@/lib/data/mock-db";
 import { DashboardAnalyticsCharts } from "@/components/dashboard/DashboardAnalyticsCharts";
+import { GstComplianceSummaryCard } from "@/components/dashboard/GstComplianceSummaryCard";
 import { MidServiceReportsViewProps } from "@/components/dashboard/MidServiceReportsView";
 import { ModernSelect } from "@/components/ui/select";
 
@@ -248,6 +249,15 @@ export const SimpleAndProductReportsView: React.FC<SimpleAndProductReportsViewPr
           </div>
         )}
       </div>
+
+      {/* GST Slab Summary & GSTR-1 Reconciliation (0% vs 5%/12%/18%/28%) */}
+      <GstComplianceSummaryCard
+        sales={data.sales}
+        shopSales={data.shopSales || []}
+        purchases={data.purchases}
+        isSimpleMode={isSimpleMode}
+        onExportGstr1Csv={exportGstr1CSV}
+      />
 
       {/* Branch-wise (Product) or Site-wise (Service) P&L Table */}
       <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">

@@ -123,10 +123,16 @@ export const DashboardPrintModals: React.FC<DashboardPrintModalsProps> = ({
                       selectedInvoiceForBill.itemsSummary || selectedInvoiceForBill.workDescription
                         ? `Items: ${selectedInvoiceForBill.itemsSummary || selectedInvoiceForBill.workDescription}\n`
                         : ""
-                    }Base: ₹${selectedInvoiceForBill.amount.toLocaleString("en-IN")}${
+                    }Base: ₹${selectedInvoiceForBill.amount.toLocaleString("en-IN")}\n${
                       selectedInvoiceForBill.taxGst > 0
-                        ? `\nGST: ₹${selectedInvoiceForBill.taxGst.toLocaleString("en-IN")}`
-                        : ""
+                        ? `GST (${
+                            selectedInvoiceForBill.gstRatePct !== undefined
+                              ? selectedInvoiceForBill.gstRatePct
+                              : selectedInvoiceForBill.amount > 0
+                                ? Math.round((selectedInvoiceForBill.taxGst / selectedInvoiceForBill.amount) * 100)
+                                : 18
+                          }%): ₹${selectedInvoiceForBill.taxGst.toLocaleString("en-IN")}`
+                        : "GST: 0% Non-GST (₹0)"
                     }\n*Total Amount: ₹${selectedInvoiceForBill.totalAmount.toLocaleString("en-IN")}*${
                       (selectedInvoiceForBill.paidAmount || 0) > 0 && selectedInvoiceForBill.paymentStatus !== "paid"
                         ? `\nPaid Now${selectedInvoiceForBill.partialMode ? ` (${selectedInvoiceForBill.partialMode}${selectedInvoiceForBill.partialPaidDate ? ` on ${selectedInvoiceForBill.partialPaidDate}` : ""})` : ""}: ₹${(selectedInvoiceForBill.paidAmount || 0).toLocaleString("en-IN")}\n*Credit / Balance Due: ₹${Math.max(0, selectedInvoiceForBill.totalAmount - (selectedInvoiceForBill.paidAmount || 0)).toLocaleString("en-IN")}*`
@@ -204,10 +210,24 @@ export const DashboardPrintModals: React.FC<DashboardPrintModalsProps> = ({
                     <span>Base Value:</span>
                     <span>₹{selectedInvoiceForBill.amount.toLocaleString("en-IN")}</span>
                   </div>
-                  {selectedInvoiceForBill.taxGst > 0 && (
-                    <div className="flex justify-between">
-                      <span>GST:</span>
-                      <span>₹{selectedInvoiceForBill.taxGst.toLocaleString("en-IN")}</span>
+                  {selectedInvoiceForBill.taxGst > 0 ? (() => {
+                    const effR =
+                      selectedInvoiceForBill.gstRatePct !== undefined
+                        ? selectedInvoiceForBill.gstRatePct
+                        : selectedInvoiceForBill.amount > 0
+                          ? Math.round((selectedInvoiceForBill.taxGst / selectedInvoiceForBill.amount) * 100)
+                          : 18;
+                    const halfR = effR / 2;
+                    return (
+                      <div className="flex justify-between">
+                        <span>GST {effR}% ({halfR}%+{halfR}%):</span>
+                        <span>₹{selectedInvoiceForBill.taxGst.toLocaleString("en-IN")}</span>
+                      </div>
+                    );
+                  })() : (
+                    <div className="flex justify-between text-slate-500">
+                      <span>GST (0% Non-GST):</span>
+                      <span>₹0</span>
                     </div>
                   )}
                   <div className="flex justify-between font-extrabold text-sm border-t border-slate-300 pt-1">
@@ -457,7 +477,7 @@ export const DashboardPrintModals: React.FC<DashboardPrintModalsProps> = ({
                           <span>Taxable Subtotal:</span>
                           <span>₹{selectedInvoiceForBill.amount.toLocaleString("en-IN")}</span>
                         </div>
-                        {selectedInvoiceForBill.taxGst > 0 && (
+                        {selectedInvoiceForBill.taxGst > 0 ? (
                           <>
                             <div className="flex justify-between text-slate-600">
                               <span>CGST ({halfGst}%):</span>
@@ -468,6 +488,11 @@ export const DashboardPrintModals: React.FC<DashboardPrintModalsProps> = ({
                               <span>₹{sgstVal.toLocaleString("en-IN")}</span>
                             </div>
                           </>
+                        ) : (
+                          <div className="flex justify-between text-slate-500">
+                            <span>GST Tax (0% Non-GST / Exempt):</span>
+                            <span>₹0</span>
+                          </div>
                         )}
                         <div className="flex justify-between items-baseline pt-2 border-t border-slate-300 font-bold text-base text-slate-950">
                           <span>Total Invoice Value:</span>

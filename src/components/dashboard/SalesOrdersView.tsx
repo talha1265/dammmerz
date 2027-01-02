@@ -1321,9 +1321,14 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = memo(({
                           </span>
                         </div>
                       </div>
-                      <div className="flex items-center justify-between text-[11px] text-slate-600 bg-slate-50 rounded-xl px-3 py-1.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600 bg-slate-50 rounded-xl px-3 py-1.5">
                         <span>Base: ₹{sale.amount.toLocaleString("en-IN")}</span>
-                        <span>{sale.billDate ? `Date: ${sale.billDate}` : `GST: ₹${sale.taxGst.toLocaleString("en-IN")}`}</span>
+                        <span>
+                          {sale.taxGst > 0
+                            ? `${sale.gstRatePct ?? Math.round((sale.taxGst / Math.max(1, sale.amount)) * 100)}% GST: ₹${sale.taxGst.toLocaleString("en-IN")}`
+                            : "0% Non-GST (₹0)"}
+                        </span>
+                        {sale.billDate && <span>Date: {sale.billDate}</span>}
                       </div>
                       {sale.paymentStatus !== "paid" && ((sale.paidAmount || 0) > 0 || (sale.retentionHeld || 0) > 0 || (sale.tdsDeducted || 0) > 0) && (
                         <div className="text-[11px] font-semibold text-emerald-700">
@@ -1405,7 +1410,7 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = memo(({
                     <th className="px-5 py-3.5">{isProductBased ? "Customer / Party" : "Client Name"}</th>
                     <th className="px-5 py-3.5">{isProductBased ? "Shop / Branch" : "Site"}</th>
                     <th className="px-5 py-3.5">Base Amount</th>
-                    <th className="px-5 py-3.5">GST (18%)</th>
+                    <th className="px-5 py-3.5">GST (Rate &amp; Tax)</th>
                     <th className="px-5 py-3.5">Total Amount</th>
                     <th className="px-5 py-3.5">Payment Status</th>
                     <th className="px-5 py-3.5 text-right">Actions</th>
@@ -1455,7 +1460,20 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = memo(({
                       </td>
                       <td className="px-5 py-4">{sale.siteName}</td>
                       <td className="px-5 py-4">₹{sale.amount.toLocaleString("en-IN")}</td>
-                      <td className="px-5 py-4 text-slate-500">₹{sale.taxGst.toLocaleString("en-IN")}</td>
+                      <td className="px-5 py-4">
+                        <div className="font-semibold text-slate-800">₹{sale.taxGst.toLocaleString("en-IN")}</div>
+                        <span
+                          className={`inline-block mt-0.5 text-[10px] font-bold px-1.5 py-0.5 rounded border ${
+                            sale.taxGst > 0
+                              ? "bg-blue-50 text-blue-700 border-blue-200"
+                              : "bg-slate-100 text-slate-600 border-slate-200"
+                          }`}
+                        >
+                          {sale.taxGst > 0
+                            ? `${sale.gstRatePct ?? Math.round((sale.taxGst / Math.max(1, sale.amount)) * 100)}% GST`
+                            : "0% Non-GST"}
+                        </span>
+                      </td>
                       <td className="px-5 py-4 font-extrabold text-slate-950">
                         <div>₹{sale.totalAmount.toLocaleString("en-IN")}</div>
                         {((sale.retentionHeld || 0) > 0 || (sale.tdsDeducted || 0) > 0) && (
@@ -1661,6 +1679,11 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = memo(({
                       </div>
                     </div>
                     <p className="text-xs text-slate-600 line-clamp-2">{s.itemsSummary}</p>
+                    <div className="text-[10px] font-semibold text-slate-500">
+                      {s.taxGst > 0
+                        ? `Incl. ${s.gstRatePct ?? Math.round((s.taxGst / Math.max(1, s.totalAmount - s.taxGst)) * 100)}% GST: ₹${s.taxGst.toLocaleString("en-IN")}`
+                        : "0% Non-GST (₹0 Tax)"}
+                    </div>
                     <div className="flex items-center gap-1.5 pt-0.5">
                       {s.paymentMode === "CREDIT" && handleMarkShopSalePaid && (
                         <button
@@ -1780,7 +1803,12 @@ export const SalesOrdersView: React.FC<SalesOrdersViewProps> = memo(({
                           s.paymentMode === "CREDIT" ? "text-amber-700" : "text-emerald-700"
                         }`}
                       >
-                        ₹{s.totalAmount.toLocaleString("en-IN")}
+                        <div>₹{s.totalAmount.toLocaleString("en-IN")}</div>
+                        <div className="text-[10px] font-semibold text-slate-500 mt-0.5">
+                          {s.taxGst > 0
+                            ? `${s.gstRatePct ?? Math.round((s.taxGst / Math.max(1, s.totalAmount - s.taxGst)) * 100)}% GST (₹${s.taxGst.toLocaleString("en-IN")})`
+                            : "0% Non-GST"}
+                        </div>
                       </td>
                       <td className="px-5 py-4 text-right">
                         <div className="inline-flex items-center justify-end gap-1.5">

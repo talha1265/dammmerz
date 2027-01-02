@@ -83,7 +83,7 @@ export const InlineBillProductPicker: React.FC<InlineBillProductPickerProps> = (
   const [prodName, setProdName] = useState("");
   const [prodUnit, setProdUnit] = useState("Pcs");
   const [prodRate, setProdRate] = useState("");
-  const [prodStock, setProdStock] = useState("20");
+  const [prodStock, setProdStock] = useState("1");
   const [prodBillQty, setProdBillQty] = useState("1");
 
   const theme = ACCENT_CLASSES[accent];
@@ -96,24 +96,29 @@ export const InlineBillProductPicker: React.FC<InlineBillProductPickerProps> = (
     onCartSynced(summary, totalStr);
   };
 
-  const addItemToCart = (item: MockState["inventory"][0], qtyToAdd: number) => {
-    const q = Math.max(1, qtyToAdd || 1);
+  const addBillLineToCart = (line: BillCartLine) => {
     setCart((prev) => {
-      const existing = prev.find((c) => c.inventoryItemId === item.id);
+      const existing = prev.find((c) => c.inventoryItemId === line.inventoryItemId);
       const nextCart = existing
-        ? prev.map((c) => (c.inventoryItemId === item.id ? { ...c, quantity: c.quantity + q } : c))
-        : [
-            ...prev,
-            {
-              inventoryItemId: item.id,
-              name: item.name,
-              quantity: q,
-              unit: item.unit,
-              unitPrice: item.unitCost,
-            },
-          ];
+        ? prev.map((c) =>
+            c.inventoryItemId === line.inventoryItemId
+              ? { ...c, quantity: c.quantity + line.quantity }
+              : c
+          )
+        : [...prev, line];
       syncCart(nextCart);
       return nextCart;
+    });
+  };
+
+  const addItemToCart = (item: MockState["inventory"][0], qtyToAdd: number) => {
+    const q = Math.max(1, qtyToAdd || 1);
+    addBillLineToCart({
+      inventoryItemId: item.id,
+      name: item.name,
+      quantity: q,
+      unit: item.unit,
+      unitPrice: item.unitCost,
     });
   };
 
@@ -140,13 +145,17 @@ export const InlineBillProductPicker: React.FC<InlineBillProductPickerProps> = (
             <button
               type="button"
               onClick={() => setQuickOpen((v) => !v)}
-              className={`text-[11px] font-bold hover:underline ${theme.link}`}
+              className={
+                quickOpen
+                  ? "px-2.5 py-1 rounded-xl border border-slate-300 bg-white text-slate-700 text-[11px] font-bold hover:bg-slate-50 transition"
+                  : `px-3 py-1.5 rounded-xl text-[11px] font-extrabold shadow-xs ring-2 ring-white active:scale-95 transition ${theme.btn}`
+              }
             >
               {quickOpen
                 ? "Close New Product"
                 : isSimpleMode
                   ? "+ Add New Product (Naya Product)"
-                  : "+ Quick Add Product"}
+                  : "+ Add New Product"}
             </button>
           )}
           {rightHeaderSlot}
@@ -155,9 +164,11 @@ export const InlineBillProductPicker: React.FC<InlineBillProductPickerProps> = (
 
       {/* Product Dropdown Selector + Add New Product option inside dropdown */}
       <div className="grid grid-cols-12 gap-2">
-        <div className="col-span-7">
+        <div className="col-span-12 sm:col-span-7">
           <ModernSelect
             value={selectedItemId}
+            placeholder={isSimpleMode ? "Select Product (Samaan Chunein)" : "Pick Product from Catalog"}
+            searchPlaceholder="Search product name..."
             onChange={(e) => {
               const val = e.target.value;
               if (val === "__add_new__") {
@@ -174,7 +185,7 @@ export const InlineBillProductPicker: React.FC<InlineBillProductPickerProps> = (
                 cart.length === 0 && picked ? String(Math.round(q * picked.unitCost)) : undefined
               );
             }}
-            className={`w-full px-3 py-2 rounded-xl border bg-white text-xs font-semibold focus:outline-none ${theme.border}`}
+            className={`w-full px-3 py-2.5 sm:py-2 rounded-xl border bg-white text-xs font-semibold focus:outline-none ${theme.border}`}
           >
             <option value="">
               -- {isSimpleMode ? "Select Product (Samaan Chunein)" : "Pick Product from Catalog"} --
@@ -207,7 +218,7 @@ export const InlineBillProductPicker: React.FC<InlineBillProductPickerProps> = (
               cart.length === 0 && picked && q > 0 ? String(Math.round(q * picked.unitCost)) : undefined
             );
           }}
-          className={`col-span-2 px-2.5 py-2 rounded-xl border bg-white text-xs font-bold focus:outline-none ${theme.border}`}
+          className={`col-span-5 sm:col-span-2 px-3 py-2.5 sm:py-2 rounded-xl border bg-white text-xs font-bold focus:outline-none ${theme.border}`}
         />
         <button
           type="button"
@@ -219,7 +230,7 @@ export const InlineBillProductPicker: React.FC<InlineBillProductPickerProps> = (
             }
             addItemToCart(picked, Math.max(1, Number(qtyInput) || 1));
           }}
-          className={`col-span-3 px-2.5 py-2 rounded-xl font-bold flex items-center justify-center gap-1 ${theme.btn}`}
+          className={`col-span-7 sm:col-span-3 px-3 py-2.5 sm:py-2 rounded-xl font-bold flex items-center justify-center gap-1 ${theme.btn}`}
         >
           <Plus className="w-3.5 h-3.5" /> Add
         </button>
@@ -272,19 +283,30 @@ export const InlineBillProductPicker: React.FC<InlineBillProductPickerProps> = (
             </div>
             <div className="col-span-4 sm:col-span-3">
               <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
-                {isSimpleMode ? "Stock Qty" : "Opening Stock"}
+                {isSimpleMode ? "Stock Qty (Default 1)" : "Stock Qty (1 = Bill Only)"}
               </label>
               <input
                 type="number"
                 min="1"
-                placeholder="20"
+                placeholder="1"
                 value={prodStock}
                 onChange={(e) => setProdStock(e.target.value)}
-                className="w-full px-2 py-1.5 rounded-lg border border-slate-200 text-xs"
+                className="w-full px-2 py-1.5 rounded-lg border border-slate-200 text-xs font-bold"
               />
             </div>
           </div>
-          <div className="flex items-center justify-between gap-2 pt-1">
+          <p
+            className={`text-[10px] font-semibold px-2.5 py-1.5 rounded-lg border ${
+              (Number(prodStock) || 1) <= 1
+                ? "bg-amber-50/80 border-amber-200 text-amber-900"
+                : "bg-emerald-50/80 border-emerald-200 text-emerald-800"
+            }`}
+          >
+            {(Number(prodStock) || 1) <= 1
+              ? "Stock Qty = 1: Added ONLY to this bill (not saved to Product & Stock). Increase above 1 to add it to Stock."
+              : `Stock Qty = ${Math.max(1, Number(prodStock) || 1)}: Product will also be saved in Product & Stock!`}
+          </p>
+          <div className="flex items-center justify-between gap-2 pt-0.5 flex-wrap">
             <div className="flex items-center gap-1.5 text-[11px]">
               <span className="text-slate-600 font-semibold">
                 {isSimpleMode ? "Qty on this bill:" : "Bill Qty:"}
@@ -300,30 +322,49 @@ export const InlineBillProductPicker: React.FC<InlineBillProductPickerProps> = (
             <button
               type="button"
               onClick={() => {
-                if (!prodName.trim()) {
+                const cleanName = prodName.trim();
+                if (!cleanName) {
                   showToast("Enter new product name first.");
                   return;
                 }
                 const billQty = Math.max(1, Number(prodBillQty) || 1);
-                const stockQty = Math.max(billQty, Number(prodStock) || billQty);
-                const created = onQuickAddProduct({
-                  name: prodName.trim(),
-                  category: "General Store",
-                  unit: prodUnit.trim() || "Pcs",
-                  unitCost: Number(prodRate) || 0,
-                  currentStock: stockQty,
-                });
-                if (created) {
+                const requestedStock = Math.max(1, Number(prodStock) || 1);
+                const unitStr = prodUnit.trim() || "Pcs";
+                const rateNum = Math.max(0, Number(prodRate) || 0);
+
+                if (requestedStock <= 1) {
+                  addBillLineToCart({
+                    inventoryItemId: -Date.now(),
+                    name: cleanName,
+                    quantity: billQty,
+                    unit: unitStr,
+                    unitPrice: rateNum,
+                  });
+                  showToast(`"${cleanName}" added to this bill only (not added to Product & Stock).`);
+                } else {
+                  const finalStock = Math.max(billQty, requestedStock);
+                  const created = onQuickAddProduct({
+                    name: cleanName,
+                    category: "General Store",
+                    unit: unitStr,
+                    unitCost: rateNum,
+                    currentStock: finalStock,
+                  });
+                  if (!created) return;
                   addItemToCart(created, billQty);
-                  setProdName("");
-                  setProdRate("");
-                  setProdBillQty("1");
-                  setQuickOpen(false);
                 }
+
+                setProdName("");
+                setProdRate("");
+                setProdStock("1");
+                setProdBillQty("1");
+                setQuickOpen(false);
               }}
-              className={`px-3 py-1.5 rounded-lg font-bold text-[11px] ${theme.btn}`}
+              className={`px-3.5 py-2 rounded-xl font-extrabold text-[11px] shadow-xs active:scale-95 transition ${theme.btn}`}
             >
-              + Save Product &amp; Add to Bill
+              {(Number(prodStock) || 1) <= 1
+                ? "+ Add to This Bill Only"
+                : "+ Save to Stock & Add to Bill"}
             </button>
           </div>
         </div>
