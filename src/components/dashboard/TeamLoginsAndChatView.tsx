@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Bot,
   CheckCircle2,
@@ -1233,34 +1233,62 @@ export const SiteAiChatView: React.FC<SiteAiChatViewProps> = ({
       ? (data.shops || []).map((s) => ({ id: s.id, name: s.name }))
       : data.sites.map((s) => ({ id: s.id, name: s.name }));
   const activeSiteValue = chatSiteId || String(locationList[0]?.id || "");
+  const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+  }, [chatMessages.length, isAiChatLoading]);
+
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 132)}px`;
+  }, [chatInput]);
+
+  const prefillPrompt = (text: string) => {
+    setChatInput(text);
+    requestAnimationFrame(() => textareaRef.current?.focus());
+  };
 
   return (
-    <div className="space-y-6 max-w-4xl mx-auto">
-      <div>
+    <div className="space-y-2.5 sm:space-y-5 max-w-4xl mx-auto">
+      <div className="hidden sm:block">
         <h1 className="text-2xl font-extrabold text-slate-950">Site Engineer &amp; Supervisor AI Chatbot</h1>
         <p className="text-xs text-slate-500 mt-1">
           Site team inputs daily updates here via conversational prompts. AI parses data and stages it for Owner approval.
         </p>
       </div>
 
-      <div className="bg-white rounded-2xl border border-slate-200 shadow-sm flex flex-col h-[calc(100dvh-215px)] sm:h-[calc(100dvh-230px)] min-h-[380px] max-h-[600px]">
-        <div className="p-3 sm:p-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 bg-slate-50/50">
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center">
+      <div className="fixed inset-x-0 top-[calc(57px+env(safe-area-inset-top))] bottom-[calc(66px+env(safe-area-inset-bottom))] z-30 md:static md:inset-auto md:z-auto bg-white md:rounded-2xl md:border md:border-slate-200 md:shadow-sm flex flex-col overflow-hidden md:h-[calc(100dvh-210px)] md:min-h-[460px] md:max-h-[700px]">
+        <div className="px-3.5 py-2.5 sm:p-4 border-b border-slate-200/90 flex items-center justify-between gap-2 bg-white/95 backdrop-blur-sm shadow-[0_1px_4px_rgba(15,23,42,0.03)] shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="relative w-9 h-9 rounded-xl bg-gradient-to-br from-indigo-600 via-blue-600 to-indigo-700 text-white flex items-center justify-center shrink-0 shadow-sm">
               <Bot className="w-5 h-5" />
+              <span
+                className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-white"
+                title="Online & Ready"
+              />
             </div>
-            <div>
-              <p className="text-sm font-bold text-slate-900">DAMMERZ AI Site &amp; Staff Agent</p>
-              <p className="text-[11px] text-slate-500">
-                Smart AI Parser • Logged in: {currentUser?.name} ({userRole.replace("_", " ").toUpperCase()})
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <p className="text-xs sm:text-sm font-extrabold text-slate-950 truncate">Dammerz AI</p>
+                <span className="inline-flex items-center gap-1 text-[9.5px] font-bold px-1.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200/80">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                  Live
+                </span>
+              </div>
+              <p className="text-[10.5px] sm:text-[11px] text-slate-500 truncate">
+                {currentUser?.name || "Team"} · {userRole.replace("_", " ")}
               </p>
             </div>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <ModernSelect
               value={activeSiteValue}
               onChange={(e) => setChatSiteId(e.target.value)}
-              className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-800"
+              className="max-w-[144px] sm:max-w-[220px] px-2.5 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-[11px] sm:text-xs font-semibold text-slate-800 truncate"
             >
               {locationList.map((loc) => (
                 <option key={loc.id} value={String(loc.id)}>
@@ -1268,36 +1296,33 @@ export const SiteAiChatView: React.FC<SiteAiChatViewProps> = ({
                 </option>
               ))}
             </ModernSelect>
-            <span className="text-xs px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 font-semibold border border-emerald-200">
-              Online &amp; Ready
-            </span>
           </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-4 space-y-4 text-xs">
+        <div className="flex-1 overflow-y-auto px-3 py-3 sm:p-4 space-y-3 sm:space-y-4 text-[13px] sm:text-xs overscroll-contain bg-gradient-to-b from-slate-50/70 via-[#f8fafc] to-white">
           {chatMessages.map((msg, i) => (
             <div
               key={i}
               className={`flex flex-col ${msg.sender === "user" ? "items-end" : "items-start"}`}
             >
               <div
-                className={`max-w-[85%] p-3.5 rounded-2xl ${msg.sender === "user"
-                  ? "bg-slate-900 text-white rounded-tr-none shadow-sm"
-                  : "bg-slate-100 text-slate-900 rounded-tl-none border border-slate-200/70"
+                className={`max-w-[90%] sm:max-w-[82%] px-3.5 py-2.5 sm:p-3.5 rounded-2xl ${msg.sender === "user"
+                  ? "bg-gradient-to-br from-slate-900 to-slate-800 text-white rounded-tr-xs shadow-sm"
+                  : "bg-white text-slate-900 rounded-tl-xs border border-slate-200/85 shadow-[0_2px_8px_rgba(15,23,42,0.04)]"
                   }`}
               >
-                <p className="whitespace-pre-line leading-relaxed">{msg.text}</p>
+                <p className="whitespace-pre-line leading-relaxed break-words">{msg.text}</p>
                 {msg.queuedItem && (() => {
                   const liveItem = data.approvalQueue.find((q) => q.id === msg.queuedItem!.id);
                   const liveStatus = liveItem?.status || msg.queuedItem.status;
                   return (
-                    <div className="mt-2.5 p-2.5 rounded-xl bg-white border border-slate-200 text-[11px] space-y-1.5">
+                    <div className="mt-2.5 p-2.5 sm:p-3 rounded-xl bg-white border border-slate-200 text-[11.5px] sm:text-[11px] space-y-2">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="font-bold uppercase text-indigo-700">
+                        <span className="font-bold uppercase text-indigo-700 text-[10.5px]">
                           {msg.queuedItem.entityType.replace(/_/g, " ")}
                         </span>
                         <span
-                          className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${
+                          className={`text-[10px] px-2 py-0.5 rounded-full font-bold shrink-0 ${
                             liveStatus === "approved"
                               ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
                               : liveStatus === "rejected"
@@ -1309,15 +1334,15 @@ export const SiteAiChatView: React.FC<SiteAiChatViewProps> = ({
                             ? "✓ Approved"
                             : liveStatus === "rejected"
                               ? "✕ Declined"
-                              : "⏳ Pending Approval"}
+                              : "⏳ Pending"}
                         </span>
                       </div>
-                      <p className="font-semibold text-slate-800">{liveItem?.summary || msg.queuedItem.summary}</p>
-                      {msg.queuedItem.entityType === "sales" && msg.queuedItem.details && (
-                        <div className="flex flex-wrap gap-1.5 text-[10px] text-slate-600 pt-0.5">
-                          {Boolean(msg.queuedItem.details.billDate) && (
+                      <p className="font-semibold text-slate-800 leading-snug">{liveItem?.summary || msg.queuedItem.summary}</p>
+                      {msg.queuedItem.details && (
+                        <div className="flex flex-wrap gap-1.5 text-[10px] text-slate-600">
+                          {Boolean(msg.queuedItem.details.billDate || msg.queuedItem.details.purchaseDate || msg.queuedItem.details.attendanceDate) && (
                             <span className="px-1.5 py-0.5 rounded bg-slate-100 font-semibold">
-                              Date: {String(msg.queuedItem.details.billDate)}
+                              Date: {String(msg.queuedItem.details.billDate || msg.queuedItem.details.purchaseDate || msg.queuedItem.details.attendanceDate)}
                             </span>
                           )}
                           {msg.queuedItem.details.gstRatePct !== undefined && (
@@ -1325,31 +1350,31 @@ export const SiteAiChatView: React.FC<SiteAiChatViewProps> = ({
                               GST: {String(msg.queuedItem.details.gstRatePct)}% (₹{Number(msg.queuedItem.details.taxGst || 0).toLocaleString("en-IN")})
                             </span>
                           )}
-                          {Boolean(msg.queuedItem.details.clientGstin) && (
+                          {Boolean(msg.queuedItem.details.clientGstin || msg.queuedItem.details.vendorGstin) && (
                             <span className="px-1.5 py-0.5 rounded bg-slate-100 font-mono font-bold">
-                              GSTIN: {String(msg.queuedItem.details.clientGstin)}
+                              GSTIN: {String(msg.queuedItem.details.clientGstin || msg.queuedItem.details.vendorGstin)}
                             </span>
                           )}
-                          {Boolean(msg.queuedItem.details.clientPhone) && (
+                          {Boolean(msg.queuedItem.details.clientPhone || msg.queuedItem.details.phone) && (
                             <span className="px-1.5 py-0.5 rounded bg-slate-100">
-                              {String(msg.queuedItem.details.clientPhone)}
+                              {String(msg.queuedItem.details.clientPhone || msg.queuedItem.details.phone)}
                             </span>
                           )}
                         </div>
                       )}
                       {liveStatus === "pending" && userRole === "owner" && (
-                        <div className="flex flex-wrap items-center gap-2 pt-1">
+                        <div className="flex items-center gap-2 pt-1">
                           <button
                             type="button"
                             onClick={() => handleApprovalAction(msg.queuedItem!.id, "approve")}
-                            className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-semibold hover:bg-emerald-700 transition"
+                            className="flex-1 sm:flex-none min-h-[38px] sm:min-h-0 px-3 py-2 sm:py-1.5 rounded-xl sm:rounded-lg bg-emerald-600 text-white font-semibold hover:bg-emerald-700 active:scale-95 transition text-center"
                           >
-                            ✓ Approve &amp; Save to Database
+                            ✓ Approve &amp; Save
                           </button>
                           <button
                             type="button"
                             onClick={() => handleApprovalAction(msg.queuedItem!.id, "reject")}
-                            className="px-2.5 py-1 rounded-lg bg-white border border-red-200 text-red-600 font-semibold hover:bg-red-50 transition"
+                            className="min-h-[38px] sm:min-h-0 px-3 py-2 sm:py-1.5 rounded-xl sm:rounded-lg bg-white border border-red-200 text-red-600 font-semibold hover:bg-red-50 active:scale-95 transition"
                           >
                             ✕ Reject
                           </button>
@@ -1365,128 +1390,129 @@ export const SiteAiChatView: React.FC<SiteAiChatViewProps> = ({
 
           {isAiChatLoading && (
             <div className="flex items-center gap-2 text-xs text-slate-500 bg-slate-50 p-3 rounded-xl border border-slate-200 w-fit">
-              <Sparkles className="w-4 h-4 text-indigo-600 animate-spin" />
-              <span>Gemini AI is parsing entities, checking units, and staging for Owner approval...</span>
+              <Sparkles className="w-4 h-4 text-indigo-600 animate-spin shrink-0" />
+              <span>AI is parsing details &amp; preparing update...</span>
             </div>
           )}
+          <div ref={messagesEndRef} />
         </div>
 
-        <div className="px-4 py-2 border-t border-slate-100 bg-slate-50 flex items-center gap-1.5 overflow-x-auto text-[11px] shrink-0">
-          <span className="text-slate-400 font-semibold shrink-0">Quick Log:</span>
-          <button
-            type="button"
-            onClick={() => setChatInput("Aaj ke saare business updates, attendance aur stock ka summary Hinglish mein batao")}
-            className="px-2.5 py-1 rounded-full bg-indigo-50 border border-indigo-200 text-indigo-800 font-semibold hover:bg-indigo-100 whitespace-nowrap"
-          >
-            📊 Hinglish Summary
-          </button>
-          <button
-            type="button"
-            onClick={() =>
-              setChatInput(`Pay ${data.staff[0]?.name || "Rahul"} 2000 kharch via UPI`)
-            }
-            className="px-2.5 py-1 rounded-full bg-amber-50 border border-amber-200 text-amber-900 font-semibold hover:bg-amber-100 whitespace-nowrap"
-          >
-            💸 Staff Pay / Kharch
-          </button>
-          <button
-            type="button"
-            onClick={() =>
-              setChatInput(
-                "Create bill\nName: Rajesh Kumar\nFirm: Kumar Traders\nAddress: Plot 45 Sector 14, Gurugram\nPhone: 9811223344\nGSTIN: 07AABCU9603R1ZM\nDate: 15 Dec 2026\nItems: 20 Bags Cement @ 400\nGST: 18%\nPaid: 5000 UPI"
-              )
-            }
-            className="px-2.5 py-1 rounded-full bg-blue-50 border border-blue-200 text-blue-900 font-semibold hover:bg-blue-100 whitespace-nowrap"
-          >
-            🧾 Historical Bill (Name/Addr/GST/Date)
-          </button>
-          <button
-            type="button"
-            onClick={() => setChatInput("Add employee Ramesh Kumar Painter phone 9876543210 daily wage 850")}
-            className="px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-900 font-semibold hover:bg-emerald-100 whitespace-nowrap"
-          >
-            👷 + Add Employee
-          </button>
-          {data.businessProfile?.accountType === "product_based" ? (
-            <>
-              <button
-                type="button"
-                onClick={() => setChatInput("Sold 10 Pcs LED Panels to Mehta Electricals for 8500")}
-                className="px-2.5 py-1 rounded-full bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 whitespace-nowrap"
-              >
-                💰 Log Sale (₹8,500)
-              </button>
-              <button
-                type="button"
-                onClick={() => setChatInput("Purchased 50 boxes Stock from Agarwal Wholesale for 32000")}
-                className="px-2.5 py-1 rounded-full bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 whitespace-nowrap"
-              >
-                🛒 Restock Purchase (₹32,000)
-              </button>
-              <button
-                type="button"
-                onClick={() => setChatInput("Aaj 4 counter staff aur 2 godown helpers present hain")}
-                className="px-2.5 py-1 rounded-full bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 whitespace-nowrap"
-              >
-                👥 Log Staff Attendance
-              </button>
-              <button
-                type="button"
-                onClick={() => setChatInput("Received 100 cartons Packaging Material in godown from Balaji Traders")}
-                className="px-2.5 py-1 rounded-full bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 whitespace-nowrap"
-              >
-                📦 Stock Inward
-              </button>
-              <button
-                type="button"
-                onClick={() => setChatInput("Shop electricity and tea expense 1800 today")}
-                className="px-2.5 py-1 rounded-full bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 whitespace-nowrap"
-              >
-                🧾 Log Expense
-              </button>
-            </>
-          ) : (
-            <>
-              <button
-                type="button"
-                onClick={() => setChatInput("Aaj 200 bags UltraTech cement receive hua Shree Ji se challan 4410")}
-                className="px-2.5 py-1 rounded-full bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 whitespace-nowrap"
-              >
-                📦 200 Bags Cement Inward
-              </button>
-              <button
-                type="button"
-                onClick={() => setChatInput("Today 18 masons and 24 helpers present, 2 hours overtime on 4th floor slab")}
-                className="px-2.5 py-1 rounded-full bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 whitespace-nowrap"
-              >
-                👷 18 Masons &amp; 24 Helpers Attendance
-              </button>
-              <button
-                type="button"
-                onClick={() => setChatInput("15 tons Fe-550 TMT Steel delivered by Jindal Steel for raft")}
-                className="px-2.5 py-1 rounded-full bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 whitespace-nowrap"
-              >
-                🏗️ 15 Tons TMT Steel Delivery
-              </button>
-              <button
-                type="button"
-                onClick={() => setChatInput("Sold 50 bags UltraTech cement to Sharma Builders for 22500")}
-                className="px-2.5 py-1 rounded-full bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 whitespace-nowrap"
-              >
-                💰 Log Sale (₹22,500)
-              </button>
-              <button
-                type="button"
-                onClick={() => setChatInput("Purchased 10 tons TMT steel from Jindal Steel for 620000")}
-                className="px-2.5 py-1 rounded-full bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 whitespace-nowrap"
-              >
-                🛒 Log Purchase (₹6,20,000)
-              </button>
-            </>
-          )}
+        <div className="relative border-t border-slate-100 bg-slate-50/90 shrink-0">
+          <div className="px-2.5 sm:px-4 py-2 flex items-center gap-1.5 overflow-x-auto no-scrollbar text-[11.5px] sm:text-[11px] pr-8">
+            <button
+              type="button"
+              onClick={() => prefillPrompt("Aaj ke saare business updates, attendance aur stock ka summary Hinglish mein batao")}
+              className="min-h-[34px] sm:min-h-0 px-3 py-1.5 sm:py-1 rounded-full bg-indigo-50 border border-indigo-200 text-indigo-800 font-semibold hover:bg-indigo-100 active:scale-95 transition whitespace-nowrap shrink-0"
+            >
+              📊 Summary
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                prefillPrompt(
+                  "Create bill\nName: Rajesh Kumar\nFirm: Kumar Traders\nAddress: Plot 45 Sector 14, Gurugram\nPhone: 9811223344\nGSTIN: 07AABCU9603R1ZM\nDate: 15 Dec 2026\nItems: 20 Bags Cement @ 400\nGST: 18%\nPaid: 5000 UPI"
+                )
+              }
+              className="min-h-[34px] sm:min-h-0 px-3 py-1.5 sm:py-1 rounded-full bg-blue-50 border border-blue-200 text-blue-900 font-semibold hover:bg-blue-100 active:scale-95 transition whitespace-nowrap shrink-0"
+            >
+              🧾 Historical Bill
+            </button>
+            <button
+              type="button"
+              onClick={() => prefillPrompt(`Pay ${data.staff[0]?.name || "Rahul"} 2000 kharch via UPI`)}
+              className="min-h-[34px] sm:min-h-0 px-3 py-1.5 sm:py-1 rounded-full bg-amber-50 border border-amber-200 text-amber-900 font-semibold hover:bg-amber-100 active:scale-95 transition whitespace-nowrap shrink-0"
+            >
+              💸 Staff Pay
+            </button>
+            <button
+              type="button"
+              onClick={() => prefillPrompt("Add employee Ramesh Kumar Painter phone 9876543210 daily wage 850")}
+              className="min-h-[34px] sm:min-h-0 px-3 py-1.5 sm:py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-900 font-semibold hover:bg-emerald-100 active:scale-95 transition whitespace-nowrap shrink-0"
+            >
+              👷 + Add Staff
+            </button>
+            {data.businessProfile?.accountType === "product_based" ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => prefillPrompt("Sold 10 Pcs LED Panels to Mehta Electricals for 8500")}
+                  className="min-h-[34px] sm:min-h-0 px-3 py-1.5 sm:py-1 rounded-full bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 active:scale-95 transition whitespace-nowrap shrink-0"
+                >
+                  💰 Sale
+                </button>
+                <button
+                  type="button"
+                  onClick={() => prefillPrompt("Purchased 50 boxes Stock from Agarwal Wholesale for 32000")}
+                  className="min-h-[34px] sm:min-h-0 px-3 py-1.5 sm:py-1 rounded-full bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 active:scale-95 transition whitespace-nowrap shrink-0"
+                >
+                  🛒 Purchase
+                </button>
+                <button
+                  type="button"
+                  onClick={() => prefillPrompt("Aaj 4 counter staff aur 2 godown helpers present hain")}
+                  className="min-h-[34px] sm:min-h-0 px-3 py-1.5 sm:py-1 rounded-full bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 active:scale-95 transition whitespace-nowrap shrink-0"
+                >
+                  👥 Attendance
+                </button>
+                <button
+                  type="button"
+                  onClick={() => prefillPrompt("Received 100 cartons Packaging Material in godown from Balaji Traders")}
+                  className="min-h-[34px] sm:min-h-0 px-3 py-1.5 sm:py-1 rounded-full bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 active:scale-95 transition whitespace-nowrap shrink-0"
+                >
+                  📦 Stock In
+                </button>
+                <button
+                  type="button"
+                  onClick={() => prefillPrompt("Shop electricity and tea expense 1800 today")}
+                  className="min-h-[34px] sm:min-h-0 px-3 py-1.5 sm:py-1 rounded-full bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 active:scale-95 transition whitespace-nowrap shrink-0"
+                >
+                  🧾 Expense
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => prefillPrompt("Aaj 200 bags UltraTech cement receive hua Shree Ji se challan 4410")}
+                  className="min-h-[34px] sm:min-h-0 px-3 py-1.5 sm:py-1 rounded-full bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 active:scale-95 transition whitespace-nowrap shrink-0"
+                >
+                  📦 Cement Inward
+                </button>
+                <button
+                  type="button"
+                  onClick={() => prefillPrompt("Today 18 masons and 24 helpers present, 2 hours overtime on 4th floor slab")}
+                  className="min-h-[34px] sm:min-h-0 px-3 py-1.5 sm:py-1 rounded-full bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 active:scale-95 transition whitespace-nowrap shrink-0"
+                >
+                  👷 Attendance
+                </button>
+                <button
+                  type="button"
+                  onClick={() => prefillPrompt("15 tons Fe-550 TMT Steel delivered by Jindal Steel for raft")}
+                  className="min-h-[34px] sm:min-h-0 px-3 py-1.5 sm:py-1 rounded-full bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 active:scale-95 transition whitespace-nowrap shrink-0"
+                >
+                  🏗️ Steel Delivery
+                </button>
+                <button
+                  type="button"
+                  onClick={() => prefillPrompt("Sold 50 bags UltraTech cement to Sharma Builders for 22500")}
+                  className="min-h-[34px] sm:min-h-0 px-3 py-1.5 sm:py-1 rounded-full bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 active:scale-95 transition whitespace-nowrap shrink-0"
+                >
+                  💰 Sale
+                </button>
+                <button
+                  type="button"
+                  onClick={() => prefillPrompt("Purchased 10 tons TMT steel from Jindal Steel for 620000")}
+                  className="min-h-[34px] sm:min-h-0 px-3 py-1.5 sm:py-1 rounded-full bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 active:scale-95 transition whitespace-nowrap shrink-0"
+                >
+                  🛒 Purchase
+                </button>
+              </>
+            )}
+          </div>
+          <div className="pointer-events-none absolute inset-y-0 right-0 w-7 bg-gradient-to-l from-slate-50 to-transparent" />
         </div>
 
-        <form onSubmit={handleSendChatMessage} className="p-4 border-t border-slate-200 bg-slate-50/50 flex gap-2">
+        <form onSubmit={handleSendChatMessage} className="px-2.5 py-2 sm:p-3.5 border-t border-slate-200/90 bg-white flex items-end gap-1.5 sm:gap-2 shrink-0">
           <button
             type="button"
             onClick={() => {
@@ -1506,34 +1532,49 @@ export const SiteAiChatView: React.FC<SiteAiChatViewProps> = ({
               }
             }}
             title="Dictate Site Voice Note (Hinglish/English Speech)"
-            className={`px-3.5 py-2.5 rounded-xl text-white text-xs font-semibold transition shadow-sm flex items-center gap-1.5 shrink-0 ${isListeningSpeech ? "bg-red-600 hover:bg-red-700" : "bg-amber-500 hover:bg-amber-600"
+            aria-label="Voice Note"
+            className={`h-10 w-10 sm:w-auto sm:px-3.5 rounded-2xl text-white text-xs font-semibold transition shadow-xs flex items-center justify-center gap-1.5 shrink-0 active:scale-95 ${isListeningSpeech ? "bg-red-600 hover:bg-red-700" : "bg-gradient-to-br from-amber-500 to-orange-500 hover:brightness-105"
               }`}
           >
-            <Mic className="w-3.5 h-3.5 animate-pulse" />
-            <span className="hidden sm:inline">{isListeningSpeech ? "Listening..." : "Voice Note"}</span>
+            <Mic className={`w-4 h-4 ${isListeningSpeech ? "animate-pulse" : ""}`} />
+            <span className="hidden sm:inline">{isListeningSpeech ? "Listening..." : "Voice"}</span>
           </button>
-          <textarea
-            rows={1}
-            value={chatInput}
-            onChange={(e) => setChatInput(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey) {
-                e.preventDefault();
-                if (chatInput.trim() && !isAiChatLoading) {
-                  e.currentTarget.form?.requestSubmit();
+          <div className="relative flex-1 min-w-0 rounded-2xl bg-slate-100/90 border border-slate-200/90 focus-within:bg-white focus-within:border-indigo-500 focus-within:ring-2 focus-within:ring-indigo-500/15 transition">
+            <textarea
+              ref={textareaRef}
+              rows={1}
+              value={chatInput}
+              onChange={(e) => setChatInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey) {
+                  e.preventDefault();
+                  if (chatInput.trim() && !isAiChatLoading) {
+                    e.currentTarget.form?.requestSubmit();
+                  }
                 }
-              }
-            }}
-            placeholder="Paste historical bill (Name, Address, GSTIN, Date), buy stock, mark attendance ('25 Dec Rahul absent'), or add/pay staff..."
-            className="flex-1 min-w-0 px-3 sm:px-4 py-2 rounded-xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-slate-900 bg-white resize-y min-h-[40px] max-h-36 leading-snug"
-          />
+              }}
+              placeholder="Message AI (bill, stock, staff)..."
+              className="w-full pl-3.5 pr-8 py-2.5 sm:py-2 bg-transparent text-base sm:text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none resize-none min-h-[40px] max-h-32 leading-snug"
+            />
+            {chatInput && (
+              <button
+                type="button"
+                onClick={() => prefillPrompt("")}
+                aria-label="Clear input"
+                className="absolute right-2 top-2.5 p-1 rounded-full text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 transition"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
           <button
             type="submit"
             disabled={isAiChatLoading || !chatInput.trim()}
-            className="px-4 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 transition shadow-sm disabled:opacity-50 flex items-center gap-1.5"
+            aria-label="Send message"
+            className="h-10 px-3.5 sm:px-4 rounded-2xl bg-gradient-to-r from-indigo-600 to-blue-600 text-white text-xs font-semibold hover:brightness-110 transition shadow-sm disabled:opacity-40 disabled:from-slate-300 disabled:to-slate-300 flex items-center justify-center gap-1.5 shrink-0 active:scale-95"
           >
-            <Send className="w-3.5 h-3.5" />
-            <span>Send</span>
+            <Send className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+            <span className="hidden sm:inline">Send</span>
           </button>
         </form>
       </div>
